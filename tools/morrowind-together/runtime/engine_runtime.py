@@ -5,6 +5,7 @@ Run from an environment with the OpenMW runtime DLLs and OSG plugins available.
 """
 import argparse
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ def main():
     build, suite, work = (p.resolve() for p in (args.build, args.suite, args.work))
     work.mkdir(parents=True, exist_ok=True)
     config, userdata, plugin = work / "config", work / "userdata", work / "server"
-    for folder in (config, userdata, plugin / "scripts", plugin / "data"):
+    for folder in (config, userdata, userdata / "data", plugin / "scripts", plugin / "data"):
         folder.mkdir(parents=True, exist_ok=True)
 
     def exe(name):
@@ -107,17 +108,34 @@ end
                     raise RuntimeError("Graphics test server did not start")
                 time.sleep(0.1)
             with client_log.open("wb") as out_client:
-                result = subprocess.run(
+                engine = subprocess.Popen(
                     [str(client), "--replace=config", "--config", str(config), "--resources",
                      str(build / "resources"), "--no-grab", "--no-sound",
                      "--mt-session-port", "35676", "--mt-player-name", "GraphicsProbe",
                      "--mt-runtime-frames", "60"], cwd=build, stdout=out_client,
-                    stderr=subprocess.STDOUT, timeout=120)
-            if result.returncode:
-                raise RuntimeError(f"Graphical client exit code {result.returncode}")
+                    stderr=subprocess.STDOUT)
+                try:
+                    deadline = time.monotonic() + 120
+                    while engine.poll() is None:
+                        logs = read(client_log) + "\n" + read(config / "openmw.log")
+                        if re.search(r"OpenGL Renderer:\s*GDI Generic", logs, re.I):
+                            raise RuntimeError("Graphics environment is using Microsoft GDI Generic instead of a suitable OpenGL implementation")
+                        if re.search(r"OpenGL Version:\s*1\.", logs):
+                            raise RuntimeError("Graphics environment exposes only OpenGL 1.x")
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError("Graphical client did not finish in 120 seconds")
+                        time.sleep(0.1)
+                    if engine.returncode != 0:
+                        raise RuntimeError(f"Graphical client exit code {engine.returncode}")
+                finally:
+                    if engine.poll() is None:
+                        engine.kill()
+                        engine.wait()
             if proc.wait(timeout=15) != 0:
                 raise RuntimeError(f"Graphics server exit code {proc.returncode}")
             logs = read(client_log) + "\n" + read(config / "openmw.log")
+            if not re.search(r"OpenGL Version:\s*[2-9]\.", logs):
+                raise RuntimeError("No compatible OpenGL version confirmed by engine log")
             for marker in ("MT_ENGINE_RESOURCES_READY", "MT_ENGINE_SESSION_READY",
                            "MT_ENGINE_FRAMES_OK 60", "MT_ENGINE_SESSION_CLOSED"):
                 if marker not in logs:
