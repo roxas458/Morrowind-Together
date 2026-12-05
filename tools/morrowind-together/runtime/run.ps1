@@ -25,8 +25,11 @@ try {
         if (-not $client) { throw 'Client check executable missing' }
         & $client.FullName --mt-connect-check 35675 MT-test.esm 12345 RuntimeClient
         if ($LASTEXITCODE -ne 0) { throw "Application handshake failed: $LASTEXITCODE" }
-        & $client.FullName --mt-connect-check 35675 MT-test.esm 54321 RuntimeClient
-        if ($LASTEXITCODE -ne 6) { throw "Mismatched data file checksum was not rejected as expected: $LASTEXITCODE" }
+        # A nonzero process exit is the expected result of this negative test.
+        # Capture it separately so it does not leak into the workflow exit status.
+        $rejected = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-connect-check','35675','MT-test.esm','54321','RuntimeClient') -NoNewWindow -PassThru -Wait
+        if ($rejected.ExitCode -ne 6) { throw "Mismatched data file checksum was not rejected as expected: $($rejected.ExitCode)" }
+        Write-Host "Expected checksum rejection confirmed (exit code 6)"
     }
     if (-not $p.WaitForExit(50000)) { throw 'Server failed to stop via Lua timer' }
     if ($p.ExitCode -ne 0) { throw "Server exit code $($p.ExitCode)" }
@@ -37,7 +40,7 @@ try {
     if ($output -match 'MT_SCRIPT_CRASH') { throw 'Lua script crash' }
     if ([regex]::Matches($output,'A connection is incoming').Count -lt 2) { throw 'Missing server-side incoming connections' }
     if ([regex]::Matches($output,'has disconnected').Count -lt 2) { throw 'Missing server-side disconnects' }
-    if ($ClientIntegration -and $output -notmatch 'MT_SERVER_HANDSHAKE_OK') { throw 'Missing server-side handshake confirmation' }
+    if ($ClientIntegration -and [regex]::Matches($output, 'MT_SERVER_HANDSHAKE_OK').Count -ne 1) { throw 'Expected exactly one accepted application handshake' }
     if ($ClientIntegration -and $output -notmatch 'Client was not allowed to connect due to incompatible data files') { throw 'Missing server-side checksum rejection' }
     Write-Host 'Local server runtime validation passed'
 } finally {
@@ -45,3 +48,6 @@ try {
     Get-Content $stdout -ErrorAction SilentlyContinue
     Get-Content $stderr -ErrorAction SilentlyContinue
 }
+
+# Reached only if every assertion and the cleanup succeeded.
+exit 0
