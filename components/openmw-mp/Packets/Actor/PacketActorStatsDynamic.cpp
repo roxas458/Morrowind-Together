@@ -12,7 +12,7 @@ PacketActorStatsDynamic::PacketActorStatsDynamic(RakNet::RakPeerInterface *peer)
 
 void PacketActorStatsDynamic::Actor(BaseActor &actor, bool send)
 {
-    RW(actor.creatureStats.mDynamic, send);
+    if (!RWStats(actor.creatureStats.mDynamic, send)) return;
 
     actor.hasStatsDynamicData = true;
 }

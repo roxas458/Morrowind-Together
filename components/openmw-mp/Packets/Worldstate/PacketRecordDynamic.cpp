@@ -80,10 +80,11 @@ void PacketRecordDynamic::Packet(RakNet::BitStream *newBitstream, bool send)
         }
     }
 
-    RW(worldstate->recordsCount, send);
+    if (!RW(worldstate->recordsCount, send)) return;
 
     if (worldstate->recordsCount > maxRecords)
     {
+        packetValid = false;
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_ERROR, "Processed invalid ID_RECORD_DYNAMIC packet with %i records, above the maximum of %i",
             worldstate->recordsCount, maxRecords);
         LOG_APPEND(TimedLog::LOG_ERROR, "- The packet was ignored after that point");
@@ -929,17 +930,13 @@ void PacketRecordDynamic::Packet(RakNet::BitStream *newBitstream, bool send)
 
 void PacketRecordDynamic::ProcessEffects(ESM::EffectList &effectList, bool send)
 {
-    uint32_t effectCount;
+    uint32_t effectCount = 0;
 
     if (send)
         effectCount = static_cast<uint32_t>(effectList.mList.size());
 
-    RW(effectCount, send);
-
-    if (effectCount > maxEffects)
-    {
-        return;
-    }
+    if (!RW(effectCount, send) || effectCount > maxEffects)
+    { packetValid = false; return; }
 
     if (!send)
     {
@@ -949,30 +946,20 @@ void PacketRecordDynamic::ProcessEffects(ESM::EffectList &effectList, bool send)
 
     for (auto &&effect : effectList.mList)
     {
-        RW(effect.mEffectID, send);
-        RW(effect.mAttribute, send);
-        RW(effect.mSkill, send);
-        RW(effect.mRange, send);
-        RW(effect.mArea, send);
-        RW(effect.mDuration, send);
-        RW(effect.mMagnMax, send);
-        RW(effect.mMagnMin, send);
+        if (!RWRecordEffect(effect.mData, send)) return;
     }
+    if (!send) effectList.updateIndexes();
 }
 
 void PacketRecordDynamic::ProcessBodyParts(ESM::PartReferenceList &partList, bool send)
 {
-    uint32_t partCount;
+    uint32_t partCount = 0;
 
     if (send)
         partCount = static_cast<uint32_t>(partList.mParts.size());
 
-    RW(partCount, send);
-
-    if (partCount > maxParts)
-    {
-        return;
-    }
+    if (!RW(partCount, send) || partCount > maxParts)
+    { packetValid = false; return; }
 
     if (!send)
     {
@@ -992,17 +979,13 @@ void PacketRecordDynamic::ProcessBodyParts(ESM::PartReferenceList &partList, boo
 // here with the help of a separate mwmp::Item vector
 void PacketRecordDynamic::ProcessInventoryList(std::vector<mwmp::Item> &inventory, ESM::InventoryList &inventoryList, bool send)
 {
-    uint32_t itemCount;
+    uint32_t itemCount = 0;
 
     if (send)
         itemCount = static_cast<uint32_t>(inventory.size());
 
-    RW(itemCount, send);
-
-    if (itemCount > maxItems)
-    {
-        return;
-    }
+    if (!RW(itemCount, send) || itemCount > maxItems)
+    { packetValid = false; return; }
 
     if (!send)
     {
@@ -1019,7 +1002,7 @@ void PacketRecordDynamic::ProcessInventoryList(std::vector<mwmp::Item> &inventor
         if (!send)
         {
             ESM::ContItem contItem;
-            contItem.mItem.assign(item.refId);
+            contItem.mItem = ESM::RefId::stringRefId(item.refId);
             contItem.mCount = item.count;
             inventoryList.mList.push_back(contItem);
         }

@@ -12,22 +12,24 @@ PacketPlayerAttribute::PacketPlayerAttribute(RakNet::RakPeerInterface *peer) : P
 void PacketPlayerAttribute::Packet(RakNet::BitStream *newBitstream, bool send)
 {
     PlayerPacket::Packet(newBitstream, send);
+    if (!player) { packetValid = false; return; }
 
-    RW(player->exchangeFullInfo, send);
+    if (!RW(player->exchangeFullInfo, send)) return;
 
     if (player->exchangeFullInfo)
     {
-        RW(player->creatureStats.mAttributes, send);
-        RW(player->npcStats.mSkillIncrease, send);
+        if (!RWStats(player->creatureStats.mAttributes, send)) return;
+        for (auto &increase : player->npcStats.mSkillIncrease)
+            if (!RW(increase, send)) return;
     }
     else
     {
-        uint32_t count;
+        uint32_t count = 0;
 
         if (send)
             count = static_cast<uint32_t>(player->attributeIndexChanges.size());
 
-        RW(count, send);
+        if (!RW(count, send) || count > 8) { packetValid = false; return; }
 
         if (!send)
         {
@@ -37,7 +39,7 @@ void PacketPlayerAttribute::Packet(RakNet::BitStream *newBitstream, bool send)
 
         for (auto &&attributeIndex : player->attributeIndexChanges)
         {
-            RW(attributeIndex, send);
+            if (!RW(attributeIndex, send)) return;
 
             if (attributeIndex >= 8)
             {
@@ -45,8 +47,8 @@ void PacketPlayerAttribute::Packet(RakNet::BitStream *newBitstream, bool send)
                 return;
             }
 
-            RW(player->creatureStats.mAttributes[attributeIndex], send);
-            RW(player->npcStats.mSkillIncrease[attributeIndex], send);
+            if (!RWStat(player->creatureStats.mAttributes[attributeIndex], send)) return;
+            if (!RW(player->npcStats.mSkillIncrease[attributeIndex], send)) return;
         }
     }
 }

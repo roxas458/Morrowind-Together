@@ -11,15 +11,17 @@ PacketPlayerSpellsActive::PacketPlayerSpellsActive(RakNet::RakPeerInterface *pee
 void PacketPlayerSpellsActive::Packet(RakNet::BitStream *newBitstream, bool send)
 {
     PlayerPacket::Packet(newBitstream, send);
+    if (!player) { packetValid = false; return; }
 
-    RW(player->spellsActiveChanges.action, send);
+    if (!RW(player->spellsActiveChanges.action, send) || player->spellsActiveChanges.action < 0 || player->spellsActiveChanges.action > 2)
+    { packetValid = false; return; }
 
-    uint32_t count;
+    uint32_t count = 0;
 
     if (send)
         count = static_cast<uint32_t>(player->spellsActiveChanges.activeSpells.size());
 
-    RW(count, send);
+    if (!RW(count, send) || count > 256) { packetValid = false; return; }
 
     if (!send)
     {
@@ -48,17 +50,13 @@ void PacketPlayerSpellsActive::Packet(RakNet::BitStream *newBitstream, bool send
             RW(activeSpell.caster.mpNum, send);
         }
 
-        uint32_t effectCount;
+        uint32_t effectCount = 0;
 
         if (send)
             effectCount = static_cast<uint32_t>(activeSpell.params.mEffects.size());
 
-        RW(effectCount, send);
-
-        if (effectCount > maxEffects)
-        {
-            return;
-        }
+        if (!RW(effectCount, send) || effectCount > maxEffects)
+        { packetValid = false; return; }
 
         if (!send)
         {
@@ -68,11 +66,7 @@ void PacketPlayerSpellsActive::Packet(RakNet::BitStream *newBitstream, bool send
 
         for (auto&& effect : activeSpell.params.mEffects)
         {
-            RW(effect.mEffectId, send);
-            RW(effect.mArg, send);
-            RW(effect.mMagnitude, send);
-            RW(effect.mDuration, send);
-            RW(effect.mTimeLeft, send);
+            if (!RWActiveEffect(effect, send)) return;
         }
     }
 }

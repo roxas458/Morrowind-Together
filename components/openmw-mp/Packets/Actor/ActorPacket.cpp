@@ -41,6 +41,7 @@ void ActorPacket::Packet(RakNet::BitStream *newBitstream, bool send)
         RW(actor.mpNum, send);
 
         Actor(actor, send);
+        if (!packetValid) { actorList->isValid = false; return; }
 
         if (!send)
             actorList->baseActors.push_back(actor);
@@ -51,6 +52,7 @@ bool ActorPacket::PacketHeader(RakNet::BitStream *newBitstream, bool send)
 {
     BasePacket::Packet(newBitstream, send);
 
+    if (!actorList) { packetValid = false; return false; }
     if (!RWCell(actorList->cell, send))
         return false;
 
@@ -59,11 +61,10 @@ bool ActorPacket::PacketHeader(RakNet::BitStream *newBitstream, bool send)
     else
         actorList->baseActors.clear();
 
-    RW(actorList->count, send);
-
-    if (actorList->count > maxActors)
+    if (!RW(actorList->count, send) || actorList->count > maxActors)
     {
         actorList->isValid = false;
+        packetValid = false;
         return false;
     }
 

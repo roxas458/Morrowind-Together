@@ -2,13 +2,16 @@
 #define OPENMW_BASEPACKET_HPP
 
 #include <cstdint>
+#include <cmath>
+#include <iterator>
+#include <type_traits>
 #include <string>
 #include <RakNetTypes.h>
 #include <BitStream.h>
 #include <PacketPriority.h>
 
 
-namespace ESM { class RefId; struct Cell; }
+namespace ESM { class RefId; struct Cell; struct ActiveEffect; struct ENAMstruct; }
 
 namespace mwmp
 {
@@ -51,6 +54,41 @@ namespace mwmp
         // Explicit codecs: never serialize process-local RefId storage as raw bytes.
         bool RW(ESM::RefId &id, bool write, bool compress = false);
         bool RWCell(ESM::Cell &cell, bool write);
+        bool RWActiveEffect(ESM::ActiveEffect &effect, bool write);
+        bool RWRecordEffect(ESM::ENAMstruct &effect, bool write);
+
+        template<class Stat>
+        bool RWStat(Stat &stat, bool write)
+        {
+            using Value = std::remove_cvref_t<decltype(stat.mBase)>;
+            Value base{}, mod{}, current{};
+            float damage = 0, progress = 0;
+            if (write)
+            {
+                base = stat.mBase; mod = stat.mMod; current = stat.mCurrent;
+                damage = stat.mDamage; progress = stat.mProgress;
+            }
+            if (!RW(base, write) || !RW(mod, write) || !RW(current, write)
+                || !RW(damage, write) || !RW(progress, write))
+                return false;
+            if (!std::isfinite(base) || !std::isfinite(mod) || !std::isfinite(current)
+                || !std::isfinite(damage) || !std::isfinite(progress))
+                return packetValid = false;
+            if (!write)
+            {
+                stat.mBase = base; stat.mMod = mod; stat.mCurrent = current;
+                stat.mDamage = damage; stat.mProgress = progress;
+            }
+            return true;
+        }
+
+        template<class Range>
+        bool RWStats(Range &stats, bool write)
+        {
+            for (auto &stat : stats)
+                if (!RWStat(stat, write)) return false;
+            return true;
+        }
 
         template<class templateType>
         bool RW(templateType &data, uint32_t size, bool write)

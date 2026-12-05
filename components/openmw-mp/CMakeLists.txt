@@ -14,6 +14,7 @@ add_library(mt-server-protocol STATIC
     Packets/BasePacket.cpp
     Packets/RefIdCodec.cpp
     Packets/CellCodec.cpp
+    Packets/EsmEffectCodec.cpp
     Packets/PacketPreInit.cpp
     Packets/Actor/ActorPacket.cpp
     Packets/Actor/PacketActorList.cpp
@@ -129,3 +130,7 @@ foreach(_mt_header IN LISTS _mt_esm3_headers)
 endforeach()
 target_include_directories(mt-server-protocol PUBLIC "${_mt_compat}")
 target_link_libraries(mt-server-protocol PUBLIC components RakNet::RakNet Boost::filesystem)
+
+if(WIN32)
+    target_compile_definitions(mt-server-protocol PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()

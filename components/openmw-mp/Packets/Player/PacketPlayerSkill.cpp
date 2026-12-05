@@ -13,21 +13,22 @@ PacketPlayerSkill::PacketPlayerSkill(RakNet::RakPeerInterface *peer) : PlayerPac
 void PacketPlayerSkill::Packet(RakNet::BitStream *newBitstream, bool send)
 {
     PlayerPacket::Packet(newBitstream, send);
+    if (!player) { packetValid = false; return; }
 
-    RW(player->exchangeFullInfo, send);
+    if (!RW(player->exchangeFullInfo, send)) return;
 
     if (player->exchangeFullInfo)
     {
-        RW(player->npcStats.mSkills, send);
+        if (!RWStats(player->npcStats.mSkills, send)) return;
     }
     else
     {
-        uint32_t count;
+        uint32_t count = 0;
 
         if (send)
             count = static_cast<uint32_t>(player->skillIndexChanges.size());
 
-        RW(count, send);
+        if (!RW(count, send) || count > 27) { packetValid = false; return; }
 
         if (!send)
         {
@@ -37,13 +38,13 @@ void PacketPlayerSkill::Packet(RakNet::BitStream *newBitstream, bool send)
 
         for (auto &&skillId : player->skillIndexChanges)
         {
-            RW(skillId, send);
+            if (!RW(skillId, send)) return;
             if (skillId >= 27)
             {
                 packetValid = false;
                 return;
             }
-            RW(player->npcStats.mSkills[skillId], send);
+            if (!RWStat(player->npcStats.mSkills[skillId], send)) return;
         }
     }
 }

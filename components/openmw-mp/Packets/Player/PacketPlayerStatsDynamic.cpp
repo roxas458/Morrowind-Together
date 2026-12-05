@@ -12,21 +12,22 @@ PacketPlayerStatsDynamic::PacketPlayerStatsDynamic(RakNet::RakPeerInterface *pee
 void PacketPlayerStatsDynamic::Packet(RakNet::BitStream *newBitstream, bool send)
 {
     PlayerPacket::Packet(newBitstream, send);
+    if (!player) { packetValid = false; return; }
 
-    RW(player->exchangeFullInfo, send);
+    if (!RW(player->exchangeFullInfo, send)) return;
 
     if (player->exchangeFullInfo)
     {
-        RW(player->creatureStats.mDynamic, send);
+        if (!RWStats(player->creatureStats.mDynamic, send)) return;
     }
     else
     {
-        uint32_t count;
+        uint32_t count = 0;
 
         if (send)
             count = static_cast<uint32_t>(player->statsDynamicIndexChanges.size());
 
-        RW(count, send);
+        if (!RW(count, send) || count > 3) { packetValid = false; return; }
 
         if (!send)
         {
@@ -36,13 +37,13 @@ void PacketPlayerStatsDynamic::Packet(RakNet::BitStream *newBitstream, bool send
 
         for (auto &&statsDynamicIndex : player->statsDynamicIndexChanges)
         {
-            RW(statsDynamicIndex, send);
+            if (!RW(statsDynamicIndex, send)) return;
             if (statsDynamicIndex >= 3)
             {
                 packetValid = false;
                 return;
             }
-            RW(player->creatureStats.mDynamic[statsDynamicIndex], send);
+            if (!RWStat(player->creatureStats.mDynamic[statsDynamicIndex], send)) return;
         }
     }
 }

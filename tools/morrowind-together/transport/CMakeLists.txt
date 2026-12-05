@@ -9,7 +9,8 @@ list(PREPEND CMAKE_MODULE_PATH "${MT_ROOT}/cmake")
 find_package(RakNet REQUIRED)
 add_library(morrowind-together-transport STATIC
     "${MT_ROOT}/components/openmw-mp/Packets/BasePacket.cpp"
-    "${MT_ROOT}/components/openmw-mp/Packets/RefIdCodec.cpp")
+    "${MT_ROOT}/components/openmw-mp/Packets/RefIdCodec.cpp"
+    "${MT_ROOT}/components/openmw-mp/Packets/EsmEffectCodec.cpp")
 target_compile_features(morrowind-together-transport PUBLIC cxx_std_20)
 target_include_directories(morrowind-together-transport PUBLIC "${MT_ROOT}")
 target_link_libraries(morrowind-together-transport PUBLIC RakNet::RakNet)
@@ -33,3 +34,10 @@ endif()
 add_executable(morrowind-together-refid-test refid_test.cpp)
 target_link_libraries(morrowind-together-refid-test PRIVATE morrowind-together-transport)
 add_test(NAME morrowind-together-refid-test COMMAND morrowind-together-refid-test)
+
+if(WIN32)
+    target_compile_definitions(morrowind-together-transport PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+add_executable(morrowind-together-esm-test esm_test.cpp)
+target_link_libraries(morrowind-together-esm-test PRIVATE morrowind-together-transport)
+add_test(NAME morrowind-together-esm-test COMMAND morrowind-together-esm-test)
