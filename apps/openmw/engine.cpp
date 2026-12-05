@@ -911,13 +911,28 @@ void OMW::Engine::prepareEngine()
         dataLoading.get();
     }
     listener->loadingOff();
+#ifdef MT_CLIENT_INTEGRATION
+    if (mMtRuntimeFrames != 0) Log(Debug::Info) << "MT_ENGINE_CONTENT_LOADED";
+#endif
 
     mWorld->init(mMaxRecastLogLevel, mViewer, std::move(rootNode), mWorkQueue.get(), *mUnrefQueue);
+#ifdef MT_CLIENT_INTEGRATION
+    if (mMtRuntimeFrames != 0) Log(Debug::Info) << "MT_ENGINE_WORLD_INITIALIZED";
+#endif
     mEnvironment.setWorldScene(mWorld->getWorldScene());
     mWorld->setupPlayer();
+#ifdef MT_CLIENT_INTEGRATION
+    if (mMtRuntimeFrames != 0) Log(Debug::Info) << "MT_ENGINE_PLAYER_INITIALIZED";
+#endif
     mWorld->setRandomSeed(mRandomSeed);
     mWindowManager->initUI();
+#ifdef MT_CLIENT_INTEGRATION
+    if (mMtRuntimeFrames != 0) Log(Debug::Info) << "MT_ENGINE_UI_INITIALIZED";
+#endif
     mLuaManager->initPostLoad();
+#ifdef MT_CLIENT_INTEGRATION
+    if (mMtRuntimeFrames != 0) Log(Debug::Info) << "MT_ENGINE_LUA_POSTLOAD_INITIALIZED";
+#endif
 
     // scripts
     if (mCompileAll)
@@ -971,6 +986,11 @@ void OMW::Engine::go()
 
     // Setup viewer
     mViewer = new osgViewer::Viewer;
+#ifdef MT_CLIENT_INTEGRATION
+    // Software-rendered CI preview only: avoid concurrent OpenGL contexts.
+    if (mMtRuntimeFrames != 0)
+        mViewer->setThreadingModel(osgViewer::ViewerBase::SingleThreaded);
+#endif
     mViewer->setReleaseContextAtEndOfFrameHint(false);
 
     // Do not try to outsmart the OS thread scheduler (see bug #4785).

@@ -94,7 +94,7 @@ jobs:
       shell: pwsh
       run: |
         $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}"
-        cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64" "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" "-DRakNet_ROOT=$pwd/deps/crabnet" -DBUILD_MORROWIND_TOGETHER_SERVER=ON -DBUILD_MT_RUNTIME_PROBE=ON -DBUILD_MORROWIND_TOGETHER_CLIENT=ON -DBUILD_MORROWIND_TOGETHER_TRANSPORT=OFF -DBUILD_OPENMW=ON -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF -DBUILD_MWINIIMPORTER=OFF -DBUILD_OPENCS=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_LTO_BUILD=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi' '-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO' "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64" "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" "-DRakNet_ROOT=$pwd/deps/crabnet" -DBUILD_MORROWIND_TOGETHER_SERVER=ON -DBUILD_MT_RUNTIME_PROBE=ON -DBUILD_MORROWIND_TOGETHER_CLIENT=ON -DBUILD_MORROWIND_TOGETHER_TRANSPORT=OFF -DBUILD_OPENMW=ON -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF -DBUILD_MWINIIMPORTER=OFF -DBUILD_OPENCS=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_LTO_BUILD=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Compile and link tes3mp-server
@@ -170,7 +170,10 @@ jobs:
         $env:OPENMW_DISABLE_CRASH_CATCHER = '1'
         $env:OSG_LIBRARY_PATH = "$deps/bin/osgPlugins-3.6.5"
         Copy-Item "$deps/bin/osgPlugins-3.6.5/*.dll" build-server -Force
-        python tools/morrowind-together/runtime/engine_runtime.py --build build-server --suite example-suite --work engine-runtime
+        $debugger = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Debuggers/x64/cdb.exe'
+        $extra = @()
+        if (Test-Path $debugger) { $extra = @('--debugger', $debugger) }
+        python tools/morrowind-together/runtime/engine_runtime.py --build build-server --suite example-suite --work engine-runtime @extra
         exit $LASTEXITCODE
 
     - name: Upload compilation diagnostics
@@ -183,6 +186,7 @@ jobs:
           client-build.log
           engine-runtime/server.log
           engine-runtime/client.log
+          engine-runtime/client-debugger.log
           engine-runtime/config/openmw.log
           runtime-stdout.log
           runtime-stderr.log

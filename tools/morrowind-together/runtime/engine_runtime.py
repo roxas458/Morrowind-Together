@@ -17,6 +17,7 @@ def main():
     parser.add_argument("--build", required=True, type=Path)
     parser.add_argument("--suite", required=True, type=Path)
     parser.add_argument("--work", required=True, type=Path)
+    parser.add_argument("--debugger", type=Path, help="optional x64 cdb for a second run after access violation")
     args = parser.parse_args()
     build, suite, work = (p.resolve() for p in (args.build, args.suite, args.work))
     work.mkdir(parents=True, exist_ok=True)
@@ -51,12 +52,15 @@ def main():
         return '"' + p.as_posix() + '"'
     cfg = ['data=' + quoted(p) for p in data_dirs]
     cfg += ['content=' + p.name for p in content]
+    # Match the upstream integration fixture's fallback settings.
+    cfg += ['fallback=Water_RippleFrameCount,4', 'fallback=Inventory_DirectionalDiffuseR,0.5',
+            'fallback=Level_Up_Level2,something']
     cfg += ['data-local=' + quoted(userdata / "data"), 'user-data=' + quoted(userdata),
             'resources=' + quoted(build / "resources")]
     (config / "openmw.cfg").write_text("\n".join(cfg) + "\n", encoding="utf-8")
     shutil.copyfile(suite / "settings.cfg", config / "settings.cfg")
     with (config / "settings.cfg").open("a", encoding="utf-8") as f:
-        f.write("\n[Video]\nresolution x = 640\nresolution y = 480\nframerate limit = 60\nwindow mode = 0\n")
+        f.write("\n[Video]\nresolution x = 640\nresolution y = 480\nframerate limit = 60\nwindow mode = 2\nantialiasing = 0\n[Camera]\nreverse z = false\n[Physics]\nasync num threads = 0\n[Lua]\nlua num threads = 0\n")
     requirements = []
     for p in content:
         crc = 0
@@ -108,12 +112,12 @@ end
                     raise RuntimeError("Graphics test server did not start")
                 time.sleep(0.1)
             with client_log.open("wb") as out_client:
-                engine = subprocess.Popen(
-                    [str(client), "--replace=config", "--config", str(config), "--resources",
-                     str(build / "resources"), "--no-grab", "--no-sound",
-                     "--mt-session-port", "35676", "--mt-player-name", "GraphicsProbe",
-                     "--mt-runtime-frames", "60"], cwd=build, stdout=out_client,
-                    stderr=subprocess.STDOUT)
+                client_args = [str(client), "--replace=config", "--config", str(config), "--resources",
+                               str(build / "resources"), "--no-grab", "--no-sound",
+                               "--mt-session-port", "35676", "--mt-player-name", "GraphicsProbe",
+                               "--mt-runtime-frames", "60"]
+                engine = subprocess.Popen(client_args, cwd=build, stdout=out_client,
+                                          stderr=subprocess.STDOUT)
                 try:
                     deadline = time.monotonic() + 120
                     while engine.poll() is None:
@@ -126,6 +130,19 @@ end
                             raise RuntimeError("Graphical client did not finish in 120 seconds")
                         time.sleep(0.1)
                     if engine.returncode != 0:
+                        if engine.returncode & 0xFFFFFFFF == 0xC0000005 and args.debugger and args.debugger.is_file():
+                            # Keep the original result failed; this rerun only collects a stack trace.
+                            debug_log = work / "client-debugger.log"
+                            commands = work / "debugger.txt"
+                            commands.write_text('sxd -c2 ".ecxr; kv; lm; q" av\ng\n', encoding="ascii")
+                            with debug_log.open("wb") as dbg:
+                                try:
+                                    subprocess.run([str(args.debugger), "-o", "-G", "-cf", str(commands),
+                                                    "-y", str(build), *client_args], cwd=build,
+                                                   stdout=dbg, stderr=subprocess.STDOUT, timeout=60)
+                                except subprocess.TimeoutExpired:
+                                    print("Debugger diagnostic timed out")
+                            print(read(debug_log)[-24000:])
                         raise RuntimeError(f"Graphical client exit code {engine.returncode}")
                 finally:
                     if engine.poll() is None:
