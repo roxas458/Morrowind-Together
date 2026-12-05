@@ -7,3 +7,6 @@ Fixes: optional master-client null guard, bounds before reading packet header, c
 
 ## Runtime validation fix
 Run 47539899923 compiled both executables and passed offline checks but timed out waiting for a Lua print marker. The redirected stdout buffering is a plausible cause, not confirmed. Switch markers to the flushing server logger, wait for the real C++ loop entry, preserve all Lua assertions and connection checks, add startup stage logs and disable console polling for CI. Increase readiness allowance to 30 seconds. This does not bypass the runtime assertions.
+
+## Disconnect-state validation fix
+Run 47545034938 passed compilation, Lua initialization, server readiness and the first CrabNet connection. The server logged the first disconnect, but the probe failed with code 5 because it required IS_NOT_CONNECTED. CrabNet's pinned RakPeer::GetConnectionState implementation explicitly returns IS_DISCONNECTED for an inactive retained remote entry. Accept both terminal states, log the actual state, and retain the second connection attempt on the same peer plus the server-side two-connection/two-disconnect assertions. Timer shutdown remains required. A full pass has not yet been confirmed.
