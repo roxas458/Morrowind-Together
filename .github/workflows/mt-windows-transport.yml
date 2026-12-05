@@ -2,11 +2,11 @@ name: Morrowind Together - Windows transport validation
 on:
   workflow_dispatch:
   push:
-    branches: [server-integration-0.3.1]
+    branches: [server-integration-0.3.1, protocol-compatibility-0.3.2]
     paths:
       - '.github/workflows/mt-windows-transport.yml'
       - 'tools/morrowind-together/transport/**'
-      - 'components/openmw-mp/Packets/BasePacket.*'
+      - 'components/openmw-mp/Packets/**'
       - 'cmake/FindRakNet.cmake'
 permissions:
   contents: read
@@ -39,5 +39,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/mt-transport --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Run packet smoke test
+      - name: Run packet and RefId tests
         run: ctest --test-dir build/mt-transport -C Release --output-on-failure

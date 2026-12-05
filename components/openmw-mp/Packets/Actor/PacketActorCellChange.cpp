@@ -11,8 +11,8 @@ PacketActorCellChange::PacketActorCellChange(RakNet::RakPeerInterface *peer) : A
 
 void PacketActorCellChange::Actor(BaseActor &actor, bool send)
 {
-    RW(actor.cell.mData, send, true);
-    RW(actor.cell.mName, send, true);
+    if (!RWCell(actor.cell, send))
+        return;
 
     RW(actor.position, send, true);
     RW(actor.direction, send, true);

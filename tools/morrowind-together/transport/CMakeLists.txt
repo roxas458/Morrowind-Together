@@ -8,10 +8,28 @@ get_filename_component(MT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 list(PREPEND CMAKE_MODULE_PATH "${MT_ROOT}/cmake")
 find_package(RakNet REQUIRED)
 add_library(morrowind-together-transport STATIC
-    "${MT_ROOT}/components/openmw-mp/Packets/BasePacket.cpp")
+    "${MT_ROOT}/components/openmw-mp/Packets/BasePacket.cpp"
+    "${MT_ROOT}/components/openmw-mp/Packets/RefIdCodec.cpp")
 target_compile_features(morrowind-together-transport PUBLIC cxx_std_20)
 target_include_directories(morrowind-together-transport PUBLIC "${MT_ROOT}")
 target_link_libraries(morrowind-together-transport PUBLIC RakNet::RakNet)
 add_executable(morrowind-together-packet-test packet_test.cpp)
 target_link_libraries(morrowind-together-packet-test PRIVATE morrowind-together-transport)
 add_test(NAME morrowind-together-packet-test COMMAND morrowind-together-packet-test)
+
+# Test the genuine OpenMW 0.51.0 RefId implementation without the renderer.
+# In a full engine build use its existing component library to avoid duplicate symbols.
+if(TARGET components)
+    target_link_libraries(morrowind-together-transport PUBLIC components)
+else()
+    target_sources(morrowind-together-transport PRIVATE
+        "${MT_ROOT}/components/esm/refid.cpp"
+        "${MT_ROOT}/components/esm/stringrefid.cpp"
+        "${MT_ROOT}/components/esm/formid.cpp"
+        "${MT_ROOT}/components/esm/generatedrefid.cpp"
+        "${MT_ROOT}/components/esm/indexrefid.cpp"
+        "${MT_ROOT}/components/esm/esm3exteriorcellrefid.cpp")
+endif()
+add_executable(morrowind-together-refid-test refid_test.cpp)
+target_link_libraries(morrowind-together-refid-test PRIVATE morrowind-together-transport)
+add_test(NAME morrowind-together-refid-test COMMAND morrowind-together-refid-test)

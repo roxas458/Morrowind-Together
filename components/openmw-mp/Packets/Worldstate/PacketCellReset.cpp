@@ -13,12 +13,16 @@ void PacketCellReset::Packet(RakNet::BitStream *newBitstream, bool send)
 {
     WorldstatePacket::Packet(newBitstream, send);
 
-    uint32_t cellCount;
+    uint32_t cellCount = 0;
 
     if (send)
         cellCount = static_cast<uint32_t>(worldstate->cellsToReset.size());
 
-    RW(cellCount, send);
+    if (!RW(cellCount, send) || cellCount > 4096)
+    {
+        packetValid = false;
+        return;
+    }
 
     if (!send)
     {
@@ -28,7 +32,7 @@ void PacketCellReset::Packet(RakNet::BitStream *newBitstream, bool send)
 
     for (auto &&cellToReset : worldstate->cellsToReset)
     {
-        RW(cellToReset.mData, send, true);
-        RW(cellToReset.mName, send, true);
+        if (!RWCell(cellToReset, send))
+        return;
     }
 }

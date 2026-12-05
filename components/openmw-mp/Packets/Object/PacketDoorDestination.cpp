@@ -17,8 +17,8 @@ void PacketDoorDestination::Object(BaseObject &baseObject, bool send)
 
     if (baseObject.teleportState)
     {
-        RW(baseObject.destinationCell.mData, send, true);
-        RW(baseObject.destinationCell.mName, send, true);
+        if (!RWCell(baseObject.destinationCell, send))
+        return;
 
         RW(baseObject.destinationPosition.pos, send, true);
         RW(baseObject.destinationPosition.rot[0], send, true);

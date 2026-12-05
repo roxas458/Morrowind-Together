@@ -8,6 +8,8 @@
 #include <PacketPriority.h>
 
 
+namespace ESM { class RefId; struct Cell; }
+
 namespace mwmp
 {
     class BasePacket
@@ -46,19 +48,27 @@ namespace mwmp
         }
 
     protected:
+        // Explicit codecs: never serialize process-local RefId storage as raw bytes.
+        bool RW(ESM::RefId &id, bool write, bool compress = false);
+        bool RWCell(ESM::Cell &cell, bool write);
+
         template<class templateType>
         bool RW(templateType &data, uint32_t size, bool write)
         {
+            if (!packetValid || !bs)
+                return false;
             if (write)
                 bs->Write(data, size);
-            else
-                return bs->Read(data, size);
+            else if (!bs->Read(data, size))
+                return packetValid = false;
             return true;
         }
 
         template<class templateType>
         bool RW(templateType &data, bool write, bool compress = 0)
         {
+            if (!packetValid || !bs)
+                return false;
             if (write)
             {
                 if (compress)
@@ -69,19 +79,20 @@ namespace mwmp
             }
             else
             {
-                if (compress)
-                    return bs->ReadCompressed(data);
-                else
-                    return bs->Read(data);
+                const bool ok = compress ? bs->ReadCompressed(data) : bs->Read(data);
+                if (!ok) packetValid = false;
+                return ok;
             }
         }
 
         bool RW(bool &data, bool write)
         {
+            if (!packetValid || !bs)
+                return false;
             if (write)
                 bs->Write(data);
-            else
-                return bs->Read(data);
+            else if (!bs->Read(data))
+                return packetValid = false;
             return true;
         }
 
@@ -89,6 +100,8 @@ namespace mwmp
 
         bool RW(std::string &str, bool write, bool compress = false, std::string::size_type maxSize = maxStrSize)
         {
+            if (!packetValid || !bs)
+                return false;
             bool res = true;
             if (write)
             {
@@ -117,6 +130,7 @@ namespace mwmp
                 else
                     str = std::string();
             }
+            if (!res) packetValid = false;
             return res;
         }
 

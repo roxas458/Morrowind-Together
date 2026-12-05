@@ -16,8 +16,8 @@ void PacketPlayerMiscellaneous::Packet(RakNet::BitStream *newBitstream, bool sen
 
     if (player->miscellaneousChangeType == mwmp::MISCELLANEOUS_CHANGE_TYPE::MARK_LOCATION)
     {
-        RW(player->markCell.mData, send, true);
-        RW(player->markCell.mName, send, true);
+        if (!RWCell(player->markCell, send))
+        return;
 
         RW(player->markPosition.pos, send);
         RW(player->markPosition.rot[0], send);

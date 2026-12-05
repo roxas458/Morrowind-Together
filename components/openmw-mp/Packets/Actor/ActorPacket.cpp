@@ -51,8 +51,8 @@ bool ActorPacket::PacketHeader(RakNet::BitStream *newBitstream, bool send)
 {
     BasePacket::Packet(newBitstream, send);
 
-    RW(actorList->cell.mData, send, true);
-    RW(actorList->cell.mName, send, true);
+    if (!RWCell(actorList->cell, send))
+        return false;
 
     if (send)
         actorList->count = (unsigned int)(actorList->baseActors.size());

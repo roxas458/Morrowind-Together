@@ -12,6 +12,8 @@ add_library(mt-server-protocol STATIC
     Master/PacketMasterUpdate.cpp
     Master/PacketMasterAnnounce.cpp
     Packets/BasePacket.cpp
+    Packets/RefIdCodec.cpp
+    Packets/CellCodec.cpp
     Packets/PacketPreInit.cpp
     Packets/Actor/ActorPacket.cpp
     Packets/Actor/PacketActorList.cpp

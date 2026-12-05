@@ -13,8 +13,8 @@ void mwmp::PacketPlayerCellChange::Packet(RakNet::BitStream *newBitstream, bool 
 {
     PlayerPacket::Packet(newBitstream, send);
 
-    RW(player->cell.mData, send, true);
-    RW(player->cell.mName, send, true);
+    if (!RWCell(player->cell, send))
+        return;
 
     RW(player->previousCellPosition.pos, send, true);
 

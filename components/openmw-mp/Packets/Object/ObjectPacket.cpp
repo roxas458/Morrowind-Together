@@ -68,8 +68,8 @@ bool ObjectPacket::PacketHeader(RakNet::BitStream *newBitstream, bool send)
 
     if (hasCellData)
     {
-        RW(objectList->cell.mData, send, true);
-        RW(objectList->cell.mName, send, true);
+        if (!RWCell(objectList->cell, send))
+        return false;
     }
 
     return true;
