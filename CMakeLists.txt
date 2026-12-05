@@ -686,10 +686,16 @@ add_subdirectory (components)
 
 # Experimental original TES3MP server; keep stock OpenMW builds unchanged.
 option(BUILD_MORROWIND_TOGETHER_SERVER "Attempt to compile the migrated TES3MP dedicated server" OFF)
-if (BUILD_MORROWIND_TOGETHER_SERVER)
+option(BUILD_MORROWIND_TOGETHER_CLIENT "Build experimental OpenMW client connection entry point" OFF)
+if (BUILD_MORROWIND_TOGETHER_SERVER OR BUILD_MORROWIND_TOGETHER_CLIENT)
     find_package(RakNet REQUIRED)
     find_package(Boost 1.70.0 CONFIG REQUIRED COMPONENTS filesystem iostreams program_options)
     add_subdirectory(components/openmw-mp)
+endif()
+if (BUILD_MORROWIND_TOGETHER_CLIENT)
+    add_subdirectory(tools/morrowind-together/client)
+endif()
+if (BUILD_MORROWIND_TOGETHER_SERVER)
     add_subdirectory(apps/openmw-mp)
 endif()
 

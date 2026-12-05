@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "Player.hpp"
 #include "processors/ProcessorInitializer.hpp"
 #include <RakPeer.h>
@@ -130,6 +131,7 @@ void Networking::processSystemPacket(RakNet::Packet *packet)
             }
         }
         player->setHandshake();
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_SERVER_HANDSHAKE_OK %s", packet->systemAddress.ToString());
         return;
     }
 }
@@ -247,7 +249,8 @@ bool Networking::preInit(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     packetPreInit.setChecksums(&dataFiles);
     packetPreInit.Read();
 
-    if (!packetPreInit.isPacketValid() || dataFiles.empty())
+    if (!packetPreInit.isPacketValid() || dataFiles.empty()
+        || std::any_of(dataFiles.begin(), dataFiles.end(), [](const auto& file) { return file.second.empty(); }))
     {
         LOG_APPEND(TimedLog::LOG_ERROR, "- Packet was invalid");
         peer->CloseConnection(packet->systemAddress, false); // close connection without notification

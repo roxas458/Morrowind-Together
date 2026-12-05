@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$BuildDir)
+param([Parameter(Mandatory=$true)][string]$BuildDir, [switch]$ClientIntegration)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Location).Path
 $server = Get-ChildItem $BuildDir -Filter tes3mp-server.exe -Recurse | Select-Object -First 1
@@ -20,7 +20,15 @@ try {
     if (-not $ready) { throw 'Server readiness timeout: network loop was not entered; inspect the startup stage logs' }
     & $probe.FullName 35675
     if ($LASTEXITCODE -ne 0) { throw "CrabNet probe failed: $LASTEXITCODE" }
-    if (-not $p.WaitForExit(30000)) { throw 'Server failed to stop via Lua timer' }
+    if ($ClientIntegration) {
+        $client = Get-ChildItem $BuildDir -Filter mt-client-check.exe -Recurse | Select-Object -First 1
+        if (-not $client) { throw 'Client check executable missing' }
+        & $client.FullName --mt-connect-check 35675 MT-test.esm 12345 RuntimeClient
+        if ($LASTEXITCODE -ne 0) { throw "Application handshake failed: $LASTEXITCODE" }
+        & $client.FullName --mt-connect-check 35675 MT-test.esm 54321 RuntimeClient
+        if ($LASTEXITCODE -ne 6) { throw "Mismatched data file checksum was not rejected as expected: $LASTEXITCODE" }
+    }
+    if (-not $p.WaitForExit(50000)) { throw 'Server failed to stop via Lua timer' }
     if ($p.ExitCode -ne 0) { throw "Server exit code $($p.ExitCode)" }
     $output = Get-Content $stdout -Raw
     foreach ($marker in @('MT_LUA_SCRIPT_LOADED','MT_LUA_INIT_OK','MT_DATA_CALLBACK_OK','MT_SERVER_READY','MT_TIMER_OK','MT_SERVER_EXIT_OK')) {
@@ -29,6 +37,8 @@ try {
     if ($output -match 'MT_SCRIPT_CRASH') { throw 'Lua script crash' }
     if ([regex]::Matches($output,'A connection is incoming').Count -lt 2) { throw 'Missing server-side incoming connections' }
     if ([regex]::Matches($output,'has disconnected').Count -lt 2) { throw 'Missing server-side disconnects' }
+    if ($ClientIntegration -and $output -notmatch 'MT_SERVER_HANDSHAKE_OK') { throw 'Missing server-side handshake confirmation' }
+    if ($ClientIntegration -and $output -notmatch 'Client was not allowed to connect due to incompatible data files') { throw 'Missing server-side checksum rejection' }
     Write-Host 'Local server runtime validation passed'
 } finally {
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }

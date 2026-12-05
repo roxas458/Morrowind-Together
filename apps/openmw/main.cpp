@@ -11,6 +11,9 @@
 
 #include "engine.hpp"
 #include "options.hpp"
+#ifdef MT_CLIENT_INTEGRATION
+#include "mwmp/ClientSession.hpp"
+#endif
 
 #include <boost/program_options/variables_map.hpp>
 
@@ -211,6 +214,10 @@ namespace
 
 int runApplication(int argc, char* argv[])
 {
+    #ifdef MT_CLIENT_INTEGRATION
+    if (argc > 1 && std::string_view(argv[1]) == "--mt-connect-check")
+        return mwmp::runClientConnectionCheck(argc, argv);
+    #endif
     Platform::init();
 
 #ifdef __APPLE__

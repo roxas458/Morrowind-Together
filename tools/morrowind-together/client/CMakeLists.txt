@@ -1,0 +1,6 @@
+add_library(mt-client-session STATIC "${CMAKE_SOURCE_DIR}/apps/openmw/mwmp/ClientSession.cpp")
+target_compile_features(mt-client-session PUBLIC cxx_std_20)
+target_link_libraries(mt-client-session PUBLIC mt-server-protocol)
+target_include_directories(mt-client-session PUBLIC "${CMAKE_SOURCE_DIR}")
+add_executable(mt-client-check main.cpp)
+target_link_libraries(mt-client-check PRIVATE mt-client-session)

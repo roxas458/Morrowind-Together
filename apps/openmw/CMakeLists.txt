@@ -154,6 +154,11 @@ if(BUILD_OPENMW)
     endif()
 
     target_link_libraries(openmw openmw-lib)
+    if(BUILD_MORROWIND_TOGETHER_CLIENT)
+        target_link_libraries(openmw mt-client-session)
+        target_compile_definitions(openmw PRIVATE MT_CLIENT_INTEGRATION)
+        set_target_properties(openmw PROPERTIES OUTPUT_NAME tes3mp)
+    endif()
 
     # Workaround necessary to ensure osgAnimation::MatrixLinearSampler dynamic casts work under Clang
     # NOTE: it's unclear whether the broken behavior is spec-compliant

@@ -16,12 +16,13 @@ function OnServerInit()
 end
 
 function OnRequestDataFileList()
+    tes3mp.AddDataFileRequirement("MT-test.esm", "12345")
     mark("MT_DATA_CALLBACK_OK")
 end
 
 function OnServerPostInit()
     mark("MT_SERVER_READY")
-    timer = tes3mp.CreateTimer("RuntimeStop", 20000)
+    timer = tes3mp.CreateTimer("RuntimeStop", 40000)
     tes3mp.StartTimer(timer)
 end
 
