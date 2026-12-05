@@ -2,7 +2,7 @@ name: Morrowind Together - Windows server compilation
 on:
   workflow_dispatch:
   push:
-    branches: [server-compilation-0.3.4]
+    branches: [server-compilation-0.3.4, server-runtime-0.3.5]
 permissions:
   contents: read
 concurrency:
@@ -94,13 +94,13 @@ jobs:
       shell: pwsh
       run: |
         $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}"
-        cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64" "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" "-DRakNet_ROOT=$pwd/deps/crabnet" -DBUILD_MORROWIND_TOGETHER_SERVER=ON -DBUILD_MORROWIND_TOGETHER_TRANSPORT=OFF -DBUILD_OPENMW=OFF -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF -DBUILD_MWINIIMPORTER=OFF -DBUILD_OPENCS=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_LTO_BUILD=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64" "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" "-DRakNet_ROOT=$pwd/deps/crabnet" -DBUILD_MORROWIND_TOGETHER_SERVER=ON -DBUILD_MT_RUNTIME_PROBE=ON -DBUILD_MORROWIND_TOGETHER_TRANSPORT=OFF -DBUILD_OPENMW=OFF -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF -DBUILD_MWINIIMPORTER=OFF -DBUILD_OPENCS=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_LTO_BUILD=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Compile and link tes3mp-server
       shell: pwsh
       run: |
-        cmake --build build-server --target tes3mp-server --parallel 3 -- -k 15 2>&1 | Tee-Object -FilePath server-build.log
+        cmake --build build-server --target tes3mp-server mt-runtime-probe --parallel 3 -- -k 15 2>&1 | Tee-Object -FilePath server-build.log
         exit $LASTEXITCODE
 
     - name: Smoke test linked server executable
@@ -115,6 +115,13 @@ jobs:
         & $exe.FullName --check-config "$pwd/files/tes3mp/tes3mp-server-default.cfg"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    - name: Validate real local server runtime
+      shell: pwsh
+      run: |
+        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
+        $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
+        ./tools/morrowind-together/runtime/run.ps1 -BuildDir build-server
+
     - name: Upload compilation diagnostics
       if: always()
       uses: actions/upload-artifact@v4
@@ -122,6 +129,8 @@ jobs:
         name: server-compilation-diagnostics
         path: |
           server-build.log
+          runtime-stdout.log
+          runtime-stderr.log
           build-server/CMakeCache.txt
           build-server/CMakeFiles/CMakeConfigureLog.yaml
           build-server/compile_commands.json

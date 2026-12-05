@@ -1,0 +1,37 @@
+param([Parameter(Mandatory=$true)][string]$BuildDir)
+$ErrorActionPreference = 'Stop'
+$root = (Get-Location).Path
+$server = Get-ChildItem $BuildDir -Filter tes3mp-server.exe -Recurse | Select-Object -First 1
+$probe = Get-ChildItem $BuildDir -Filter mt-runtime-probe.exe -Recurse | Select-Object -First 1
+if (-not $server -or -not $probe) { throw 'Runtime binaries missing' }
+New-Item -ItemType Directory -Force runtime-server/scripts, runtime-server/data | Out-Null
+Copy-Item tools/morrowind-together/runtime/runtime.lua runtime-server/scripts/runtime.lua -Force
+$stdout = Join-Path $root 'runtime-stdout.log'
+$stderr = Join-Path $root 'runtime-stderr.log'
+$p = Start-Process -FilePath $server.FullName -ArgumentList @('--no-logs','--config','tools/morrowind-together/runtime/runtime.cfg') -WorkingDirectory $root -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -NoNewWindow
+try {
+    $ready = $false
+    for ($i=0; $i -lt 100; $i++) {
+        $p.Refresh()
+        if ($p.HasExited) { throw "Server exited before ready: $($p.ExitCode)" }
+        if ((Get-Content $stdout -Raw -ErrorAction SilentlyContinue) -match 'MT_SERVER_READY') { $ready = $true; break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (-not $ready) { throw 'Server readiness timeout' }
+    & $probe.FullName 35675
+    if ($LASTEXITCODE -ne 0) { throw "CrabNet probe failed: $LASTEXITCODE" }
+    if (-not $p.WaitForExit(30000)) { throw 'Server failed to stop via Lua timer' }
+    if ($p.ExitCode -ne 0) { throw "Server exit code $($p.ExitCode)" }
+    $output = Get-Content $stdout -Raw
+    foreach ($marker in @('MT_LUA_INIT_OK','MT_DATA_CALLBACK_OK','MT_SERVER_READY','MT_TIMER_OK','MT_SERVER_EXIT_OK')) {
+        if ($output -notmatch $marker) { throw "Missing marker $marker" }
+    }
+    if ($output -match 'MT_SCRIPT_CRASH') { throw 'Lua script crash' }
+    if ([regex]::Matches($output,'A connection is incoming').Count -lt 2) { throw 'Missing server-side incoming connections' }
+    if ([regex]::Matches($output,'has disconnected').Count -lt 2) { throw 'Missing server-side disconnects' }
+    Write-Host 'Local server runtime validation passed'
+} finally {
+    if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+    Get-Content $stdout -ErrorAction SilentlyContinue
+    Get-Content $stderr -ErrorAction SilentlyContinue
+}

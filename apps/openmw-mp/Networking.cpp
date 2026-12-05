@@ -236,6 +236,7 @@ bool Networking::preInit(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "%s sent wrong first packet (ID_GAME_PREINIT was expected)",
                            packet->systemAddress.ToString());
         peer->CloseConnection(packet->systemAddress, true);
+        return false;
     }
 
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Received ID_GAME_PREINIT from %s", packet->systemAddress.ToString());
@@ -517,7 +518,9 @@ int Networking::mainLoop()
             break;
         for (packet=peer->Receive(); packet; peer->DeallocatePacket(packet), packet=peer->Receive())
         {
-            if (getMasterClient()->Process(packet))
+            if (!packet->data || packet->length == 0)
+                continue;
+            if (getMasterClient() && getMasterClient()->Process(packet))
                 continue;
 
             switch (packet->data[0])
@@ -556,7 +559,9 @@ int Networking::mainLoop()
                     break;
                 default:
                 {
-                    RakNet::BitStream bsIn(&packet->data[1], packet->length, false);
+                    if (packet->length < 1 + RakNet::RakNetGUID::size())
+                        break;
+                    RakNet::BitStream bsIn(&packet->data[1], packet->length - 1, false);
                     bsIn.IgnoreBytes((unsigned int) RakNet::RakNetGUID::size()); // Ignore GUID from received packet
 
 

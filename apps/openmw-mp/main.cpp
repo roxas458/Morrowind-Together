@@ -84,10 +84,17 @@ void breakpad(std::string pathToDump){}
 void breakpad_close(){}
 #endif
 
-std::string loadSettings (const Files::ConfigurationManager& mCfgMgr)
+std::string loadSettings (const Files::ConfigurationManager& mCfgMgr, const std::string& explicitConfig)
 {
     Settings::SettingsFileParser parser;
     Settings::Manager::clear();
+    if (!explicitConfig.empty())
+    {
+        if (!std::filesystem::is_regular_file(explicitConfig))
+            throw std::runtime_error("Explicit server configuration not found");
+        parser.loadSettingsFile(explicitConfig, Settings::Manager::mDefaultSettings);
+        return explicitConfig;
+    }
     // Create the settings manager and load default settings file
     const std::string localdefault = (mCfgMgr.getLocalPath() / "tes3mp-server-default.cfg").string();
     const std::string globaldefault = (mCfgMgr.getGlobalPath() / "tes3mp-server-default.cfg").string();
@@ -138,6 +145,7 @@ boost::program_options::variables_map launchOptions(int argc, char *argv[])
 
     desc.add_options()
             ("resources", bpo::value<std::string>()->default_value("resources"), "set resources directory")
+            ("config", bpo::value<std::string>()->default_value(""), "use only the specified server configuration")
             ("no-logs", bpo::value<bool>()->implicit_value(true)->default_value(false),
              "Do not write logs. Useful for daemonizing.");
 
@@ -155,7 +163,7 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 0.3.4"
+        std::cout << "Morrowind Together 0.3.5"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
@@ -187,13 +195,11 @@ int main(int argc, char *argv[])
     }
     Settings::Manager mgr;
     Files::ConfigurationManager cfgMgr;
-    std::filesystem::create_directories(cfgMgr.getLogPath());
-
-    breakpad(cfgMgr.getLogPath().string());
-
-    loadSettings(cfgMgr);
-
     auto variables = launchOptions(argc, argv);
+    if (!variables["no-logs"].as<bool>())
+        std::filesystem::create_directories(cfgMgr.getLogPath());
+    breakpad(cfgMgr.getLogPath().string());
+    loadSettings(cfgMgr, variables["config"].as<std::string>());
 
     std::string commitHash(Version::getCommitHash());
 
@@ -360,7 +366,9 @@ int main(int argc, char *argv[])
         throw; //fall through
     }
 
+    peer->Shutdown(300);
     RakNet::RakPeerInterface::DestroyInstance(peer);
+    Script::UnloadScripts();
 
     if (code == 0)
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Quitting peacefully.");

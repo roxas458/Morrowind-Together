@@ -43,6 +43,7 @@ Script::Script(const char *path)
     catch (...)
     {
         lang->FreeProgram();
+        delete lang;
         throw;
     }
 

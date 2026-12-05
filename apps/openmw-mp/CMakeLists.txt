@@ -223,3 +223,11 @@ add_custom_command(TARGET tes3mp-server POST_BUILD
 if(WIN32)
     target_compile_definitions(tes3mp-server PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
+
+# Test-only client: real CrabNet transport, no game assets or gameplay simulation.
+option(BUILD_MT_RUNTIME_PROBE "Build local server validation client" OFF)
+if(BUILD_MT_RUNTIME_PROBE)
+    add_executable(mt-runtime-probe "${CMAKE_SOURCE_DIR}/tools/morrowind-together/runtime/probe.cpp")
+    target_compile_features(mt-runtime-probe PRIVATE cxx_std_20)
+    target_link_libraries(mt-runtime-probe PRIVATE mt-server-protocol)
+endif()
