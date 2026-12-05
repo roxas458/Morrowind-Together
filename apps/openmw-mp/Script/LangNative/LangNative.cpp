@@ -28,7 +28,9 @@ void LangNative::LoadProgram(const char *filename)
     fclose(file);
 
 #ifdef _WIN32
-    lib = LoadLibrary(filename);
+    // The legacy script loader uses narrow paths (including its fopen check).
+    // Select the matching Windows API explicitly under UNICODE builds.
+    lib = LoadLibraryA(filename);
 #else
     lib = dlopen(filename, RTLD_LAZY);
 #endif
