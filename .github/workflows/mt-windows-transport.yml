@@ -1,0 +1,43 @@
+name: Morrowind Together - Windows transport validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [server-integration-0.3.1]
+    paths:
+      - '.github/workflows/mt-windows-transport.yml'
+      - 'tools/morrowind-together/transport/**'
+      - 'components/openmw-mp/Packets/BasePacket.*'
+      - 'cmake/FindRakNet.cmake'
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout original TES3MP CrabNet
+        uses: actions/checkout@v4
+        with:
+          repository: TES3MP/CrabNet
+          ref: 19e66190e83f53bcdcbcd6513238ed2e54878a21
+          path: crabnet-source
+          persist-credentials: false
+      - name: Build and install CrabNet x64
+        shell: pwsh
+        run: |
+          cmake -S crabnet-source -B build/crabnet -G "Visual Studio 17 2022" -A x64 -DCRABNET_ENABLE_DLL=OFF -DCRABNET_ENABLE_STATIC=ON -DCRABNET_ENABLE_SAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=$pwd/build/crabnet-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/crabnet --config Release --target RakNetLibStatic --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build/crabnet --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure and build original packet transport
+        shell: pwsh
+        run: |
+          cmake -S tools/morrowind-together/transport -B build/mt-transport -G "Visual Studio 17 2022" -A x64 "-DRakNet_ROOT=$pwd/build/crabnet-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/mt-transport --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run packet smoke test
+        run: ctest --test-dir build/mt-transport -C Release --output-on-failure
