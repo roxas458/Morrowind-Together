@@ -5,6 +5,9 @@
 #include <cmath>
 #include <iterator>
 #include <type_traits>
+#include <variant>
+#include <utility>
+#include <components/esm/refid.hpp>
 #include <string>
 #include <RakNetTypes.h>
 #include <BitStream.h>
@@ -54,7 +57,36 @@ namespace mwmp
         // Explicit codecs: never serialize process-local RefId storage as raw bytes.
         bool RW(ESM::RefId &id, bool write, bool compress = false);
         bool RWCell(ESM::Cell &cell, bool write);
-        bool RWActiveEffect(ESM::ActiveEffect &effect, bool write);
+        template<class Effect>
+        bool RWActiveEffect(Effect& effect, bool write)
+        {
+            if (!packetValid || !bs) return packetValid = false;
+            Effect value{};
+            if (write) value = effect;
+            if (!RW(value.mEffectId, write) || value.mEffectId.empty())
+                return packetValid = false;
+            // RefNum-valued summon arguments need global reference authority first.
+            // Accept only record-ID arguments, including empty.
+            std::uint8_t kind = 0;
+            if (write && !std::holds_alternative<ESM::RefId>(value.mArg))
+                return packetValid = false;
+            if (!RW(kind, write) || kind != 0) return packetValid = false;
+            ESM::RefId arg;
+            if (write) arg = std::get<ESM::RefId>(value.mArg);
+            if (!RW(arg, write)) return false;
+            value.mArg = arg;
+            if (!RW(value.mMagnitude, write) || !RW(value.mMinMagnitude, write)
+                || !RW(value.mMaxMagnitude, write) || !RW(value.mDuration, write)
+                || !RW(value.mTimeLeft, write) || !RW(value.mEffectIndex, write)
+                || !RW(value.mFlags, write))
+                return false;
+            if (!std::isfinite(value.mMagnitude) || !std::isfinite(value.mMinMagnitude)
+                || !std::isfinite(value.mMaxMagnitude) || !std::isfinite(value.mDuration)
+                || !std::isfinite(value.mTimeLeft))
+                return packetValid = false;
+            if (!write) effect = std::move(value);
+            return true;
+        }
         bool RWRecordEffect(ESM::ENAMstruct &effect, bool write);
 
         template<class Stat>

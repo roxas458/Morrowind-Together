@@ -1,3 +1,4 @@
+#include "LegacyEffect.hpp"
 #include "Spells.hpp"
 
 #include <components/misc/stringops.hpp>
@@ -96,7 +97,7 @@ void SpellFunctions::AddSpell(unsigned short pid, const char* spellId) noexcept
     GET_PLAYER(pid, player, );
 
     ESM::Spell spell;
-    spell.mId = spellId;
+    spell.mId = ESM::RefId::stringRefId(spellId);
 
     player->spellbookChanges.spells.push_back(spell);
 }
@@ -122,12 +123,9 @@ void SpellFunctions::AddSpellActiveEffect(unsigned short pid, int effectId, doub
     Player* player;
     GET_PLAYER(pid, player, );
 
-    ESM::ActiveEffect effect;
-    effect.mEffectId = effectId;
-    effect.mMagnitude = magnitude;
-    effect.mDuration = duration;
-    effect.mTimeLeft = timeLeft;
-    effect.mArg = arg;
+    ESM::ActiveEffect effect{};
+    if (!LegacyEffect::make(effect, effectId, magnitude, duration, timeLeft, arg))
+        return;
 
     storedActiveEffects.push_back(effect);
 }
@@ -153,7 +151,7 @@ const char *SpellFunctions::GetSpellId(unsigned short pid, unsigned int index) n
     if (index >= player->spellbookChanges.spells.size())
         return "invalid";
 
-    return player->spellbookChanges.spells.at(index).mId.c_str();
+    return player->spellbookChanges.spells.at(index).mId.getRefIdString().c_str();
 }
 
 const char* SpellFunctions::GetSpellsActiveId(unsigned short pid, unsigned int index) noexcept
@@ -208,7 +206,7 @@ unsigned int SpellFunctions::GetSpellsActiveEffectId(unsigned short pid, unsigne
     if (spellIndex >= player->spellsActiveChanges.activeSpells.size())
         return 0;
 
-    return player->spellsActiveChanges.activeSpells.at(spellIndex).params.mEffects.at(effectIndex).mEffectId;
+    return LegacyEffect::id(player->spellsActiveChanges.activeSpells.at(spellIndex).params.mEffects.at(effectIndex));
 }
 
 int SpellFunctions::GetSpellsActiveEffectArg(unsigned short pid, unsigned int spellIndex, unsigned int effectIndex) noexcept
@@ -219,7 +217,7 @@ int SpellFunctions::GetSpellsActiveEffectArg(unsigned short pid, unsigned int sp
     if (spellIndex >= player->spellsActiveChanges.activeSpells.size())
         return 0;
 
-    return player->spellsActiveChanges.activeSpells.at(spellIndex).params.mEffects.at(effectIndex).mArg;
+    return LegacyEffect::arg(player->spellsActiveChanges.activeSpells.at(spellIndex).params.mEffects.at(effectIndex));
 }
 
 double SpellFunctions::GetSpellsActiveEffectMagnitude(unsigned short pid, unsigned int spellIndex, unsigned int effectIndex) noexcept

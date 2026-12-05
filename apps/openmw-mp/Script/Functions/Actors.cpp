@@ -1,3 +1,4 @@
+#include "LegacyEffect.hpp"
 #include <components/openmw-mp/NetworkMessages.hpp>
 #include <components/openmw-mp/Base/BaseActor.hpp>
 
@@ -257,12 +258,12 @@ unsigned int ActorFunctions::GetActorSpellsActiveEffectCount(unsigned int actorI
 
 unsigned int ActorFunctions::GetActorSpellsActiveEffectId(unsigned int actorIndex, unsigned int spellIndex, unsigned int effectIndex) noexcept
 {
-    return readActorList->baseActors.at(actorIndex).spellsActiveChanges.activeSpells.at(spellIndex).params.mEffects.at(effectIndex).mEffectId;
+    return LegacyEffect::id(readActorList->baseActors.at(actorIndex).spellsActiveChanges.activeSpells.at(spellIndex).params.mEffects.at(effectIndex));
 }
 
 int ActorFunctions::GetActorSpellsActiveEffectArg(unsigned int actorIndex, unsigned int spellIndex, unsigned int effectIndex) noexcept
 {
-    return readActorList->baseActors.at(actorIndex).spellsActiveChanges.activeSpells.at(spellIndex).params.mEffects.at(effectIndex).mArg;
+    return LegacyEffect::arg(readActorList->baseActors.at(actorIndex).spellsActiveChanges.activeSpells.at(spellIndex).params.mEffects.at(effectIndex));
 }
 
 double ActorFunctions::GetActorSpellsActiveEffectMagnitude(unsigned int actorIndex, unsigned int spellIndex, unsigned int effectIndex) noexcept
@@ -504,12 +505,9 @@ void ActorFunctions::AddActorSpellActive(const char* spellId, const char* displa
 
 void ActorFunctions::AddActorSpellActiveEffect(int effectId, double magnitude, double duration, double timeLeft, int arg) noexcept
 {
-    ESM::ActiveEffect effect;
-    effect.mEffectId = effectId;
-    effect.mMagnitude = magnitude;
-    effect.mDuration = duration;
-    effect.mTimeLeft = timeLeft;
-    effect.mArg = arg;
+    ESM::ActiveEffect effect{};
+    if (!LegacyEffect::make(effect, effectId, magnitude, duration, timeLeft, arg))
+        return;
 
     storedActorActiveEffects.push_back(effect);
 }
