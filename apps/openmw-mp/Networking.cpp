@@ -496,7 +496,7 @@ void signalHandler(int signum)
     }
 }
 
-int Networking::mainLoop()
+int Networking::mainLoop(bool headless)
 {
     RakNet::Packet *packet;
 
@@ -514,7 +514,7 @@ int Networking::mainLoop()
         sigaction(SIGTERM, &sigIntHandler, NULL);
         sigaction(SIGINT, &sigIntHandler, NULL);
 #endif
-        if (kbhit() && getch() == '\n')
+        if (!headless && kbhit() && getch() == '\n')
             break;
         for (packet=peer->Receive(); packet; peer->DeallocatePacket(packet), packet=peer->Receive())
         {

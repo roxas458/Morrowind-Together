@@ -146,6 +146,7 @@ boost::program_options::variables_map launchOptions(int argc, char *argv[])
     desc.add_options()
             ("resources", bpo::value<std::string>()->default_value("resources"), "set resources directory")
             ("config", bpo::value<std::string>()->default_value(""), "use only the specified server configuration")
+            ("headless", bpo::bool_switch()->default_value(false), "disable interactive console input")
             ("no-logs", bpo::value<bool>()->implicit_value(true)->default_value(false),
              "Do not write logs. Useful for daemonizing.");
 
@@ -290,8 +291,13 @@ int main(int argc, char *argv[])
 
     try
     {
-        for (auto plugin : plugins)
+        for (const auto& plugin : plugins)
+        {
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Loading server script: %s", plugin.c_str());
             Script::LoadScript(plugin.c_str(), pluginHome.c_str());
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Loaded server script: %s", plugin.c_str());
+        }
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Starting CrabNet listener on %s:%d", address.c_str(), port);
 
         switch (peer->Startup((unsigned) players, &sd, 1))
         {
@@ -317,6 +323,7 @@ int main(int argc, char *argv[])
 
         peer->SetMaximumIncomingConnections((unsigned short) (players));
 
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "CrabNet listener started; initializing server controllers");
         Networking networking(peer);
         networking.setServerPassword(password);
 
@@ -352,9 +359,10 @@ int main(int argc, char *argv[])
             networking.getMasterClient()->Start();
         }
 
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server controllers initialized; invoking post-init callbacks");
         networking.postInit();
-
-        code = networking.mainLoop();
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server initialization finished; entering network loop");
+        code = networking.mainLoop(variables["headless"].as<bool>());
 
         if (networking.getMasterClient())
             networking.getMasterClient()->Stop();

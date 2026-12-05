@@ -38,7 +38,7 @@ namespace  mwmp
         int getAvgPing(RakNet::AddressOrGUID) const;
         unsigned short getPort() const;
 
-        int mainLoop();
+        int mainLoop(bool headless = false);
 
         void stopServer(int code);
 
