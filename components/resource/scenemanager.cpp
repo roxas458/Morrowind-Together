@@ -672,8 +672,15 @@ namespace Resource
                 {
                     osgAnimation::RigGeometry* foundRigGeometry = static_cast<osgAnimation::RigGeometry*>(foundRigNode);
 
+                    // Keep the geometry, arrays, callbacks, and texture objects independent,
+                    // but retain the cached image through its reference-counted pointer.
+                    // Copying pixel buffers is unnecessary for skinning, and OSG 3.6.5 can
+                    // fault in Image::Image when cloning imported Collada textures.
+                    const osg::CopyOp rigCopy(
+                        osg::CopyOp::DEEP_COPY_ALL & ~osg::CopyOp::DEEP_COPY_IMAGES);
+                    Log(Debug::Debug) << "Converting imported rig: " << normalizedFilename;
                     osg::ref_ptr<SceneUtil::RigGeometryHolder> newRig
-                        = new SceneUtil::RigGeometryHolder(*foundRigGeometry, osg::CopyOp::DEEP_COPY_ALL);
+                        = new SceneUtil::RigGeometryHolder(*foundRigGeometry, rigCopy);
 
                     if (foundRigGeometry->getStateSet())
                         newRig->setStateSet(foundRigGeometry->getStateSet());
