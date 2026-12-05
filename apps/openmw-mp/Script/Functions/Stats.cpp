@@ -1,4 +1,6 @@
 #include "Stats.hpp"
+#include "LegacyRefId.hpp"
+#include <array>
 
 #include <iostream>
 
@@ -10,6 +12,49 @@
 
 #include <apps/openmw-mp/Networking.hpp>
 #include <apps/openmw-mp/Script/ScriptFunctions.hpp>
+
+namespace
+{
+    constexpr std::array<const char*, ESM::Attribute::Length> attributeNames = {
+    "Strength",
+    "Intelligence",
+    "Willpower",
+    "Agility",
+    "Speed",
+    "Endurance",
+    "Personality",
+    "Luck"
+};
+    constexpr std::array<const char*, ESM::Skill::Length> skillNames = {
+        "Block",
+        "Armorer",
+        "Mediumarmor",
+        "Heavyarmor",
+        "Bluntweapon",
+        "Longblade",
+        "Axe",
+        "Spear",
+        "Athletics",
+        "Enchant",
+        "Destruction",
+        "Alteration",
+        "Illusion",
+        "Conjuration",
+        "Mysticism",
+        "Restoration",
+        "Alchemy",
+        "Unarmored",
+        "Security",
+        "Sneak",
+        "Acrobatics",
+        "Lightarmor",
+        "Shortblade",
+        "Marksman",
+        "Mercantile",
+        "Speechcraft",
+        "Handtohand",
+    };
+}
 
 int StatsFunctions::GetAttributeCount() noexcept
 {
@@ -25,7 +70,7 @@ int StatsFunctions::GetAttributeId(const char *name) noexcept
 {
     for (int x = 0; x < ESM::Attribute::Length; x++)
     {
-        if (Misc::StringUtils::ciEqual(name, ESM::Attribute::sAttributeNames[x]))
+        if (Misc::StringUtils::ciEqual(name, attributeNames[x]))
         {
             return x;
         }
@@ -38,7 +83,7 @@ int StatsFunctions::GetSkillId(const char *name) noexcept
 {
     for (int x = 0; x < ESM::Skill::Length; x++)
     {
-        if (Misc::StringUtils::ciEqual(name, ESM::Skill::sSkillNames[x]))
+        if (Misc::StringUtils::ciEqual(name, skillNames[x]))
         {
             return x;
         }
@@ -52,7 +97,7 @@ const char *StatsFunctions::GetAttributeName(unsigned short attributeId) noexcep
     if (attributeId >= ESM::Attribute::Length)
         return "invalid";
 
-    return ESM::Attribute::sAttributeNames[attributeId].c_str();
+    return attributeNames[attributeId];
 }
 
 const char *StatsFunctions::GetSkillName(unsigned short skillId) noexcept
@@ -60,7 +105,7 @@ const char *StatsFunctions::GetSkillName(unsigned short skillId) noexcept
     if (skillId >= ESM::Skill::Length)
         return "invalid";
 
-    return ESM::Skill::sSkillNames[skillId].c_str();
+    return skillNames[skillId];
 }
 
 const char *StatsFunctions::GetName(unsigned short pid) noexcept
@@ -77,7 +122,7 @@ const char *StatsFunctions::GetRace(unsigned short pid) noexcept
     Player *player;
     GET_PLAYER(pid, player, 0);
 
-    return player->npc.mRace.c_str();
+    return mwmp::LegacyRefId::text(player->npc.mRace);
 }
 
 const char *StatsFunctions::GetHead(unsigned short pid) noexcept
@@ -85,7 +130,7 @@ const char *StatsFunctions::GetHead(unsigned short pid) noexcept
     Player *player;
     GET_PLAYER(pid, player, 0);
 
-    return player->npc.mHead.c_str();
+    return mwmp::LegacyRefId::text(player->npc.mHead);
 }
 
 const char *StatsFunctions::GetHairstyle(unsigned short pid) noexcept
@@ -93,7 +138,7 @@ const char *StatsFunctions::GetHairstyle(unsigned short pid) noexcept
     Player *player;
     GET_PLAYER(pid, player, 0);
 
-    return player->npc.mHair.c_str();
+    return mwmp::LegacyRefId::text(player->npc.mHair);
 }
 
 int StatsFunctions::GetIsMale(unsigned short pid) noexcept
@@ -266,7 +311,7 @@ int StatsFunctions::GetSkillIncrease(unsigned short pid, unsigned int attributeI
     Player *player;
     GET_PLAYER(pid, player, 0);
 
-    if (attributeId > ESM::Attribute::Length)
+    if (attributeId >= ESM::Attribute::Length)
         return 0;
 
     return player->npcStats.mSkillIncrease[attributeId];
@@ -300,9 +345,9 @@ void StatsFunctions::SetRace(unsigned short pid, const char *race) noexcept
         return;
 
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_VERBOSE, "Setting race for %s: %s -> %s", player->npc.mName.c_str(),
-                       player->npc.mRace.c_str(), race);
+                       mwmp::LegacyRefId::text(player->npc.mRace), race);
 
-    player->npc.mRace = race;
+    player->npc.mRace = mwmp::LegacyRefId::from(race);
 }
 
 void StatsFunctions::SetHead(unsigned short pid, const char *head) noexcept
@@ -313,7 +358,7 @@ void StatsFunctions::SetHead(unsigned short pid, const char *head) noexcept
     if (player->npc.mHead == head)
         return;
 
-    player->npc.mHead = head;
+    player->npc.mHead = mwmp::LegacyRefId::from(head);
 }
 
 void StatsFunctions::SetHairstyle(unsigned short pid, const char *hairstyle) noexcept
@@ -324,7 +369,7 @@ void StatsFunctions::SetHairstyle(unsigned short pid, const char *hairstyle) noe
     if (player->npc.mHair == hairstyle)
         return;
 
-    player->npc.mHair = hairstyle;
+    player->npc.mHair = mwmp::LegacyRefId::from(hairstyle);
 }
 
 void StatsFunctions::SetIsMale(unsigned short pid, int state) noexcept
@@ -550,7 +595,7 @@ void StatsFunctions::SetSkillIncrease(unsigned short pid, unsigned int attribute
     Player *player;
     GET_PLAYER(pid, player,);
 
-    if (attributeId > ESM::Attribute::Length)
+    if (attributeId >= ESM::Attribute::Length)
         return;
 
     player->npcStats.mSkillIncrease[attributeId] = value;

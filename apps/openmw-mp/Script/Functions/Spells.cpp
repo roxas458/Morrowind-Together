@@ -1,4 +1,5 @@
 #include "LegacyEffect.hpp"
+#include "LegacyRefId.hpp"
 #include "Spells.hpp"
 
 #include <components/misc/stringops.hpp>
@@ -97,7 +98,7 @@ void SpellFunctions::AddSpell(unsigned short pid, const char* spellId) noexcept
     GET_PLAYER(pid, player, );
 
     ESM::Spell spell;
-    spell.mId = ESM::RefId::stringRefId(spellId);
+    spell.mId = LegacyRefId::from(spellId);
 
     player->spellbookChanges.spells.push_back(spell);
 }
@@ -151,7 +152,7 @@ const char *SpellFunctions::GetSpellId(unsigned short pid, unsigned int index) n
     if (index >= player->spellbookChanges.spells.size())
         return "invalid";
 
-    return player->spellbookChanges.spells.at(index).mId.getRefIdString().c_str();
+    return LegacyRefId::text(player->spellbookChanges.spells.at(index).mId);
 }
 
 const char* SpellFunctions::GetSpellsActiveId(unsigned short pid, unsigned int index) noexcept

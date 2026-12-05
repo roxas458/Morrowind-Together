@@ -128,6 +128,10 @@ foreach(_mt_header IN LISTS _mt_esm3_headers)
         file(WRITE "${_mt_compat}/components/esm/${_mt_name}" "#pragma once\n#include <components/esm3/${_mt_name}>\n")
     endif()
 endforeach()
+# The former StringUtils class became a namespace in OpenMW 0.51.
+file(MAKE_DIRECTORY "${_mt_compat}/components/misc")
+file(WRITE "${_mt_compat}/components/misc/stringops.hpp"
+    "#pragma once\n#include <components/misc/strings/algorithm.hpp>\n#include <components/misc/utf8stream.hpp>\n")
 target_include_directories(mt-server-protocol PUBLIC "${_mt_compat}")
 target_link_libraries(mt-server-protocol PUBLIC components RakNet::RakNet Boost::filesystem)
 

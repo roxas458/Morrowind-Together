@@ -46,6 +46,7 @@ ESM::Cell Utils::getCellFromDescription(std::string cellDescription)
         cell.mName = cellDescription;
     }
 
+    cell.updateId();
     return cell;
 }
 

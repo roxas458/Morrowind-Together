@@ -10,6 +10,7 @@ mwmp::PacketPreInit::PacketPreInit(RakNet::RakPeerInterface *peer) : BasePacket(
 void mwmp::PacketPreInit::Packet(RakNet::BitStream *newBitstream, bool send)
 {
     BasePacket::Packet(newBitstream, send);
+    if (!packetValid || !checksums) { packetValid = false; return; }
 
     const RakNet::BitSize_t packetSize = bs->GetNumberOfBytesUsed();
     uint32_t expectedPacketSize = BasePacket::headerSize() + sizeof(uint32_t);
@@ -20,8 +21,8 @@ void mwmp::PacketPreInit::Packet(RakNet::BitStream *newBitstream, bool send)
         return;
     }
 
-    uint32_t numberOfChecksums = checksums->size();
-    RW(numberOfChecksums, send);
+    uint32_t numberOfChecksums = send ? static_cast<uint32_t>(checksums->size()) : 0;
+    if (!RW(numberOfChecksums, send)) return;
 
     if (numberOfChecksums > maxPlugins)
     {
@@ -47,7 +48,7 @@ void mwmp::PacketPreInit::Packet(RakNet::BitStream *newBitstream, bool send)
             nas.strSize = checksumIt->first.size();
             nas.hashN = checksumIt++->second.size();
         }
-        RW(nas, send);
+        if (!RW(nas, send)) return;
 
         expectedPacketSize += nas.strSize + nas.hashN;
 
@@ -79,11 +80,11 @@ void mwmp::PacketPreInit::Packet(RakNet::BitStream *newBitstream, bool send)
 
     for (auto &&checksum : *checksums)
     {
-        RW(checksum.first, send, false, numberOfHashesIt->strSize);
+        if (!RW(checksum.first, send, false, numberOfHashesIt->strSize)) return;
 
         checksum.second.resize(numberOfHashesIt->hashN);
         for (auto &&hash : checksum.second)
-            RW(hash, send);
+            if (!RW(hash, send)) return;
         ++numberOfHashesIt;
     }
 }

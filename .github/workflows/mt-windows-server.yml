@@ -1,0 +1,128 @@
+name: Morrowind Together - Windows server compilation
+on:
+  workflow_dispatch:
+  push:
+    branches: [server-compilation-0.3.4]
+permissions:
+  contents: read
+concurrency:
+  group: mt-server-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  server:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      archive: FAILEDTODOWNLOAD
+    steps:
+    - uses: actions/checkout@v6
+
+    - shell: bash
+      name: Add deps version env to GITHUB_ENV, stripping comments
+      run: |
+        sed '/^\s*#/d; /^\s*$/d' "${{ github.workspace }}/CI/deps_versions.msvc.sh" >> $GITHUB_ENV
+
+    - name: Create directories for dependencies
+      run: |
+        mkdir -p ${{ github.workspace }}/deps
+        mkdir -p ${{ github.workspace }}/deps/Qt
+
+    - name: Download prebuilt vcpkg packages
+      working-directory: ${{ github.workspace }}/deps
+      run: |
+        $MANIFEST = "vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}-manifest.txt"
+        curl --fail --retry 3 -L -o "$MANIFEST" "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$MANIFEST"
+        $lines = Get-Content "$MANIFEST"
+        $URL = $lines[0]
+        $split = -split $lines[1]
+        $HASH = $split[0]
+        $FILE = $split[1]
+        curl --fail --retry 3 -L -o "$FILE" "$URL"
+        $filehash = Get-FileHash "$FILE" -Algorithm SHA512
+        if ( $filehash.hash -ne "$HASH" ) {
+          exit 1
+        }
+        echo "archive=$FILE" >> $env:GITHUB_ENV
+
+    - name: Extract archived prebuilt vcpkg packages
+      working-directory: ${{ github.workspace }}/deps
+      run: 7z x -y -ovcpkg-x64-windows-2022-${{ env.VCPKG_TAG }} $env:archive
+
+    - name: Cache Qt
+      id: qt-cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64
+        key: qt-cache-${{ env.QT_VER }}-msvc2019_64-v1
+
+    - name: Download aqt
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      working-directory: ${{ github.workspace }}/deps/Qt
+      run: >
+        curl --fail --retry 3 -L
+        -o aqt_x64.exe
+        https://github.com/miurahr/aqtinstall/releases/download/v3.1.15/aqt_x64.exe
+
+    - name: Install Qt with aqt
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      working-directory: ${{ github.workspace }}/deps/Qt
+      run: .\aqt_x64.exe install-qt windows desktop ${{ env.QT_VER }} win64_msvc2019_64
+
+    - uses: ilammy/msvc-dev-cmd@v1
+
+    - uses: seanmiddleditch/gha-setup-ninja@master
+
+    - name: Checkout TES3MP CrabNet
+      uses: actions/checkout@v4
+      with:
+        repository: TES3MP/CrabNet
+        ref: 19e66190e83f53bcdcbcd6513238ed2e54878a21
+        path: crabnet-source
+        persist-credentials: false
+
+    - name: Build CrabNet
+      shell: pwsh
+      run: |
+        cmake -S crabnet-source -B build-crabnet -G Ninja -DCMAKE_BUILD_TYPE=Release -DCRABNET_ENABLE_DLL=OFF -DCRABNET_ENABLE_STATIC=ON -DCRABNET_ENABLE_SAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=$pwd/deps/crabnet"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build-crabnet --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --install build-crabnet
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Configure full migrated server
+      shell: pwsh
+      run: |
+        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}"
+        cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64" "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" "-DRakNet_ROOT=$pwd/deps/crabnet" -DBUILD_MORROWIND_TOGETHER_SERVER=ON -DBUILD_MORROWIND_TOGETHER_TRANSPORT=OFF -DBUILD_OPENMW=OFF -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF -DBUILD_MWINIIMPORTER=OFF -DBUILD_OPENCS=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_LTO_BUILD=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Compile and link tes3mp-server
+      shell: pwsh
+      run: |
+        cmake --build build-server --target tes3mp-server --parallel 3 -- -k 15 2>&1 | Tee-Object -FilePath server-build.log
+        exit $LASTEXITCODE
+
+    - name: Smoke test linked server executable
+      shell: pwsh
+      run: |
+        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
+        $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
+        $exe = Get-ChildItem build-server -Filter tes3mp-server.exe -Recurse | Select-Object -First 1
+        if (-not $exe) { throw "Server executable missing" }
+        & $exe.FullName --version
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        & $exe.FullName --check-config "$pwd/files/tes3mp/tes3mp-server-default.cfg"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Upload compilation diagnostics
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: server-compilation-diagnostics
+        path: |
+          server-build.log
+          build-server/CMakeCache.txt
+          build-server/CMakeFiles/CMakeConfigureLog.yaml
+          build-server/compile_commands.json
+        if-no-files-found: warn

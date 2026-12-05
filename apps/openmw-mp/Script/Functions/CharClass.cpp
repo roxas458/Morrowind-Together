@@ -1,4 +1,5 @@
 #include "CharClass.hpp"
+#include "LegacyRefId.hpp"
 
 #include <components/openmw-mp/NetworkMessages.hpp>
 
@@ -10,7 +11,7 @@ const char *CharClassFunctions::GetDefaultClass(unsigned short pid) noexcept
     Player *player;
     GET_PLAYER(pid, player, "");
 
-    return player->charClass.mId.c_str();
+    return mwmp::LegacyRefId::text(player->charClass.mId);
 }
 
 const char *CharClassFunctions::GetClassName(unsigned short pid) noexcept
@@ -83,7 +84,7 @@ void CharClassFunctions::SetDefaultClass(unsigned short pid, const char *id) noe
     Player *player;
     GET_PLAYER(pid, player,);
 
-    player->charClass.mId = id;
+    player->charClass.mId = mwmp::LegacyRefId::from(id);
 }
 void CharClassFunctions::SetClassName(unsigned short pid, const char *name) noexcept
 {
@@ -91,7 +92,7 @@ void CharClassFunctions::SetClassName(unsigned short pid, const char *name) noex
     GET_PLAYER(pid, player,);
 
     player->charClass.mName = name;
-    player->charClass.mId = "";
+    player->charClass.mId = {};
 }
 void CharClassFunctions::SetClassDesc(unsigned short pid, const char *desc) noexcept
 {

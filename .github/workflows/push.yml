@@ -1,8 +1,9 @@
 name: Build and test
 
 on:
-- push
-- pull_request
+  push:
+    branches-ignore: [server-compilation-0.3.4]
+  pull_request:
 
 env:
   BUILD_TYPE: RelWithDebInfo

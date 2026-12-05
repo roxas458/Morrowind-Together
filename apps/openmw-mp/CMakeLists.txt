@@ -23,7 +23,7 @@ if(BUILD_WITH_LUA)
     find_package(LuaJit REQUIRED)
 
     MESSAGE(STATUS "Found LuaJit_LIBRARIES: ${LuaJit_LIBRARIES}")
-    MESSAGE(STATUS "Found LuaJit_INCLUDE_DIRS: ${LuaJit_INCLUDE_DIRS}")
+    MESSAGE(STATUS "Found LuaJit_INCLUDE_DIR: ${LuaJit_INCLUDE_DIR}")
 
     set(LuaScript_Sources
             Script/LangLua/LangLua.cpp
@@ -219,3 +219,7 @@ add_custom_command(TARGET tes3mp-server POST_BUILD
         "${CMAKE_SOURCE_DIR}/files/tes3mp/tes3mp-server-default.cfg"
         "$<TARGET_FILE_DIR:tes3mp-server>/tes3mp-server-default.cfg"
     VERBATIM)
+
+if(WIN32)
+    target_compile_definitions(tes3mp-server PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()

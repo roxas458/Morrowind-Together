@@ -4,6 +4,7 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 #include <boost/program_options.hpp>
 #include <components/misc/strings/algorithm.hpp>
 
@@ -150,6 +151,40 @@ boost::program_options::variables_map launchOptions(int argc, char *argv[])
 
 int main(int argc, char *argv[])
 {
+    // Linked-executable smoke test; intentionally does not open a socket,
+    // start scripts or modify the user's configuration.
+    if (argc == 2 && std::string_view(argv[1]) == "--version")
+    {
+        std::cout << "Morrowind Together 0.3.4"
+                  << " | OpenMW " << Version::getVersion()
+                  << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
+        return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--check-config")
+    {
+        try
+        {
+            const std::filesystem::path path(argv[2]);
+            if (!std::filesystem::is_regular_file(path))
+                throw std::runtime_error("Server configuration does not exist");
+            Settings::Manager::clear();
+            Settings::SettingsFileParser parser;
+            parser.loadSettingsFile(path, Settings::Manager::mDefaultSettings);
+            const auto port = Settings::Manager::getInt("port", "General");
+            const auto players = Settings::Manager::getInt("maximumPlayers", "General");
+            if (port < 1 || port > 65535 || players < 1 || players > 65535)
+                throw std::runtime_error("Invalid server configuration limits");
+            if (Settings::Manager::getString("localAddress", "General").empty())
+                throw std::runtime_error("Empty server bind address");
+            std::cout << "Server configuration parsed successfully\n";
+            return 0;
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "Configuration check failed: " << e.what() << '\n';
+            return 1;
+        }
+    }
     Settings::Manager mgr;
     Files::ConfigurationManager cfgMgr;
     std::filesystem::create_directories(cfgMgr.getLogPath());
