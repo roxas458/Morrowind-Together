@@ -184,7 +184,7 @@ void PacketRecordDynamic::Packet(RakNet::BitStream *newBitstream, bool send)
             RW(recordData.mIcon, send, true);
             RW(recordData.mData.mWeight, send);
             RW(recordData.mData.mValue, send);
-            RW(recordData.mData.mAutoCalc, send);
+            RW(recordData.mData.mFlags, send);
             RW(recordData.mScript, send, true);
             ProcessEffects(recordData.mEffects, send);
 
@@ -351,7 +351,7 @@ void PacketRecordDynamic::Packet(RakNet::BitStream *newBitstream, bool send)
             RW(recordData.mIcon, send, true);
             RW(recordData.mData.mWeight, send);
             RW(recordData.mData.mValue, send);
-            RW(recordData.mData.mIsKey, send);
+            RW(recordData.mData.mFlags, send);
             RW(recordData.mScript, send, true);
 
             if (!record.baseId.empty())
@@ -666,9 +666,12 @@ void PacketRecordDynamic::Packet(RakNet::BitStream *newBitstream, bool send)
             RW(recordData.mIcon, send, true);
             RW(recordData.mData.mWeight, send);
             RW(recordData.mData.mValue, send);
-            RW(recordData.mData.mEffectID, send);
-            RW(recordData.mData.mAttributes, send);
-            RW(recordData.mData.mSkills, send);
+            for (auto &id : recordData.mData.mEffectID)
+                if (!RW(id, send)) return;
+            for (auto &id : recordData.mData.mAttributes)
+                if (!RW(id, send)) return;
+            for (auto &id : recordData.mData.mSkills)
+                if (!RW(id, send)) return;
             RW(recordData.mScript, send, true);
 
             if (!record.baseId.empty())

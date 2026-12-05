@@ -1,4 +1,5 @@
 #include "Cells.hpp"
+#include "LegacyRefId.hpp"
 
 #include <components/openmw-mp/TimedLog.hpp>
 #include <components/openmw-mp/NetworkMessages.hpp>
@@ -75,7 +76,7 @@ const char *CellFunctions::GetRegion(unsigned short pid) noexcept
     Player *player;
     GET_PLAYER(pid, player, 0);
 
-    return player->cell.mRegion.c_str();
+    return mwmp::LegacyRefId::text(player->cell.mRegion);
 }
 
 bool CellFunctions::IsChangingRegion(unsigned short pid) noexcept
@@ -112,6 +113,7 @@ void CellFunctions::SetExteriorCell(unsigned short pid, int x, int y) noexcept
 
     player->cell.mData.mX = x;
     player->cell.mData.mY = y;
+    player->cell.updateId();
 }
 
 void CellFunctions::SendCell(unsigned short pid) noexcept

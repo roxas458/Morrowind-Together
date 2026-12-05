@@ -176,6 +176,12 @@ namespace ESM
         // exactly.
         void restore(ESMReader& esm, size_t iCtx) const;
 
+        // TES3MP CoreScripts use the legacy interior name or exact 'x, y' key.
+        std::string getShortDescription() const
+        {
+            return isExterior() ? std::to_string(getGridX()) + ", " + std::to_string(getGridY()) : mName;
+        }
+
         std::string getDescription() const;
         ///< Return a short string describing the cell (mostly used for debugging/logging purpose)
 
