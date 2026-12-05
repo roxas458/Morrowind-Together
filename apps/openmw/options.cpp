@@ -20,6 +20,10 @@ namespace OpenMW
         auto addOption = desc.add_options();
         addOption("help", "print help message");
         addOption("version", "print version information and quit");
+#ifdef MT_CLIENT_INTEGRATION
+        addOption("mt-session-port", bpo::value<unsigned short>()->default_value(0), "experimental localhost connection preview, no gameplay sync");
+        addOption("mt-player-name", bpo::value<std::string>()->default_value("Player"), "preview player name");
+#endif
 
         addOption("data",
             bpo::value<Files::MaybeQuotedPathContainer>()

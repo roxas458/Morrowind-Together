@@ -98,6 +98,16 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
                               .u8string()); // This call to u8string is redundant, but required to build on MSVC 14.26
                                             // due to implementation bugs.
     engine.setDataDirs(dataDirs);
+#ifdef MT_CLIENT_INTEGRATION
+    const auto mtPort = variables["mt-session-port"].as<unsigned short>();
+    if (mtPort != 0)
+    {
+        if (variables["skip-menu"].as<bool>() || variables["new-game"].as<bool>()
+            || !variables["load-savegame"].as<Files::MaybeQuotedPath>().u8string().empty())
+            throw std::runtime_error("Connection preview cannot start or load a game automatically");
+        engine.setMultiplayerPreview(mtPort, variables["mt-player-name"].as<std::string>());
+    }
+#endif
 
     // fallback archives
     StringsVector archives = variables["fallback-archive"].as<StringsVector>();
@@ -214,10 +224,6 @@ namespace
 
 int runApplication(int argc, char* argv[])
 {
-    #ifdef MT_CLIENT_INTEGRATION
-    if (argc > 1 && std::string_view(argv[1]) == "--mt-connect-check")
-        return mwmp::runClientConnectionCheck(argc, argv);
-    #endif
     Platform::init();
 
 #ifdef __APPLE__
@@ -247,6 +253,10 @@ extern "C" int SDL_main(int argc, char** argv)
 int main(int argc, char** argv)
 #endif
 {
+#ifdef MT_CLIENT_INTEGRATION
+    if (argc > 1 && (std::string_view(argv[1]) == "--mt-connect-check" || std::string_view(argv[1]) == "--mt-file-check"))
+        return mwmp::runClientConnectionCheck(argc, argv);
+#endif
     return Debug::wrapApplication(&runApplication, argc, argv, "OpenMW");
 }
 

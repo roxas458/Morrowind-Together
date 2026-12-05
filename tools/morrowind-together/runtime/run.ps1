@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$BuildDir, [switch]$ClientIntegration)
+param([Parameter(Mandatory=$true)][string]$BuildDir, [switch]$ClientIntegration, [switch]$EngineClient)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Location).Path
 $server = Get-ChildItem $BuildDir -Filter tes3mp-server.exe -Recurse | Select-Object -First 1
@@ -21,10 +21,14 @@ try {
     & $probe.FullName 35675
     if ($LASTEXITCODE -ne 0) { throw "CrabNet probe failed: $LASTEXITCODE" }
     if ($ClientIntegration) {
-        $client = Get-ChildItem $BuildDir -Filter mt-client-check.exe -Recurse | Select-Object -First 1
+        $clientName = if ($EngineClient) { 'tes3mp.exe' } else { 'mt-client-check.exe' }
+        $client = Get-ChildItem $BuildDir -Filter $clientName -Recurse | Select-Object -First 1
         if (-not $client) { throw 'Client check executable missing' }
-        & $client.FullName --mt-connect-check 35675 MT-test.esm 12345 RuntimeClient
-        if ($LASTEXITCODE -ne 0) { throw "Application handshake failed: $LASTEXITCODE" }
+        # Known CRC32 vector, generated locally; not a copyrighted game file.
+        $fixture = Join-Path $root 'runtime-server/MT-test.esm'
+        [System.IO.File]::WriteAllBytes($fixture, [System.Text.Encoding]::ASCII.GetBytes('123456789'))
+        $accepted = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-file-check','35675',('"' + $fixture + '"'),'RuntimeClient') -NoNewWindow -PassThru -Wait
+        if ($accepted.ExitCode -ne 0) { throw "Application handshake failed: $($accepted.ExitCode)" }
         # A nonzero process exit is the expected result of this negative test.
         # Capture it separately so it does not leak into the workflow exit status.
         $rejected = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-connect-check','35675','MT-test.esm','54321','RuntimeClient') -NoNewWindow -PassThru -Wait

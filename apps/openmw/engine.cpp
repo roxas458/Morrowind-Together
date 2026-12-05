@@ -1,3 +1,6 @@
+#ifdef MT_CLIENT_INTEGRATION
+#include "mwmp/ClientSession.hpp"
+#endif
 #include "engine.hpp"
 
 #include <cerrno>
@@ -398,6 +401,9 @@ OMW::Engine::Engine(Files::ConfigurationManager& configurationManager)
 
 OMW::Engine::~Engine()
 {
+#ifdef MT_CLIENT_INTEGRATION
+    mMtSession.reset();
+#endif
     if (mScreenCaptureOperation != nullptr)
     {
         mScreenCaptureOperation->stop();
@@ -930,9 +936,33 @@ void OMW::Engine::prepareEngine()
 }
 
 // Initialise and enter main loop.
+#ifdef MT_CLIENT_INTEGRATION
+void OMW::Engine::setMultiplayerPreview(unsigned short port, const std::string& name)
+{
+    mMtPort = port;
+    mMtName = name;
+}
+#endif
+
 void OMW::Engine::go()
 {
     assert(!mContentFiles.empty());
+#ifdef MT_CLIENT_INTEGRATION
+    if (mMtPort != 0)
+    {
+        mwmp::ClientManifest manifest;
+        for (const auto& name : mContentFiles)
+        {
+            if (name == "builtin.omwscripts") continue;
+            manifest.emplace_back(name, mwmp::clientFileChecksum(mFileCollections.getPath(name)));
+        }
+        mMtSession = std::make_unique<mwmp::ClientSession>();
+        const int result = mMtSession->connect(mMtPort, manifest, mMtName);
+        if (result != 0)
+            throw std::runtime_error("Morrowind Together connection failed: " + std::to_string(result));
+        Log(Debug::Info) << "Morrowind Together: handshake sent; connection preview only, no world synchronization";
+    }
+#endif
 
     Log(Debug::Info) << "OSG version: " << osgGetVersion();
     SDL_version sdlVersion;
@@ -1029,6 +1059,13 @@ void OMW::Engine::go()
     const std::chrono::steady_clock::duration maxSimulationInterval(std::chrono::milliseconds(200));
     while (!mViewer->done() && !mStateManager->hasQuitRequest())
     {
+#ifdef MT_CLIENT_INTEGRATION
+        if (mMtSession && !mMtSession->poll())
+        {
+            Log(Debug::Warning) << "Morrowind Together connection closed; leaving preview";
+            break;
+        }
+#endif
         const double dt = std::chrono::duration_cast<std::chrono::duration<double>>(
                               std::min(frameRateLimiter.getLastFrameDuration(), maxSimulationInterval))
                               .count()
@@ -1069,6 +1106,9 @@ void OMW::Engine::go()
     }
 
     mLuaWorker->join();
+#ifdef MT_CLIENT_INTEGRATION
+    mMtSession.reset();
+#endif
 
     // Save user settings
     Settings::Manager::saveUser(mCfgMgr.getUserConfigPath() / "settings.cfg");

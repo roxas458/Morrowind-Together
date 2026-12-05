@@ -1,8 +1,31 @@
 #pragma once
+#include <cstdint>
+#include <filesystem>
+#include <memory>
 #include <string>
+#include <utility>
+#include <vector>
+
 namespace mwmp
 {
-    // Diagnostic entry point shared by the test executable and the OpenMW client.
-    // No character or world state is applied at this stage.
+    using ClientManifest = std::vector<std::pair<std::string, std::uint32_t>>;
+    std::uint32_t clientFileChecksum(const std::filesystem::path& path);
+
+    // Transport and application bootstrap only. Owns the peer until engine exit.
+    class ClientSession
+    {
+    public:
+        ClientSession();
+        ~ClientSession();
+        ClientSession(const ClientSession&) = delete;
+        ClientSession& operator=(const ClientSession&) = delete;
+        int connect(unsigned short port, const ClientManifest& manifest, const std::string& name);
+        bool poll();
+        void disconnect();
+    private:
+        struct Impl;
+        std::unique_ptr<Impl> mImpl;
+    };
+
     int runClientConnectionCheck(int argc, char** argv);
 }

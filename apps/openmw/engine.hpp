@@ -119,6 +119,9 @@ namespace L10n
 }
 
 struct SDL_Window;
+#ifdef MT_CLIENT_INTEGRATION
+namespace mwmp { class ClientSession; }
+#endif
 
 namespace OMW
 {
@@ -156,6 +159,11 @@ namespace OMW
         std::string mCellName;
         std::vector<std::string> mContentFiles;
         std::vector<std::string> mGroundcoverFiles;
+#ifdef MT_CLIENT_INTEGRATION
+        std::unique_ptr<mwmp::ClientSession> mMtSession;
+        unsigned short mMtPort = 0;
+        std::string mMtName;
+#endif
 
         std::unique_ptr<Stereo::Manager> mStereoManager;
 
@@ -234,6 +242,9 @@ namespace OMW
 
         void setGrabMouse(bool grab) { mGrab = grab; }
 
+#ifdef MT_CLIENT_INTEGRATION
+        void setMultiplayerPreview(unsigned short port, const std::string& name);
+#endif
         /// Initialise and enter main loop.
         void go();
 

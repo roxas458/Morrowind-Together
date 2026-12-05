@@ -16,7 +16,7 @@ function OnServerInit()
 end
 
 function OnRequestDataFileList()
-    tes3mp.AddDataFileRequirement("MT-test.esm", "12345")
+    tes3mp.AddDataFileRequirement("MT-test.esm", "3421780262")
     mark("MT_DATA_CALLBACK_OK")
 end
 
