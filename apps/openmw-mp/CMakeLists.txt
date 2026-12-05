@@ -1,6 +1,9 @@
 project(tes3mp-server)
 
 option(ENABLE_BREAKPAD "Enable Google Breakpad for Crash reporting" OFF)
+if(ENABLE_BREAKPAD AND NOT EXISTS "${CMAKE_SOURCE_DIR}/extern/breakpad/src")
+    message(FATAL_ERROR "Legacy Breakpad sources are not integrated in this migration branch.")
+endif()
 
 if(ENABLE_BREAKPAD)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DENABLE_BREAKPAD")
@@ -25,11 +28,11 @@ if(BUILD_WITH_LUA)
     set(LuaScript_Sources
             Script/LangLua/LangLua.cpp
             Script/LangLua/LuaFunc.cpp)
-    set(LuaScript_Headers ${LUA_INCLUDE_DIR} ${CMAKE_SOURCE_DIR}/extern/LuaBridge ${CMAKE_SOURCE_DIR}/extern/LuaBridge/detail
+    set(LuaScript_Headers
             Script/LangLua/LangLua.hpp)
 
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -DENABLE_LUA")
-    include_directories(SYSTEM ${LuaJit_INCLUDE_DIRS} ${CMAKE_SOURCE_DIR}/extern/LuaBridge)
+    add_compile_definitions(ENABLE_LUA)
+    include_directories(SYSTEM ${LuaJit_INCLUDE_DIR} ${CMAKE_SOURCE_DIR}/extern/LuaBridge)
 endif(BUILD_WITH_LUA)
 
 include_directories(${CMAKE_SOURCE_DIR}/extern/PicoSHA2)
@@ -166,7 +169,7 @@ if (OPENMW_MP_BUILD)
 endif()
 
 set_target_properties(tes3mp-server PROPERTIES
-    CXX_STANDARD 17
+    CXX_STANDARD 20
     CXX_STANDARD_REQUIRED YES
     CXX_EXTENSIONS YES
 )
@@ -180,7 +183,10 @@ target_link_libraries(tes3mp-server
     #${Boost_THREAD_LIBRARY}
     #${Boost_FILESYSTEM_LIBRARY}
     #${Boost_PROGRAM_OPTIONS_LIBRARY}
-    ${RakNet_LIBRARY}
+    mt-server-protocol
+    Boost::filesystem
+    Boost::iostreams
+    Boost::program_options
     components
     ${LuaJit_LIBRARIES}
     ${Breakpad_Library}
@@ -206,3 +212,10 @@ if (MSVC)
     endif (CMAKE_CL_64)
     add_definitions("-D_USE_MATH_DEFINES")
 endif (MSVC)
+
+# Preserve the original separate server configuration next to the executable.
+add_custom_command(TARGET tes3mp-server POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/files/tes3mp/tes3mp-server-default.cfg"
+        "$<TARGET_FILE_DIR:tes3mp-server>/tes3mp-server-default.cfg"
+    VERBATIM)

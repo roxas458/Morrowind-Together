@@ -684,6 +684,15 @@ endif()
 # Components
 add_subdirectory (components)
 
+# Experimental original TES3MP server; keep stock OpenMW builds unchanged.
+option(BUILD_MORROWIND_TOGETHER_SERVER "Attempt to compile the migrated TES3MP dedicated server" OFF)
+if (BUILD_MORROWIND_TOGETHER_SERVER)
+    find_package(RakNet REQUIRED)
+    find_package(Boost 1.70.0 CONFIG REQUIRED COMPONENTS filesystem iostreams program_options)
+    add_subdirectory(components/openmw-mp)
+    add_subdirectory(apps/openmw-mp)
+endif()
+
 # Apps and tools
 if (BUILD_OPENMW OR BUILD_OPENMW_TESTS)
     add_subdirectory( apps/openmw )

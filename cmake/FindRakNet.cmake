@@ -13,6 +13,13 @@ find_library(RakNet_LIBRARY_DEBUG NAMES RakNetLibStaticd RakNetd
 find_package_handle_standard_args(RakNet
     REQUIRED_VARS RakNet_INCLUDES RakNet_LIBRARY_RELEASE)
 if(RakNet_FOUND)
+    # TES3MP 0.8.1 uses CrabNet, not the incompatible original RakNet.
+    file(STRINGS "${RakNet_INCLUDES}/RakNetTypes.h" _mt_crabnet_marker
+        REGEX "CRABNET_STARTED")
+    if(NOT _mt_crabnet_marker)
+        message(FATAL_ERROR "TES3MP requires CrabNet (TES3MP/CrabNet); incompatible RakNet headers found.")
+    endif()
+    unset(_mt_crabnet_marker)
     find_package(Threads REQUIRED)
     if(NOT TARGET RakNet::RakNet)
         add_library(RakNet::RakNet UNKNOWN IMPORTED)
