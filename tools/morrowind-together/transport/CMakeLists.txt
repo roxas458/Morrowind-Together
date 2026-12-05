@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.16)
+# Can run independently of all OpenMW renderer dependencies.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(MorrowindTogetherTransport LANGUAGES CXX)
+    enable_testing()
+endif()
+get_filename_component(MT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+list(PREPEND CMAKE_MODULE_PATH "${MT_ROOT}/cmake")
+find_package(RakNet REQUIRED)
+add_library(morrowind-together-transport STATIC
+    "${MT_ROOT}/components/openmw-mp/Packets/BasePacket.cpp")
+target_compile_features(morrowind-together-transport PUBLIC cxx_std_20)
+target_include_directories(morrowind-together-transport PUBLIC "${MT_ROOT}")
+target_link_libraries(morrowind-together-transport PUBLIC RakNet::RakNet)
+add_executable(morrowind-together-packet-test packet_test.cpp)
+target_link_libraries(morrowind-together-packet-test PRIVATE morrowind-together-transport)
+add_test(NAME morrowind-together-packet-test COMMAND morrowind-together-packet-test)

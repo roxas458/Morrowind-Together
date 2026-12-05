@@ -12,12 +12,18 @@ BasePacket::BasePacket(RakNet::RakPeerInterface *peer)
     reliability = RELIABLE_ORDERED;
     orderChannel = CHANNEL_SYSTEM;
     this->peer = peer;
+    bsRead = nullptr;
+    bsSend = nullptr;
+    bs = nullptr;
+    packetValid = false;
 }
 
 void BasePacket::Packet(RakNet::BitStream *newBitstream, bool send)
 {
     bs = newBitstream;
-    packetValid = true;
+    packetValid = bs != nullptr;
+    if (!packetValid)
+        return;
 
     if (send)
     {
@@ -46,6 +52,9 @@ void BasePacket::SetStreams(RakNet::BitStream *inStream, RakNet::BitStream *outS
 
 uint32_t BasePacket::RequestData(RakNet::RakNetGUID targetGuid)
 {
+    if (!peer || !bsSend)
+        return 0;
+
     bsSend->ResetWritePointer();
     bsSend->Write(packetID);
     bsSend->Write(targetGuid);
@@ -54,20 +63,35 @@ uint32_t BasePacket::RequestData(RakNet::RakNetGUID targetGuid)
 
 uint32_t BasePacket::Send(RakNet::AddressOrGUID destination)
 {
+    if (!peer || !bsSend)
+        return 0;
+
     bsSend->ResetWritePointer();
     Packet(bsSend, true);
+    if (!packetValid)
+        return 0;
     return peer->Send(bsSend, priority, reliability, orderChannel, destination, false);
 }
 
 uint32_t BasePacket::Send(bool toOther)
 {
+    if (!peer || !bsSend)
+        return 0;
+
     bsSend->ResetWritePointer();
     Packet(bsSend, true);
+    if (!packetValid)
+        return 0;
     return peer->Send(bsSend, priority, reliability, orderChannel, guid, toOther);
 }
 
 void BasePacket::Read()
 {
+    if (!bsRead)
+    {
+        packetValid = false;
+        return;
+    }
     Packet(bsRead, false);
 }
 

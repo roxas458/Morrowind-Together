@@ -1,77 +1,40 @@
-# Comes form project edunetgames
-# - Try to find RakNet
-# Once done this will define
-#
-#  RakNet_FOUND - system has RakNet
-#  RakNet_INCLUDES - the RakNet include directory
-#  RakNet_LIBRARY - Link these to use RakNet
-
-FIND_LIBRARY (RakNet_LIBRARY_RELEASE NAMES RakNetLibStatic
-    PATHS
-    ENV LD_LIBRARY_PATH
-    ENV LIBRARY_PATH
-    /usr/lib64
-    /usr/lib
-    /usr/local/lib64
-    /usr/local/lib
-    /opt/local/lib
-    $ENV{RAKNET_ROOT}/lib
-    )
-	
-FIND_LIBRARY (RakNet_LIBRARY_DEBUG NAMES RakNetLibStaticd
-    PATHS
-    ENV LD_LIBRARY_PATH
-    ENV LIBRARY_PATH
-    /usr/lib64
-    /usr/lib
-    /usr/local/lib64
-    /usr/local/lib
-    /opt/local/lib
-    $ENV{RAKNET_ROOT}/lib
-    )	
-	
-	
-
-FIND_PATH (RakNet_INCLUDES raknet/RakPeer.h
-    ENV CPATH
-    /usr/include
-    /usr/local/include
-    /opt/local/include
-	$ENV{RAKNET_ROOT}/include
-    )
- 
-MESSAGE(STATUS ${RakNet_INCLUDES})
-MESSAGE(STATUS ${RakNet_LIBRARY_RELEASE})
- 
-IF(RakNet_INCLUDES AND RakNet_LIBRARY_RELEASE)
-    SET(RakNet_FOUND TRUE)
-ENDIF(RakNet_INCLUDES AND RakNet_LIBRARY_RELEASE)
-
-IF(RakNet_FOUND)
-  SET(RakNet_INCLUDES ${RakNet_INCLUDES}/raknet)
-  
-  
-   IF (CMAKE_CONFIGURATION_TYPES OR CMAKE_BUILD_TYPE)
-        SET(RakNet_LIBRARY optimized ${RakNet_LIBRARY_RELEASE} debug ${RakNet_LIBRARY_DEBUG})
-		IF(WIN32)
-			SET(RakNet_LIBRARY optimized ${RakNet_LIBRARY_RELEASE} debug ${RakNet_LIBRARY_DEBUG} ws2_32.lib)
-		ENDIF(WIN32)
-   ELSE()
-        # if there are no configuration types and CMAKE_BUILD_TYPE has no value
-        # then just use the release libraries
-        SET(RakNet_LIBRARY ${RakNet_LIBRARY_RELEASE} )
-		IF(WIN32)
-			SET(RakNet_LIBRARY ${RakNet_LIBRARY_RELEASE} ws2_32.lib)
-		ENDIF(WIN32)
-   ENDIF()
-   
-  IF(NOT RakNet_FIND_QUIETLY)
-    MESSAGE(STATUS "Found RakNet_LIBRARY_RELEASE: ${RakNet_LIBRARY_RELEASE}")
-    MESSAGE(STATUS "Found RakNet_INCLUDES: ${RakNet_INCLUDES}")
-  ENDIF(NOT RakNet_FIND_QUIETLY)
-ELSE(RakNet_FOUND)
-  IF(RakNet_FIND_REQUIRED)
-    MESSAGE(FATAL_ERROR "Could not find RakNet")
-  ENDIF(RakNet_FIND_REQUIRED)
-ENDIF(RakNet_FOUND)
-
+# RakNet finder for the original TES3MP transport.
+# RakNet_ROOT / RAKNET_ROOT may point at an installation or source tree.
+include(FindPackageHandleStandardArgs)
+find_path(RakNet_INCLUDES NAMES RakPeer.h
+    HINTS ${RakNet_ROOT} ENV RAKNET_ROOT
+    PATH_SUFFIXES include/raknet include Source raknet)
+find_library(RakNet_LIBRARY_RELEASE NAMES RakNetLibStatic RakNet
+    HINTS ${RakNet_ROOT} ENV RAKNET_ROOT
+    PATH_SUFFIXES lib lib64 Lib)
+find_library(RakNet_LIBRARY_DEBUG NAMES RakNetLibStaticd RakNetd
+    HINTS ${RakNet_ROOT} ENV RAKNET_ROOT
+    PATH_SUFFIXES lib lib64 Lib)
+find_package_handle_standard_args(RakNet
+    REQUIRED_VARS RakNet_INCLUDES RakNet_LIBRARY_RELEASE)
+if(RakNet_FOUND)
+    find_package(Threads REQUIRED)
+    if(NOT TARGET RakNet::RakNet)
+        add_library(RakNet::RakNet UNKNOWN IMPORTED)
+        set_target_properties(RakNet::RakNet PROPERTIES
+            IMPORTED_LOCATION "${RakNet_LIBRARY_RELEASE}"
+            INTERFACE_INCLUDE_DIRECTORIES "${RakNet_INCLUDES}"
+            INTERFACE_LINK_LIBRARIES "Threads::Threads")
+        if(RakNet_LIBRARY_DEBUG)
+            set_property(TARGET RakNet::RakNet PROPERTY IMPORTED_CONFIGURATIONS "RELEASE;DEBUG")
+            set_property(TARGET RakNet::RakNet PROPERTY IMPORTED_LOCATION_RELEASE "${RakNet_LIBRARY_RELEASE}")
+            set_property(TARGET RakNet::RakNet PROPERTY IMPORTED_LOCATION_DEBUG "${RakNet_LIBRARY_DEBUG}")
+            set_property(TARGET RakNet::RakNet PROPERTY MAP_IMPORTED_CONFIG_RELWITHDEBINFO RELEASE)
+            set_property(TARGET RakNet::RakNet PROPERTY MAP_IMPORTED_CONFIG_MINSIZEREL RELEASE)
+        endif()
+        if(WIN32)
+            set_property(TARGET RakNet::RakNet APPEND PROPERTY INTERFACE_LINK_LIBRARIES ws2_32)
+            if(MSVC AND NOT RakNet_LIBRARY_DEBUG)
+                message(STATUS "RakNet debug library not found; use Release for MSVC validation.")
+            endif()
+        endif()
+    endif()
+    # Legacy server code can use this variable as a target link item.
+    set(RakNet_LIBRARY RakNet::RakNet)
+endif()
+mark_as_advanced(RakNet_INCLUDES RakNet_LIBRARY_RELEASE RakNet_LIBRARY_DEBUG)

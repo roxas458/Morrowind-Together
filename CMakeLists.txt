@@ -674,6 +674,13 @@ if (OPENMW_CXX_FLAGS)
     add_compile_options(${OPENMW_CXX_FLAGS})
 endif()
 
+# Optional migration-only network transport. Off for stock OpenMW builds.
+option(BUILD_MORROWIND_TOGETHER_TRANSPORT "Build experimental TES3MP packet transport" OFF)
+if (BUILD_MORROWIND_TOGETHER_TRANSPORT)
+    enable_testing()
+    add_subdirectory(tools/morrowind-together/transport)
+endif()
+
 # Components
 add_subdirectory (components)
 
