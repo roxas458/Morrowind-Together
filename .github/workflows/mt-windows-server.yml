@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows client and server compilation
+name: Morrowind Together - Windows client runtime validation
 on:
   workflow_dispatch:
   push:
-    branches: [server-compilation-0.3.4, server-runtime-0.3.5, client-integration-0.3.6, client-engine-migration-0.3.7]
+    branches: [server-compilation-0.3.4, server-runtime-0.3.5, client-integration-0.3.6, client-engine-migration-0.3.7, client-runtime-0.3.8]
 permissions:
   contents: read
 concurrency:
@@ -128,6 +128,26 @@ jobs:
         $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
         ./tools/morrowind-together/runtime/run.ps1 -BuildDir build-server -ClientIntegration -EngineClient
 
+    - name: Fetch pinned upstream OpenMW example suite
+      shell: pwsh
+      run: |
+        git init example-suite
+        git -C example-suite remote add origin https://gitlab.com/OpenMW/example-suite.git
+        git -C example-suite fetch --depth=1 origin a1ba6fc9d7315c2158ef4c60349fc4e71b7ca343
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        git -C example-suite checkout --detach FETCH_HEAD
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Validate graphical engine runtime and session
+      shell: pwsh
+      run: |
+        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
+        $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
+        $env:OSG_LIBRARY_PATH = "$deps/bin/osgPlugins-3.6.5"
+        Copy-Item "$deps/bin/osgPlugins-3.6.5/*.dll" build-server -Force
+        python tools/morrowind-together/runtime/engine_runtime.py --build build-server --suite example-suite --work engine-runtime
+        exit $LASTEXITCODE
+
     - name: Upload compilation diagnostics
       if: always()
       uses: actions/upload-artifact@v4
@@ -136,6 +156,9 @@ jobs:
         path: |
           server-build.log
           client-build.log
+          engine-runtime/server.log
+          engine-runtime/client.log
+          engine-runtime/config/openmw.log
           runtime-stdout.log
           runtime-stderr.log
           build-server/CMakeCache.txt

@@ -1,0 +1,146 @@
+"""Real OpenMW menu/render-loop smoke test using the upstream example-suite.
+
+No commercial game files. Both executables must be built from the same commit.
+Run from an environment with the OpenMW runtime DLLs and OSG plugins available.
+"""
+import argparse
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import time
+import zlib
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", required=True, type=Path)
+    parser.add_argument("--suite", required=True, type=Path)
+    parser.add_argument("--work", required=True, type=Path)
+    args = parser.parse_args()
+    build, suite, work = (p.resolve() for p in (args.build, args.suite, args.work))
+    work.mkdir(parents=True, exist_ok=True)
+    config, userdata, plugin = work / "config", work / "userdata", work / "server"
+    for folder in (config, userdata, plugin / "scripts", plugin / "data"):
+        folder.mkdir(parents=True, exist_ok=True)
+
+    def exe(name):
+        matches = list(build.rglob(name))
+        if not matches:
+            raise RuntimeError(f"Missing executable: {name}")
+        return matches[0]
+    client, server = exe("tes3mp.exe"), exe("tes3mp-server.exe")
+    for required in ("defaults.bin", "openmw.cfg", "resources/version"):
+        if not (build / required).is_file():
+            raise RuntimeError(f"Missing OpenMW runtime resource: {required}")
+    content = [suite / item for item in (
+        "game_template/data/template.omwgame",
+        "example_animated_creature/data/landracer.omwaddon",
+        "the_hub/data/the_hub.omwaddon",
+        "integration_tests/data/mwscript.omwaddon",
+    )]
+    data_dirs = [p.parent for p in content] + [suite / "example_static_props/data"]
+    for p in content:
+        if not p.is_file():
+            raise RuntimeError(f"Missing example-suite content: {p}")
+    for p in data_dirs:
+        if not p.is_dir():
+            raise RuntimeError(f"Missing example-suite data dir: {p}")
+
+    def quoted(p):
+        return '"' + p.as_posix() + '"'
+    cfg = ['data=' + quoted(p) for p in data_dirs]
+    cfg += ['content=' + p.name for p in content]
+    cfg += ['data-local=' + quoted(userdata / "data"), 'user-data=' + quoted(userdata),
+            'resources=' + quoted(build / "resources")]
+    (config / "openmw.cfg").write_text("\n".join(cfg) + "\n", encoding="utf-8")
+    shutil.copyfile(suite / "settings.cfg", config / "settings.cfg")
+    with (config / "settings.cfg").open("a", encoding="utf-8") as f:
+        f.write("\n[Video]\nresolution x = 640\nresolution y = 480\nframerate limit = 60\nwindow mode = 0\n")
+    requirements = []
+    for p in content:
+        crc = 0
+        with p.open("rb") as f:
+            while chunk := f.read(65536):
+                crc = zlib.crc32(chunk, crc)
+        requirements.append(f"    tes3mp.AddDataFileRequirement({json.dumps(p.name)}, \"{crc}\")")
+    script = """function OnRequestDataFileList()
+""" + "\n".join(requirements) + """
+end
+function OnServerPostInit()
+    tes3mp.LogMessage(1, "MT_GRAPHICS_SERVER_READY")
+    tes3mp.StartTimer(tes3mp.CreateTimer("Timeout", 150000))
+end
+function Timeout()
+    tes3mp.LogMessage(3, "MT_GRAPHICS_SERVER_TIMEOUT")
+    tes3mp.StopServer(1)
+end
+function OnPlayerDisconnect(pid)
+    tes3mp.LogMessage(1, "MT_GRAPHICS_CLIENT_DISCONNECTED")
+    tes3mp.StopServer(0)
+end
+function OnServerExit(isError)
+    tes3mp.LogMessage(1, "MT_GRAPHICS_SERVER_EXIT")
+end
+function OnServerScriptCrash(message)
+    tes3mp.LogMessage(3, "MT_GRAPHICS_SCRIPT_CRASH " .. tostring(message))
+end
+"""
+    (plugin / "scripts/graphics.lua").write_text(script, encoding="utf-8")
+    server_cfg = work / "server.cfg"
+    server_cfg.write_text(
+        "[General]\nlocalAddress = 127.0.0.1\nport = 35676\nmaximumPlayers = 4\n"
+        "hostname = MT graphics validation\nlogLevel = 0\npassword =\n"
+        "[Plugins]\nhome = " + plugin.as_posix() + "\nplugins = graphics.lua\n"
+        "[MasterServer]\nenabled = false\naddress = localhost\nport = 25561\nrate = 10000\n",
+        encoding="utf-8")
+    server_log, client_log = work / "server.log", work / "client.log"
+
+    def read(path):
+        return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    with server_log.open("wb") as out:
+        proc = subprocess.Popen([str(server), "--no-logs", "--headless", "--config", str(server_cfg)],
+                                cwd=build, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 15
+            while "MT_GRAPHICS_SERVER_READY" not in read(server_log):
+                if proc.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Graphics test server did not start")
+                time.sleep(0.1)
+            with client_log.open("wb") as out_client:
+                result = subprocess.run(
+                    [str(client), "--replace=config", "--config", str(config), "--resources",
+                     str(build / "resources"), "--no-grab", "--no-sound",
+                     "--mt-session-port", "35676", "--mt-player-name", "GraphicsProbe",
+                     "--mt-runtime-frames", "60"], cwd=build, stdout=out_client,
+                    stderr=subprocess.STDOUT, timeout=120)
+            if result.returncode:
+                raise RuntimeError(f"Graphical client exit code {result.returncode}")
+            if proc.wait(timeout=15) != 0:
+                raise RuntimeError(f"Graphics server exit code {proc.returncode}")
+            logs = read(client_log) + "\n" + read(config / "openmw.log")
+            for marker in ("MT_ENGINE_RESOURCES_READY", "MT_ENGINE_SESSION_READY",
+                           "MT_ENGINE_FRAMES_OK 60", "MT_ENGINE_SESSION_CLOSED"):
+                if marker not in logs:
+                    raise RuntimeError(f"Missing engine marker: {marker}")
+            logs = read(server_log)
+            for marker in ("MT_SERVER_HANDSHAKE_OK", "MT_GRAPHICS_CLIENT_DISCONNECTED",
+                           "MT_GRAPHICS_SERVER_EXIT"):
+                if marker not in logs:
+                    raise RuntimeError(f"Missing server marker: {marker}")
+            if logs.count("MT_SERVER_HANDSHAKE_OK") != 1 or "MT_GRAPHICS_SCRIPT_CRASH" in logs:
+                raise RuntimeError("Unexpected handshake count or server script crash")
+            print("MT_GRAPHICAL_RUNTIME_VALIDATION_PASSED")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            for path in (server_log, client_log, config / "openmw.log"):
+                print(f"--- {path.name} ---")
+                print(read(path)[-24000:])
+
+if __name__ == "__main__":
+    main()

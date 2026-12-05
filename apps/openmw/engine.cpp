@@ -895,7 +895,11 @@ void OMW::Engine::prepareEngine()
     if (!mSkipMenu)
     {
         std::string_view logo = Fallback::Map::getString("Movies_Company_Logo");
-        if (!logo.empty())
+        if (!logo.empty()
+#ifdef MT_CLIENT_INTEGRATION
+            && mMtRuntimeFrames == 0
+#endif
+        )
             mWindowManager->playVideo(logo, true);
     }
 
@@ -937,32 +941,18 @@ void OMW::Engine::prepareEngine()
 
 // Initialise and enter main loop.
 #ifdef MT_CLIENT_INTEGRATION
-void OMW::Engine::setMultiplayerPreview(unsigned short port, const std::string& name)
+void OMW::Engine::setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames)
 {
     mMtPort = port;
     mMtName = name;
+    mMtRuntimeFrames = runtimeFrames;
 }
 #endif
 
 void OMW::Engine::go()
 {
     assert(!mContentFiles.empty());
-#ifdef MT_CLIENT_INTEGRATION
-    if (mMtPort != 0)
-    {
-        mwmp::ClientManifest manifest;
-        for (const auto& name : mContentFiles)
-        {
-            if (name == "builtin.omwscripts") continue;
-            manifest.emplace_back(name, mwmp::clientFileChecksum(mFileCollections.getPath(name)));
-        }
-        mMtSession = std::make_unique<mwmp::ClientSession>();
-        const int result = mMtSession->connect(mMtPort, manifest, mMtName);
-        if (result != 0)
-            throw std::runtime_error("Morrowind Together connection failed: " + std::to_string(result));
-        Log(Debug::Info) << "Morrowind Together: handshake sent; connection preview only, no world synchronization";
-    }
-#endif
+
 
     Log(Debug::Info) << "OSG version: " << osgGetVersion();
     SDL_version sdlVersion;
@@ -989,6 +979,23 @@ void OMW::Engine::go()
     mEnvironment.setFrameRateLimit(Settings::video().mFramerateLimit);
 
     prepareEngine();
+#ifdef MT_CLIENT_INTEGRATION
+    if (mMtPort != 0)
+    {
+        Log(Debug::Info) << "MT_ENGINE_RESOURCES_READY";
+        mwmp::ClientManifest manifest;
+        for (const auto& name : mContentFiles)
+        {
+            if (name == "builtin.omwscripts") continue;
+            manifest.emplace_back(name, mwmp::clientFileChecksum(mFileCollections.getPath(name)));
+        }
+        mMtSession = std::make_unique<mwmp::ClientSession>();
+        const int result = mMtSession->connect(mMtPort, manifest, mMtName);
+        if (result != 0)
+            throw std::runtime_error("Morrowind Together connection failed: " + std::to_string(result));
+        Log(Debug::Info) << "MT_ENGINE_SESSION_READY: handshake sent; preview only";
+    }
+#endif
 
 #ifdef _WIN32
     const auto* statsFile = _wgetenv(L"OPENMW_OSG_STATS_FILE");
@@ -1057,6 +1064,9 @@ void OMW::Engine::go()
     MWWorld::DateTimeManager& timeManager = *mWorld->getTimeManager();
     Misc::FrameRateLimiter frameRateLimiter = Misc::makeFrameRateLimiter(mEnvironment.getFrameRateLimit());
     const std::chrono::steady_clock::duration maxSimulationInterval(std::chrono::milliseconds(200));
+ #ifdef MT_CLIENT_INTEGRATION
+    unsigned int mtRenderedFrames = 0;
+ #endif
     while (!mViewer->done() && !mStateManager->hasQuitRequest())
     {
 #ifdef MT_CLIENT_INTEGRATION
@@ -1080,6 +1090,17 @@ void OMW::Engine::go()
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
             continue;
         }
+ #ifdef MT_CLIENT_INTEGRATION
+        if (mMtSession && mMtRuntimeFrames != 0)
+        {
+            ++mtRenderedFrames;
+            if (mtRenderedFrames >= mMtRuntimeFrames)
+            {
+                Log(Debug::Info) << "MT_ENGINE_FRAMES_OK " << mtRenderedFrames;
+                break;
+            }
+        }
+ #endif
         timeManager.updateIsPaused();
         if (!timeManager.isPaused())
         {
@@ -1108,6 +1129,13 @@ void OMW::Engine::go()
     mLuaWorker->join();
 #ifdef MT_CLIENT_INTEGRATION
     mMtSession.reset();
+    if (mMtRuntimeFrames != 0)
+    {
+        if (mtRenderedFrames != mMtRuntimeFrames)
+            throw std::runtime_error("Morrowind Together runtime validation ended before rendering requested frames");
+        Log(Debug::Info) << "MT_ENGINE_SESSION_CLOSED";
+        return; // Runtime fixture must not persist changes to settings or Lua storage.
+    }
 #endif
 
     // Save user settings

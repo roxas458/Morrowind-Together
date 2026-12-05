@@ -2,7 +2,7 @@ name: Build and test
 
 on:
   push:
-    branches-ignore: [server-compilation-0.3.4, server-runtime-0.3.5, client-integration-0.3.6, client-engine-migration-0.3.7]
+    branches-ignore: [server-compilation-0.3.4, server-runtime-0.3.5, client-integration-0.3.6, client-engine-migration-0.3.7, client-runtime-0.3.8]
   pull_request:
 
 env:

@@ -23,6 +23,7 @@ namespace OpenMW
 #ifdef MT_CLIENT_INTEGRATION
         addOption("mt-session-port", bpo::value<unsigned short>()->default_value(0), "experimental localhost connection preview, no gameplay sync");
         addOption("mt-player-name", bpo::value<std::string>()->default_value("Player"), "preview player name");
+        addOption("mt-runtime-frames", bpo::value<unsigned int>()->default_value(0), "exit connection preview after N rendered frames (validation only)");
 #endif
 
         addOption("data",
