@@ -62,6 +62,8 @@ struct mwmp::ClientSession::Impl
     std::unique_ptr<RakNet::RakPeerInterface, PeerDeleter> peer;
     RakNet::SystemAddress server;
     bool connected = false;
+    std::uint32_t sequence = 0;
+    std::map<RakNet::RakNetGUID, PlayerSnapshot> remote;
 };
 
 mwmp::ClientSession::ClientSession() : mImpl(std::make_unique<Impl>()) {}
@@ -72,6 +74,8 @@ void mwmp::ClientSession::disconnect()
     if (mImpl->peer && mImpl->connected)
         mImpl->peer->CloseConnection(mImpl->server, true);
     mImpl->connected = false;
+    mImpl->remote.clear();
+    mImpl->sequence = 0;
     mImpl->peer.reset();
 }
 
@@ -164,28 +168,121 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
     return 8;
 }
 
+bool mwmp::ClientSession::publishSnapshot(const std::string& cell, const std::array<float, 3>& position,
+                                          const std::array<float, 3>& rotation)
+{
+    if (!mImpl->connected || !mImpl->peer || mImpl->sequence == UINT32_MAX) return false;
+    PlayerSnapshot value{mImpl->sequence + 1, cell, position, rotation};
+    RakNet::BitStream out;
+    if (!writeSnapshot(out, mImpl->peer->GetMyGUID(), value)) return false;
+    if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
+        return false;
+    mImpl->sequence = value.sequence;
+    return true;
+}
+
+const std::map<RakNet::RakNetGUID, mwmp::PlayerSnapshot>& mwmp::ClientSession::remoteSnapshots() const
+{
+    return mImpl->remote;
+}
+
 bool mwmp::ClientSession::poll()
 {
     if (!mImpl->connected || !mImpl->peer) return false;
-    // Do not process game packets until the legacy processors have been migrated.
+    // Only the new bounded snapshot messages are applied; legacy gameplay is not restored.
     // Bound work per frame to prevent a packet backlog from stalling rendering.
     for (unsigned i = 0; i < 128; ++i)
     {
         auto* raw = mImpl->peer->Receive();
         if (!raw) break;
         std::unique_ptr<RakNet::Packet, PacketDeleter> packet(raw, {mImpl->peer.get()});
-        if (packet->length && packet->systemAddress == mImpl->server && failure(packet->data[0]))
+        if (!packet->data || !packet->length || packet->systemAddress != mImpl->server) continue;
+        if (failure(packet->data[0]))
         {
             mImpl->connected = false;
+            mImpl->remote.clear();
             return false;
         }
+        if (packet->length > 512) continue;
+        const auto id = packet->data[0];
+        if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE) continue;
+        RakNet::BitStream input(packet->data, packet->length, false);
+        unsigned char type{};
+        RakNet::RakNetGUID guid;
+        if (!input.Read(type) || !input.Read(guid) || guid == mImpl->peer->GetMyGUID()) continue;
+        if (type == ID_MT_PLAYER_LEAVE)
+        {
+            if (input.GetNumberOfUnreadBits() == 0) mImpl->remote.erase(guid);
+            continue;
+        }
+        PlayerSnapshot value;
+        if (!readSnapshot(input, value)) continue;
+        const auto old = mImpl->remote.find(guid);
+        if (old == mImpl->remote.end() || old->second.sequence < value.sequence)
+            mImpl->remote.insert_or_assign(guid, std::move(value));
     }
     if (mImpl->peer->GetConnectionState(mImpl->server) != RakNet::IS_CONNECTED)
     {
         mImpl->connected = false;
+        mImpl->remote.clear();
         return false;
     }
     return true;
+}
+
+namespace
+{
+    int runSnapshotProbe(unsigned short port, bool first)
+    {
+        mwmp::ClientSession session;
+        if (session.connect(port, {{"MT-test.esm", 3421780262u}}, first ? "SnapshotA" : "SnapshotB") != 0)
+            return 20;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+        auto next = std::chrono::steady_clock::now();
+        auto seenAt = deadline;
+        bool seen = false;
+        unsigned sent = 0;
+        const float local = first ? 100.f : 200.f;
+        const float expected = first ? 200.f : 100.f;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (!session.poll()) return 21;
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next)
+            {
+                ++sent;
+                if (!session.publishSnapshot("MT-probe-cell", {local + static_cast<float>(sent), 20.f, 30.f},
+                                             {0.f, 0.f, 1.f})) return 22;
+                next = now + std::chrono::milliseconds(100);
+            }
+            const auto& remote = session.remoteSnapshots();
+            for (const auto& [guid, value] : remote)
+            {
+                if (value.sequence >= 2 && value.cell == "MT-probe-cell"
+                    && value.position[0] == expected + static_cast<float>(value.sequence)
+                    && value.position[1] == 20.f && value.position[2] == 30.f
+                    && value.rotation[2] == 1.f && !seen)
+                {
+                    seen = true;
+                    seenAt = now;
+                    std::cout << "MT_PLAYER_REMOTE_UPDATE_OK " << (first ? "A" : "B") << std::endl;
+                }
+            }
+            if (!first && seen && now - seenAt > std::chrono::milliseconds(1000))
+            {
+                session.disconnect();
+                return 0;
+            }
+            if (first && seen && remote.empty())
+            {
+                std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
+                session.disconnect();
+                return 0;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return 23;
+    }
 }
 
 int mwmp::runClientConnectionCheck(int argc, char** argv)
@@ -193,6 +290,13 @@ int mwmp::runClientConnectionCheck(int argc, char** argv)
     try
     {
         unsigned short port{};
+        if (argc == 4 && std::string_view(argv[1]) == "--mt-player-probe")
+        {
+            if (!parseNumber(argv[2], port)) return 1;
+            const std::string_view role(argv[3]);
+            if (role != "A" && role != "B") return 1;
+            return runSnapshotProbe(port, role == "A");
+        }
         ClientManifest manifest;
         std::string name;
         if (argc == 6 && std::string_view(argv[1]) == "--mt-connect-check")

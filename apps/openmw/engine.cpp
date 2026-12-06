@@ -71,6 +71,9 @@
 #include "mwsound/soundmanagerimp.hpp"
 
 #include "mwworld/class.hpp"
+#include "mwworld/cell.hpp"
+#include "mwworld/cellstore.hpp"
+#include "mwworld/refdata.hpp"
 #include "mwworld/datetimemanager.hpp"
 #include "mwworld/worldimp.hpp"
 
@@ -1086,6 +1089,7 @@ void OMW::Engine::go()
     const std::chrono::steady_clock::duration maxSimulationInterval(std::chrono::milliseconds(200));
  #ifdef MT_CLIENT_INTEGRATION
     unsigned int mtRenderedFrames = 0;
+    auto mtNextSnapshot = std::chrono::steady_clock::now();
  #endif
     while (!mViewer->done() && !mStateManager->hasQuitRequest())
     {
@@ -1094,6 +1098,22 @@ void OMW::Engine::go()
         {
             Log(Debug::Warning) << "Morrowind Together connection closed; leaving preview";
             break;
+        }
+#endif
+#ifdef MT_CLIENT_INTEGRATION
+        if (mMtSession && mStateManager->getState() == MWState::StateManager::State_Running
+            && std::chrono::steady_clock::now() >= mtNextSnapshot)
+        {
+            const auto player = mWorld->getPlayerPtr();
+            if (!player.isEmpty() && player.isInCell())
+            {
+                const auto& pos = player.getRefData().getPosition();
+                const auto cell = player.getCell()->getCell()->getId().toString();
+                if (!mMtSession->publishSnapshot(cell, {pos.pos[0], pos.pos[1], pos.pos[2]},
+                                                   {pos.rot[0], pos.rot[1], pos.rot[2]}))
+                    Log(Debug::Warning) << "Morrowind Together: player snapshot not sent";
+            }
+            mtNextSnapshot = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
         }
 #endif
         const double dt = std::chrono::duration_cast<std::chrono::duration<double>>(

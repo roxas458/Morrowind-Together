@@ -306,9 +306,62 @@ bool Networking::preInit(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     return false;
 }
 
+void Networking::processPreviewSnapshot(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    if (!player || !player->isHandshaked() || packet->length > 512) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{};
+    RakNet::RakNetGUID claimed;
+    PlayerSnapshot value;
+    if (!input.Read(id) || id != ID_MT_PLAYER_SNAPSHOT || !input.Read(claimed)
+        || claimed != packet->guid || !readSnapshot(input, value)) return;
+    const auto now = std::chrono::steady_clock::now();
+    auto existing = previewPlayers.find(packet->guid);
+    const bool joined = existing == previewPlayers.end();
+    if (!joined && (value.sequence <= existing->second.value.sequence
+        || now - existing->second.received < std::chrono::milliseconds(40))) return;
+    // Only send preview state to other authenticated snapshot participants.
+    if (joined)
+    {
+        for (const auto& [guid, entry] : previewPlayers)
+        {
+            RakNet::BitStream out;
+            if (writeSnapshot(out, guid, entry.value))
+                peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+        }
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
+    }
+    previewPlayers.insert_or_assign(packet->guid, SnapshotEntry{value, now});
+    for (const auto& [guid, entry] : previewPlayers)
+    {
+        if (guid == packet->guid) continue;
+        RakNet::BitStream out;
+        if (writeSnapshot(out, packet->guid, value))
+            peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    }
+}
+
+void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
+{
+    if (!previewPlayers.erase(guid)) return;
+    for (const auto& [target, entry] : previewPlayers)
+    {
+        RakNet::BitStream out;
+        out.Write(static_cast<unsigned char>(ID_MT_PLAYER_LEAVE));
+        out.Write(guid);
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
+    }
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_LEAVE");
+}
+
 void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
 {
-    if (systemPacketController->ContainsPacket(packet->data[0]))
+    if (packet->data[0] == ID_MT_PLAYER_SNAPSHOT)
+        processPreviewSnapshot(packet);
+    else if (packet->data[0] == ID_MT_PLAYER_LEAVE)
+        return; // Only the server can announce a departure.
+    else if (systemPacketController->ContainsPacket(packet->data[0]))
     {
         systemPacketController->SetStream(&bsIn, nullptr);
         processSystemPacket(packet);
@@ -385,6 +438,7 @@ void Networking::newPlayer(RakNet::RakNetGUID guid)
 
 void Networking::disconnectPlayer(RakNet::RakNetGUID guid)
 {
+    removePreviewSnapshot(guid);
     Player *player = Players::getPlayer(guid);
     if (!player)
         return;

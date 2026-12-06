@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows client runtime validation
+name: Morrowind Together - Windows player synchronization validation
 on:
   workflow_dispatch:
   push:
-    branches: [server-compilation-0.3.4, server-runtime-0.3.5, client-integration-0.3.6, client-engine-migration-0.3.7, client-runtime-0.3.8]
+    branches: [server-compilation-0.3.4, server-runtime-0.3.5, client-integration-0.3.6, client-engine-migration-0.3.7, client-runtime-0.3.8, player-synchronization-0.4.0]
 permissions:
   contents: read
 concurrency:
@@ -126,7 +126,7 @@ jobs:
       run: |
         $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
         $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
-        ./tools/morrowind-together/runtime/run.ps1 -BuildDir build-server -ClientIntegration -EngineClient
+        ./tools/morrowind-together/runtime/run.ps1 -BuildDir build-server -ClientIntegration -EngineClient -PlayerSync
 
     - name: Fetch pinned upstream OpenMW example suite
       shell: pwsh
@@ -188,6 +188,10 @@ jobs:
           engine-runtime/client.log
           engine-runtime/client-debugger.log
           engine-runtime/config/openmw.log
+          player-a.log
+          player-a-error.log
+          player-b.log
+          player-b-error.log
           runtime-stdout.log
           runtime-stderr.log
           build-server/CMakeCache.txt

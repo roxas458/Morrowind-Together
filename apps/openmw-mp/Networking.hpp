@@ -8,6 +8,9 @@
 #include <components/openmw-mp/Controllers/WorldstatePacketController.hpp>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
 #include "Player.hpp"
+#include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
+#include <chrono>
+#include <map>
 
 class MasterClient;
 namespace  mwmp
@@ -75,6 +78,10 @@ namespace  mwmp
         PacketPreInit::PluginContainer &getSamples();
     private:
         bool preInit(RakNet::Packet *packet, RakNet::BitStream &bsIn);
+        void processPreviewSnapshot(RakNet::Packet* packet);
+        void removePreviewSnapshot(RakNet::RakNetGUID guid);
+        struct SnapshotEntry { PlayerSnapshot value; std::chrono::steady_clock::time_point received; };
+        std::map<RakNet::RakNetGUID, SnapshotEntry> previewPlayers;
         std::string serverPassword;
         static Networking *sThis;
 

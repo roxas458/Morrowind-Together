@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$BuildDir, [switch]$ClientIntegration, [switch]$EngineClient)
+param([Parameter(Mandatory=$true)][string]$BuildDir, [switch]$ClientIntegration, [switch]$EngineClient, [switch]$PlayerSync)
 $ErrorActionPreference = 'Stop'
 $root = (Get-Location).Path
 $server = Get-ChildItem $BuildDir -Filter tes3mp-server.exe -Recurse | Select-Object -First 1
@@ -34,8 +34,24 @@ try {
         $rejected = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-connect-check','35675','MT-test.esm','54321','RuntimeClient') -NoNewWindow -PassThru -Wait
         if ($rejected.ExitCode -ne 6) { throw "Mismatched data file checksum was not rejected as expected: $($rejected.ExitCode)" }
         Write-Host "Expected checksum rejection confirmed (exit code 6)"
+        if ($PlayerSync) {
+            $a = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-player-probe','35675','A') -RedirectStandardOutput player-a.log -RedirectStandardError player-a-error.log -PassThru -NoNewWindow
+            try {
+                Start-Sleep -Milliseconds 500
+                $b = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-player-probe','35675','B') -RedirectStandardOutput player-b.log -RedirectStandardError player-b-error.log -PassThru -NoNewWindow
+                try {
+                    if (-not $b.WaitForExit(15000) -or $b.ExitCode -ne 0) { throw 'Player B snapshot test failed' }
+                    if (-not $a.WaitForExit(15000) -or $a.ExitCode -ne 0) { throw 'Player A snapshot or departure test failed' }
+                    $logA = Get-Content player-a.log -Raw
+                    $logB = Get-Content player-b.log -Raw
+                    if ($logA -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK A' -or $logA -notmatch 'MT_PLAYER_REMOTE_LEAVE_OK A' -or $logB -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK B') { throw 'Missing player sync marker' }
+                    Write-Host $logA
+                    Write-Host $logB
+                } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
+            } finally { if (-not $a.HasExited) { Stop-Process -Id $a.Id -Force } }
+        }
     }
-    if (-not $p.WaitForExit(50000)) { throw 'Server failed to stop via Lua timer' }
+    if (-not $p.WaitForExit(65000)) { throw 'Server failed to stop via Lua timer' }
     if ($p.ExitCode -ne 0) { throw "Server exit code $($p.ExitCode)" }
     $output = Get-Content $stdout -Raw
     foreach ($marker in @('MT_LUA_SCRIPT_LOADED','MT_LUA_INIT_OK','MT_DATA_CALLBACK_OK','MT_SERVER_READY','MT_TIMER_OK','MT_SERVER_EXIT_OK')) {
@@ -44,7 +60,9 @@ try {
     if ($output -match 'MT_SCRIPT_CRASH') { throw 'Lua script crash' }
     if ([regex]::Matches($output,'A connection is incoming').Count -lt 2) { throw 'Missing server-side incoming connections' }
     if ([regex]::Matches($output,'has disconnected').Count -lt 2) { throw 'Missing server-side disconnects' }
-    if ($ClientIntegration -and [regex]::Matches($output, 'MT_SERVER_HANDSHAKE_OK').Count -ne 1) { throw 'Expected exactly one accepted application handshake' }
+    $expectedHandshakes = if ($PlayerSync) { 3 } else { 1 }
+    if ($ClientIntegration -and [regex]::Matches($output, 'MT_SERVER_HANDSHAKE_OK').Count -ne $expectedHandshakes) { throw 'Unexpected accepted application handshake count' }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_JOIN').Count -ne 2 -or [regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_LEAVE').Count -ne 2)) { throw 'Server snapshot lifecycle mismatch' }
     if ($ClientIntegration -and $output -notmatch 'Client was not allowed to connect due to incompatible data files') { throw 'Missing server-side checksum rejection' }
     Write-Host 'Local server runtime validation passed'
 } finally {

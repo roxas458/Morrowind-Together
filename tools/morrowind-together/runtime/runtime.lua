@@ -11,7 +11,7 @@ mark("MT_LUA_SCRIPT_LOADED")
 function OnServerInit()
     assert(tes3mp.GetAttributeCount() == 8)
     assert(tes3mp.GetSkillCount() == 27)
-    assert(tonumber(tes3mp.GetProtocolVersion()) == 12)
+    assert(tonumber(tes3mp.GetProtocolVersion()) == 13)
     mark("MT_LUA_INIT_OK")
 end
 
@@ -22,7 +22,7 @@ end
 
 function OnServerPostInit()
     mark("MT_SERVER_READY")
-    timer = tes3mp.CreateTimer("RuntimeStop", 40000)
+    timer = tes3mp.CreateTimer("RuntimeStop", 50000)
     tes3mp.StartTimer(timer)
 end
 

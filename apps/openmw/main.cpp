@@ -257,7 +257,7 @@ int main(int argc, char** argv)
 #endif
 {
 #ifdef MT_CLIENT_INTEGRATION
-    if (argc > 1 && (std::string_view(argv[1]) == "--mt-connect-check" || std::string_view(argv[1]) == "--mt-file-check"))
+    if (argc > 1 && (std::string_view(argv[1]) == "--mt-connect-check" || std::string_view(argv[1]) == "--mt-file-check" || std::string_view(argv[1]) == "--mt-player-probe"))
         return mwmp::runClientConnectionCheck(argc, argv);
 #endif
     return Debug::wrapApplication(&runApplication, argc, argv, "OpenMW");
