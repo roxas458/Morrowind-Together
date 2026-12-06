@@ -6,6 +6,7 @@
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
 #include "mwmp/NpcCapture.hpp"
+#include "mwmp/NativeNpcBinding.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1110,6 +1111,8 @@ void OMW::Engine::go()
     bool mtInventoryWarning = false;
     auto mtNextStatistics = mtNextSnapshot;
     auto mtNextNpc = mtNextSnapshot;
+    auto mtNextNpcBinding = mtNextSnapshot;
+    mwmp::PlayerCell mtBindingCell;
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
     bool mtWasConnected = mMtSession && mMtSession->isConnected();
@@ -1150,6 +1153,9 @@ void OMW::Engine::go()
                         MWBase::WindowManager::sConsoleColor_Info);
                 }
                 mtPublishedLocation = false;
+                mtBindingCell = {};
+                mMtSession->setNpcBindingSummary({});
+                mtNextNpcBinding = std::chrono::steady_clock::now();
                 mtLastPublishedCell = {};
                 mtNextSnapshot = mtNextInventory = mtNextStatistics = mtNextNpc = std::chrono::steady_clock::now();
                 mtPreviousFrame = mtNextSnapshot;
@@ -1200,6 +1206,29 @@ void OMW::Engine::go()
                 }
             }
             const auto& cell = visibility.local;
+            if (!mMtRemoteValidation)
+            {
+                if (!haveLocal || !mMtSession->isConnected() || mMtSession->npcSnapshots().empty())
+                {
+                    mMtSession->setNpcBindingSummary({});
+                    mtBindingCell = {};
+                }
+                else if (cell != mtBindingCell || now >= mtNextNpcBinding)
+                {
+                    mwmp::NpcBindingSummary summary;
+                    for (const auto& [owner, batch] : mMtSession->npcSnapshots())
+                    {
+                        if (mMtSession->isLocalPlayer(owner) || batch.cell != cell) continue;
+                        // Deliberately read-only: the next stage will apply transforms here.
+                        summary = mwmp::bindNativeNpcs(mWorld->getPlayerPtr(), batch,
+                            [](const MWWorld::Ptr&, const mwmp::NpcState&) {});
+                        break; // Server admits only one publisher for the current cell.
+                    }
+                    mMtSession->setNpcBindingSummary(summary);
+                    mtBindingCell = cell;
+                    mtNextNpcBinding = now + std::chrono::milliseconds(250);
+                }
+            }
             if (mMtSession->isConnected()
                 && (haveLocal || (mtPublishedLocation && mtLastPublishedCell.kind != mwmp::CellKind::Unavailable))
                 && (now >= mtNextSnapshot || cell != mtLastPublishedCell))

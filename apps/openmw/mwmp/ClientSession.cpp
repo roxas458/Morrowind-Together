@@ -73,6 +73,7 @@ struct mwmp::ClientSession::Impl
     std::uint32_t npcSequence = 0;
     PlayerCell publishedCell;
     std::map<RemotePlayerId, NpcBatch> npcs;
+    NpcBindingSummary npcBinding;
     std::map<RemotePlayerId, PlayerSnapshot> remote;
     std::map<RemotePlayerId, PlayerInventory> inventories;
     PlayerInventory sentInventory, acceptedInventory;
@@ -111,6 +112,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcSequence = 0;
     mImpl->publishedCell = {};
     mImpl->npcs.clear();
+    mImpl->npcBinding = {};
     mImpl->inventories.clear();
     mImpl->sentInventory = {};
     mImpl->acceptedInventory = {};
@@ -280,6 +282,21 @@ bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<
 const std::map<mwmp::RemotePlayerId, mwmp::NpcBatch>& mwmp::ClientSession::npcSnapshots() const
 {
     return mImpl->npcs;
+}
+
+bool mwmp::ClientSession::isLocalPlayer(RemotePlayerId id) const
+{
+    return isConnected() && mImpl->peer->GetMyGUID().g == id;
+}
+
+void mwmp::ClientSession::setNpcBindingSummary(const NpcBindingSummary& summary)
+{
+    mImpl->npcBinding = summary;
+}
+
+const mwmp::NpcBindingSummary& mwmp::ClientSession::npcBindingSummary() const
+{
+    return mImpl->npcBinding;
 }
 
 bool mwmp::ClientSession::sendChat(std::string_view text)
@@ -756,8 +773,34 @@ namespace
         return 0;
     }
 
+    bool npcBindingTest()
+    {
+        using namespace mwmp;
+        const auto room = PlayerCell::interior("MT-probe-cell");
+        NpcBindingIndex<int> index;
+        index.add(0, 42, "MT-NPC-fixture", 7);
+        index.add(1, 42, "mt-npc-fixture", 8);
+        index.add(0, 43, "other", 9);
+        index.add(0, 44, "duplicate", 10);
+        index.add(0, 44, "duplicate", 11);
+        index.add(-1, 45, "generated", 12);
+        NpcBatch batch{1, room, {
+            {0, 42, "mt-npc-fixture"}, {1, 42, "mt-npc-fixture"},
+            {0, 43, "wrong"}, {0, 44, "duplicate"}, {0, 45, "generated"}
+        }};
+        std::vector<int> handles;
+        const auto visitor = [&](int handle, const NpcState&) { handles.push_back(handle); };
+        const auto result = bindNpcBatch(room, batch, index, visitor);
+        if (result != NpcBindingSummary{2, 1, 1, 1} || handles != std::vector<int>{7, 8}) return false;
+        handles.clear();
+        return bindNpcBatch(PlayerCell::interior("other"), batch, index, visitor) == NpcBindingSummary{}
+            && bindNpcBatch({}, batch, index, visitor) == NpcBindingSummary{} && handles.empty();
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!npcBindingTest()) return 29;
+        std::cout << "MT_NPC_BINDING_OK" << std::endl;
         if (!interactionCodecTest()) return 28;
         std::cout << "MT_INTERACTION_CODEC_OK" << std::endl;
         if (!cellCodecTest()) return 27;
@@ -862,7 +905,14 @@ namespace
             }
             for (const auto& [owner, batch] : session.npcSnapshots())
                 if (batch.cell == mwmp::PlayerCell::interior("MT-probe-cell") && batch.actors == std::vector<mwmp::NpcState>{npc})
-                    npcSeen = true;
+                {
+                    mwmp::NpcBindingIndex<int> index;
+                    index.add(0, 42, "mt-npc-fixture", 17);
+                    bool matched = false;
+                    const auto summary = mwmp::bindNpcBatch(batch.cell, batch, index,
+                        [&](int handle, const mwmp::NpcState& value) { matched = handle == 17 && value == npc; });
+                    npcSeen |= matched && summary.matched == 1;
+                }
             const auto& remote = session.remoteSnapshots();
             for (const auto& [guid, value] : remote)
             {

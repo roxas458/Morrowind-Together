@@ -27,6 +27,14 @@ namespace mwmp
                 else print("Reconnect failed (" + std::to_string(result) + "). Retry with /mt reconnect.");
             }
         }
+        else if (command == "/mt npcstatus")
+        {
+            const auto& status = session.npcBindingSummary();
+            print("Local NPC bindings: " + std::to_string(status.matched)
+                + ", missing: " + std::to_string(status.missing)
+                + ", wrong base: " + std::to_string(status.mismatched)
+                + ", ambiguous: " + std::to_string(status.ambiguous));
+        }
         else if (command == "/mt npcs")
         {
             for (const auto& [owner, batch] : session.npcSnapshots())
@@ -54,7 +62,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
