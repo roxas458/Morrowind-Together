@@ -330,6 +330,12 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             if (writeSnapshot(out, guid, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
+        for (const auto& [guid, entry] : previewInventories)
+        {
+            RakNet::BitStream out;
+            if (writeInventory(out, guid, entry.value))
+                peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+        }
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
     }
     previewPlayers.insert_or_assign(packet->guid, SnapshotEntry{value, now});
@@ -342,8 +348,40 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
     }
 }
 
+void Networking::processPreviewInventory(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    if (!player || !player->isHandshaked() || !previewPlayers.contains(packet->guid)
+        || packet->length > maxInventoryPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{};
+    RakNet::RakNetGUID claimed;
+    PlayerInventory value;
+    if (!input.Read(id) || id != ID_MT_PLAYER_INVENTORY || !input.Read(claimed)
+        || claimed != packet->guid || !readInventory(input, value)) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto existing = previewInventories.find(packet->guid);
+    if (existing != previewInventories.end())
+    {
+        if (value.revision <= existing->second.value.revision
+            || now - existing->second.received < std::chrono::milliseconds(100)) return;
+    }
+    // Complete replacement makes repeated counts idempotent rather than additive.
+    previewInventories.insert_or_assign(packet->guid, InventoryEntry{value, now});
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_INVENTORY_ACCEPTED revision=%u entries=%u",
+        static_cast<unsigned>(value.revision), static_cast<unsigned>(value.items.size()));
+    // Echo the accepted state to its sender as an acknowledgement, and to participants.
+    for (const auto& [guid, entry] : previewPlayers)
+    {
+        RakNet::BitStream out;
+        if (writeInventory(out, packet->guid, value))
+            peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    }
+}
+
 void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
 {
+    previewInventories.erase(guid);
     if (!previewPlayers.erase(guid)) return;
     for (const auto& [target, entry] : previewPlayers)
     {
@@ -359,6 +397,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
 {
     if (packet->data[0] == ID_MT_PLAYER_SNAPSHOT)
         processPreviewSnapshot(packet);
+    else if (packet->data[0] == ID_MT_PLAYER_INVENTORY)
+        processPreviewInventory(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE)
         return; // Only the server can announce a departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))

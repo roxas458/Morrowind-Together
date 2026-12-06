@@ -2,6 +2,7 @@
 #include "mwmp/ClientSession.hpp"
 #include "mwmp/RemotePlayerView.hpp"
 #include "mwmp/PlayerMotionCapture.hpp"
+#include "mwmp/PlayerInventoryCapture.hpp"
 #endif
 #include "engine.hpp"
 
@@ -1098,6 +1099,8 @@ void OMW::Engine::go()
     unsigned int mtRenderedFrames = 0;
     auto mtNextSnapshot = std::chrono::steady_clock::now();
     auto mtPreviousFrame = mtNextSnapshot;
+    auto mtNextInventory = mtNextSnapshot;
+    bool mtInventoryWarning = false;
     bool mtSawSpawn = false, mtSawMove = false, mtSawRemove = false, mtSawNative = false, mtSawAnimation = false, mtSawEquipmentAdd = false, mtSawEquipmentRemove = false;
     mwmp::PlayerAppearance mtEquipmentFixture;
     if (mMtRemoteValidation)
@@ -1161,6 +1164,15 @@ void OMW::Engine::go()
             {
                 if (!mMtSession->publishSnapshot(cell, position, rotation, appearance, motion))
                     Log(Debug::Warning) << "Morrowind Together: player snapshot not sent";
+                if (!mMtRemoteValidation && now >= mtNextInventory)
+                {
+                    const auto inventory = mwmp::captureInventory(mWorld->getPlayerPtr());
+                    const bool ok = inventory && mMtSession->publishInventory(*inventory);
+                    if (!ok && !mtInventoryWarning)
+                        Log(Debug::Warning) << "MT inventory snapshot unavailable: unsupported ID, size or transport";
+                    mtInventoryWarning = !ok;
+                    mtNextInventory = now + std::chrono::milliseconds(500);
+                }
                 ++mtFixtureSequence;
                 mtNextSnapshot = now + std::chrono::milliseconds(100);
             }

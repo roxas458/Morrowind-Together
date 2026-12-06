@@ -9,6 +9,7 @@
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
 #include "Player.hpp"
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
+#include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <chrono>
 #include <map>
 
@@ -80,6 +81,9 @@ namespace  mwmp
         bool preInit(RakNet::Packet *packet, RakNet::BitStream &bsIn);
         void processPreviewSnapshot(RakNet::Packet* packet);
         void removePreviewSnapshot(RakNet::RakNetGUID guid);
+        void processPreviewInventory(RakNet::Packet* packet);
+        struct InventoryEntry { PlayerInventory value; std::chrono::steady_clock::time_point received; };
+        std::map<RakNet::RakNetGUID, InventoryEntry> previewInventories;
         struct SnapshotEntry { PlayerSnapshot value; std::chrono::steady_clock::time_point received; };
         std::map<RakNet::RakNetGUID, SnapshotEntry> previewPlayers;
         std::string serverPassword;

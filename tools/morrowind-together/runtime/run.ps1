@@ -45,6 +45,7 @@ try {
                     $logA = Get-Content player-a.log -Raw
                     $logB = Get-Content player-b.log -Raw
                     if ($logA -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK A' -or $logA -notmatch 'MT_PLAYER_REMOTE_LEAVE_OK A' -or $logB -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK B') { throw 'Missing player sync marker' }
+                    if ($logA -notmatch 'MT_INVENTORY_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_INVENTORY_ROUNDTRIP_OK B') { throw 'Missing inventory roundtrip marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
@@ -64,6 +65,7 @@ try {
     if ($ClientIntegration -and [regex]::Matches($output, 'MT_SERVER_HANDSHAKE_OK').Count -ne $expectedHandshakes) { throw 'Unexpected accepted application handshake count' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_JOIN').Count -ne 2 -or [regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_LEAVE').Count -ne 2)) { throw 'Server snapshot lifecycle mismatch' }
     if ($ClientIntegration -and $output -notmatch 'Client was not allowed to connect due to incompatible data files') { throw 'Missing server-side checksum rejection' }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_INVENTORY_ACCEPTED revision=').Count -lt 6)) { throw 'Missing accepted inventory revisions' }
     Write-Host 'Local server runtime validation passed'
 } finally {
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }

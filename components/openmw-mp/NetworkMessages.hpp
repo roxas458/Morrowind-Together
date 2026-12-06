@@ -115,7 +115,8 @@ enum GameMessages
     ID_PLAYER_COOLDOWNS,
     ID_PLACEHOLDER,
     ID_MT_PLAYER_SNAPSHOT,
-    ID_MT_PLAYER_LEAVE
+    ID_MT_PLAYER_LEAVE,
+    ID_MT_PLAYER_INVENTORY
 };
 
 enum OrderingChannel

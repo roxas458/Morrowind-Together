@@ -1,5 +1,6 @@
 #include "ClientSession.hpp"
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
+#include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <limits>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
 #include <components/openmw-mp/Packets/System/PacketSystemHandshake.hpp>
@@ -66,6 +67,9 @@ struct mwmp::ClientSession::Impl
     bool connected = false;
     std::uint32_t sequence = 0;
     std::map<RemotePlayerId, PlayerSnapshot> remote;
+    std::map<RemotePlayerId, PlayerInventory> inventories;
+    PlayerInventory sentInventory, acceptedInventory;
+    std::chrono::steady_clock::time_point lastInventorySend{};
 };
 
 mwmp::ClientSession::ClientSession() : mImpl(std::make_unique<Impl>()) {}
@@ -78,6 +82,10 @@ void mwmp::ClientSession::disconnect()
     mImpl->connected = false;
     mImpl->remote.clear();
     mImpl->sequence = 0;
+    mImpl->inventories.clear();
+    mImpl->sentInventory = {};
+    mImpl->acceptedInventory = {};
+    mImpl->lastInventorySend = {};
     mImpl->peer.reset();
 }
 
@@ -183,6 +191,34 @@ bool mwmp::ClientSession::publishSnapshot(const std::string& cell, const std::ar
     return true;
 }
 
+bool mwmp::ClientSession::publishInventory(const InventoryItems& items)
+{
+    if (!mImpl->connected || !mImpl->peer || !mImpl->sequence) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (mImpl->sentInventory.revision && items == mImpl->sentInventory.items
+        && mImpl->acceptedInventory.revision == mImpl->sentInventory.revision) return true;
+    if (now - mImpl->lastInventorySend < std::chrono::milliseconds(500)) return true;
+    if (mImpl->sentInventory.revision == std::numeric_limits<std::uint32_t>::max()) return false;
+    PlayerInventory value{mImpl->sentInventory.revision + 1, items};
+    RakNet::BitStream out;
+    if (!writeInventory(out, mImpl->peer->GetMyGUID(), value)) return false;
+    if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
+        return false;
+    mImpl->sentInventory = std::move(value);
+    mImpl->lastInventorySend = now;
+    return true;
+}
+
+const mwmp::PlayerInventory& mwmp::ClientSession::acknowledgedInventory() const
+{
+    return mImpl->acceptedInventory;
+}
+
+const std::map<mwmp::RemotePlayerId, mwmp::PlayerInventory>& mwmp::ClientSession::remoteInventories() const
+{
+    return mImpl->inventories;
+}
+
 const std::map<mwmp::RemotePlayerId, mwmp::PlayerSnapshot>& mwmp::ClientSession::remoteSnapshots() const
 {
     return mImpl->remote;
@@ -203,18 +239,42 @@ bool mwmp::ClientSession::poll()
         {
             mImpl->connected = false;
             mImpl->remote.clear();
+        mImpl->inventories.clear();
+        mImpl->acceptedInventory = {};
             return false;
         }
-        if (packet->length > maxSnapshotBytes) continue;
         const auto id = packet->data[0];
-        if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE) continue;
+        if (packet->length > (id == ID_MT_PLAYER_INVENTORY ? maxInventoryPacketBytes : maxSnapshotBytes)) continue;
+        if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
-        if (!input.Read(type) || !input.Read(guid) || guid == mImpl->peer->GetMyGUID()) continue;
+        if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_PLAYER_INVENTORY)
+        {
+            PlayerInventory value;
+            if (!readInventory(input, value)) continue;
+            if (guid == mImpl->peer->GetMyGUID())
+            {
+                if (value.revision > mImpl->acceptedInventory.revision && value.revision <= mImpl->sentInventory.revision)
+                    mImpl->acceptedInventory = std::move(value);
+            }
+            else if (mImpl->remote.contains(guid.g))
+            {
+                const auto old = mImpl->inventories.find(guid.g);
+                if (old == mImpl->inventories.end() || old->second.revision < value.revision)
+                    mImpl->inventories.insert_or_assign(guid.g, std::move(value));
+            }
+            continue;
+        }
+        if (guid == mImpl->peer->GetMyGUID()) continue;
         if (type == ID_MT_PLAYER_LEAVE)
         {
-            if (input.GetNumberOfUnreadBits() == 0) mImpl->remote.erase(guid.g);
+            if (input.GetNumberOfUnreadBits() == 0)
+            {
+                mImpl->remote.erase(guid.g);
+                mImpl->inventories.erase(guid.g);
+            }
             continue;
         }
         PlayerSnapshot value;
@@ -227,6 +287,8 @@ bool mwmp::ClientSession::poll()
     {
         mImpl->connected = false;
         mImpl->remote.clear();
+        mImpl->inventories.clear();
+        mImpl->acceptedInventory = {};
         return false;
     }
     return true;
@@ -307,6 +369,13 @@ namespace
         auto seenAt = deadline;
         bool seen = false;
         unsigned sent = 0;
+        bool inventoryInitial = false, inventoryChanged = false;
+        bool inventoryRemoved = false, inventoryAck = false;
+        auto inventoryStarted = deadline;
+        const std::string ownItem = first ? "mt-item-a" : "mt-item-b";
+        const std::string peerItem = first ? "mt-item-b" : "mt-item-a";
+        const std::string peerExtra = first ? "mt-extra-b" : "mt-extra-a";
+        const std::string ownExtra = first ? "mt-extra-a" : "mt-extra-b";
         const float local = first ? 100.f : 200.f;
         const float expected = first ? 200.f : 100.f;
         mwmp::PlayerAppearance appearance;
@@ -337,6 +406,16 @@ namespace
                 ++sent;
                 if (!session.publishSnapshot("MT-probe-cell", {local + static_cast<float>(sent), 20.f, 30.f},
                                              {0.f, 0.f, 1.f}, appearance, motion)) return 22;
+                if (inventoryStarted == deadline) inventoryStarted = now;
+                const auto age = now - inventoryStarted;
+                mwmp::InventoryItems items;
+                if (age < std::chrono::milliseconds(1800)) items.emplace(ownItem, 3u);
+                else if (age < std::chrono::milliseconds(3600))
+                {
+                    items.emplace(ownItem, 7u);
+                    items.emplace(ownExtra, 1u);
+                }
+                if (!session.publishInventory(items)) return 24;
                 next = now + std::chrono::milliseconds(100);
             }
             const auto& remote = session.remoteSnapshots();
@@ -365,13 +444,25 @@ namespace
                     std::cout << "MT_PLAYER_REMOTE_UPDATE_OK " << (first ? "A" : "B") << std::endl;
                 }
             }
-            if (!first && seen && now - seenAt > std::chrono::milliseconds(1000))
+            for (const auto& [guid, inv] : session.remoteInventories())
             {
+                if (inv.items == mwmp::InventoryItems{{peerItem, 3u}}) inventoryInitial = true;
+                if (inventoryInitial && inv.items == mwmp::InventoryItems{{peerItem, 7u}, {peerExtra, 1u}})
+                    inventoryChanged = true;
+                if (inventoryChanged && inv.items.empty()) inventoryRemoved = true;
+            }
+            const auto& accepted = session.acknowledgedInventory();
+            if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
+            if (!first && seen && inventoryRemoved && inventoryAck
+                && now - inventoryStarted > std::chrono::milliseconds(4800))
+            {
+                std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && remote.empty())
+            if (first && seen && inventoryRemoved && inventoryAck && remote.empty() && session.remoteInventories().empty())
             {
+                std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
                 session.disconnect();
                 return 0;
