@@ -1,88 +1,15 @@
-name: Morrowind Together - Windows player synchronization validation
+name: Morrowind Together - Windows remote player validation
 on:
   workflow_dispatch:
   push:
-    branches: [server-compilation-0.3.4, server-runtime-0.3.5, client-integration-0.3.6, client-engine-migration-0.3.7, client-runtime-0.3.8, player-synchronization-0.4.0]
+    branches: [remote-player-spawning-0.4.1]
 permissions:
   contents: read
 concurrency:
   group: mt-server-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  cancel-obsolete-runs:
-    name: Cancel seven obsolete upstream CI runs
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-      contents: read
-    steps:
-    - name: Cancel and verify only the explicitly selected old runs
-      shell: bash
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        set -euo pipefail
-        ids=(47600065907 47553148894 47550070242 47547569554 47539785936 47535584669 47535452288)
-        pending=()
-        for id in "${ids[@]}"; do
-          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$id"
-          name=$(gh api "$endpoint" --jq .name)
-          status=$(gh api "$endpoint" --jq .status)
-          if [[ "$name" != "Build and test" || "$id" == "$GITHUB_RUN_ID" ]]; then
-            echo "::error::Unexpected run $id; refusing to cancel"
-            exit 1
-          fi
-          if [[ "$status" == "completed" ]]; then
-            echo "Run $id already completed"
-            continue
-          fi
-          echo "Requesting cancellation of $id ($status)"
-          if ! gh api --method POST "$endpoint/cancel" --silent; then
-            [[ "$(gh api "$endpoint" --jq .status)" == "completed" ]] || exit 1
-          fi
-          pending+=("$id")
-        done
-        for pass in $(seq 1 15); do
-          remaining=()
-          for id in "${pending[@]}"; do
-            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .status)
-            if [[ "$status" == "completed" ]]; then
-              echo "Run $id completed: $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .conclusion)"
-            else
-              remaining+=("$id")
-            fi
-          done
-          pending=("${remaining[@]}")
-          if (( ${#pending[@]} == 0 )); then break; fi
-          sleep 2
-        done
-        for id in "${pending[@]}"; do
-          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$id"
-          if [[ "$(gh api "$endpoint" --jq .status)" != "completed" ]]; then
-            echo "Force cancelling still-active run $id"
-            if ! gh api --method POST "$endpoint/force-cancel" --silent; then
-              [[ "$(gh api "$endpoint" --jq .status)" == "completed" ]] || exit 1
-            fi
-          fi
-        done
-        for pass in $(seq 1 20); do
-          remaining=()
-          for id in "${pending[@]}"; do
-            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" --jq .status)
-            if [[ "$status" != "completed" ]]; then remaining+=("$id"); fi
-          done
-          pending=("${remaining[@]}")
-          if (( ${#pending[@]} == 0 )); then break; fi
-          sleep 2
-        done
-        if (( ${#pending[@]} != 0 )); then
-          echo "::error::Selected obsolete runs are still active: ${pending[*]}"
-          exit 1
-        fi
-        echo "All seven selected obsolete runs are terminal; Windows validation may proceed."
   server:
-    needs: cancel-obsolete-runs
     runs-on: windows-2022
     timeout-minutes: 120
     env:
@@ -259,6 +186,7 @@ jobs:
           client-build.log
           engine-runtime/server.log
           engine-runtime/client.log
+          engine-runtime/render-peer.log
           engine-runtime/client-debugger.log
           engine-runtime/config/openmw.log
           player-a.log

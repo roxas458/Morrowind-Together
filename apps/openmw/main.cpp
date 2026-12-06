@@ -101,6 +101,8 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
 #ifdef MT_CLIENT_INTEGRATION
     const auto mtPort = variables["mt-session-port"].as<unsigned short>();
     const auto mtFrames = variables["mt-runtime-frames"].as<unsigned int>();
+    const bool mtRemote = variables["mt-runtime-remote"].as<bool>();
+    if (mtRemote && mtFrames == 0) throw std::runtime_error("Remote validation requires runtime frames");
     if (mtFrames > 6000 || (mtFrames != 0 && mtPort == 0))
         throw std::runtime_error("Runtime validation requires a preview port and 1-6000 frames");
     if (mtPort != 0)
@@ -108,7 +110,7 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
         if (variables["skip-menu"].as<bool>() || variables["new-game"].as<bool>()
             || !variables["load-savegame"].as<Files::MaybeQuotedPath>().u8string().empty())
             throw std::runtime_error("Connection preview cannot start or load a game automatically");
-        engine.setMultiplayerPreview(mtPort, variables["mt-player-name"].as<std::string>(), mtFrames);
+        engine.setMultiplayerPreview(mtPort, variables["mt-player-name"].as<std::string>(), mtFrames, mtRemote);
     }
 #endif
 
@@ -257,7 +259,7 @@ int main(int argc, char** argv)
 #endif
 {
 #ifdef MT_CLIENT_INTEGRATION
-    if (argc > 1 && (std::string_view(argv[1]) == "--mt-connect-check" || std::string_view(argv[1]) == "--mt-file-check" || std::string_view(argv[1]) == "--mt-player-probe"))
+    if (argc > 1 && (std::string_view(argv[1]) == "--mt-connect-check" || std::string_view(argv[1]) == "--mt-file-check" || std::string_view(argv[1]) == "--mt-player-probe" || std::string_view(argv[1]) == "--mt-render-peer"))
         return mwmp::runClientConnectionCheck(argc, argv);
 #endif
     return Debug::wrapApplication(&runApplication, argc, argv, "OpenMW");

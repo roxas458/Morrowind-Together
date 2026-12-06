@@ -234,6 +234,55 @@ bool mwmp::ClientSession::poll()
 
 namespace
 {
+    int runRenderPeer(unsigned short port, const std::filesystem::path& manifestPath)
+    {
+        std::ifstream input(manifestPath);
+        mwmp::ClientManifest manifest;
+        std::string line;
+        while (std::getline(input, line))
+        {
+            const auto sep = line.find('\t');
+            std::uint32_t crc{};
+            if (sep == std::string::npos || !parseNumber(std::string_view(line).substr(sep + 1), crc)) return 30;
+            manifest.emplace_back(line.substr(0, sep), crc);
+        }
+        mwmp::ClientSession session;
+        if (session.connect(port, manifest, "RenderPeer") != 0) return 31;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(70);
+        auto next = std::chrono::steady_clock::now();
+        auto seenAt = deadline;
+        bool seen = false;
+        unsigned sent = 0;
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (!session.poll()) return 32;
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= next)
+            {
+                ++sent;
+                if (!session.publishSnapshot("MT-render-validation", {100.f + static_cast<float>(sent), 20.f, 0.f},
+                                             {0.f, 0.f, 1.f})) return 33;
+                next = now + std::chrono::milliseconds(100);
+            }
+            for (const auto& [id, state] : session.remoteSnapshots())
+            {
+                if (!seen && state.cell == "MT-render-validation" && state.sequence >= 2)
+                {
+                    seen = true;
+                    seenAt = now;
+                    std::cout << "MT_RENDER_PEER_SAW_ENGINE" << std::endl;
+                }
+            }
+            if (seen && now - seenAt > std::chrono::seconds(2))
+            {
+                session.disconnect();
+                return 0;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return 34;
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
         mwmp::ClientSession session;
@@ -292,6 +341,11 @@ int mwmp::runClientConnectionCheck(int argc, char** argv)
     try
     {
         unsigned short port{};
+        if (argc == 4 && std::string_view(argv[1]) == "--mt-render-peer")
+        {
+            if (!parseNumber(argv[2], port)) return 1;
+            return runRenderPeer(port, std::filesystem::path(argv[3]));
+        }
         if (argc == 4 && std::string_view(argv[1]) == "--mt-player-probe")
         {
             if (!parseNumber(argv[2], port)) return 1;

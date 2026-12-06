@@ -120,7 +120,7 @@ namespace L10n
 
 struct SDL_Window;
 #ifdef MT_CLIENT_INTEGRATION
-namespace mwmp { class ClientSession; }
+namespace mwmp { class ClientSession; class RemotePlayerView; }
 #endif
 
 namespace OMW
@@ -161,6 +161,8 @@ namespace OMW
         std::vector<std::string> mGroundcoverFiles;
 #ifdef MT_CLIENT_INTEGRATION
         std::unique_ptr<mwmp::ClientSession> mMtSession;
+        std::unique_ptr<mwmp::RemotePlayerView> mMtRemoteView;
+        bool mMtRemoteValidation = false;
         unsigned short mMtPort = 0;
         unsigned int mMtRuntimeFrames = 0;
         std::string mMtName;
@@ -244,7 +246,7 @@ namespace OMW
         void setGrabMouse(bool grab) { mGrab = grab; }
 
 #ifdef MT_CLIENT_INTEGRATION
-        void setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames = 0);
+        void setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames = 0, bool remoteValidation = false);
 #endif
         /// Initialise and enter main loop.
         void go();

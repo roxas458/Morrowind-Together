@@ -1,5 +1,6 @@
 #ifdef MT_CLIENT_INTEGRATION
 #include "mwmp/ClientSession.hpp"
+#include "mwmp/RemotePlayerView.hpp"
 #endif
 #include "engine.hpp"
 
@@ -35,6 +36,8 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include <components/sceneutil/glextensions.hpp>
+#include <components/sceneutil/lightmanager.hpp>
+#include "mwrender/renderingmanager.hpp"
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/files/configurationmanager.hpp>
@@ -405,6 +408,7 @@ OMW::Engine::Engine(Files::ConfigurationManager& configurationManager)
 OMW::Engine::~Engine()
 {
 #ifdef MT_CLIENT_INTEGRATION
+    mMtRemoteView.reset();
     mMtSession.reset();
 #endif
     if (mScreenCaptureOperation != nullptr)
@@ -959,11 +963,12 @@ void OMW::Engine::prepareEngine()
 
 // Initialise and enter main loop.
 #ifdef MT_CLIENT_INTEGRATION
-void OMW::Engine::setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames)
+void OMW::Engine::setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames, bool remoteValidation)
 {
     mMtPort = port;
     mMtName = name;
     mMtRuntimeFrames = runtimeFrames;
+    mMtRemoteValidation = remoteValidation;
 }
 #endif
 
@@ -1016,6 +1021,7 @@ void OMW::Engine::go()
         const int result = mMtSession->connect(mMtPort, manifest, mMtName);
         if (result != 0)
             throw std::runtime_error("Morrowind Together connection failed: " + std::to_string(result));
+        mMtRemoteView = std::make_unique<mwmp::RemotePlayerView>(*mWorld->getRenderingManager()->getLightRoot());
         Log(Debug::Info) << "MT_ENGINE_SESSION_READY: handshake sent; preview only";
     }
 #endif
@@ -1090,6 +1096,9 @@ void OMW::Engine::go()
  #ifdef MT_CLIENT_INTEGRATION
     unsigned int mtRenderedFrames = 0;
     auto mtNextSnapshot = std::chrono::steady_clock::now();
+    auto mtPreviousFrame = mtNextSnapshot;
+    bool mtSawSpawn = false, mtSawMove = false, mtSawRemove = false;
+    unsigned int mtFixtureSequence = 0;
  #endif
     while (!mViewer->done() && !mStateManager->hasQuitRequest())
     {
@@ -1101,19 +1110,55 @@ void OMW::Engine::go()
         }
 #endif
 #ifdef MT_CLIENT_INTEGRATION
-        if (mMtSession && mStateManager->getState() == MWState::StateManager::State_Running
-            && std::chrono::steady_clock::now() >= mtNextSnapshot)
+        if (mMtSession && mMtRemoteView)
         {
-            const auto player = mWorld->getPlayerPtr();
-            if (!player.isEmpty() && player.isInCell())
+            const auto now = std::chrono::steady_clock::now();
+            const auto elapsed = std::chrono::duration<float>(now - mtPreviousFrame).count();
+            mtPreviousFrame = now;
+            std::string cell;
+            std::array<float, 3> position{}, rotation{};
+            bool haveLocal = false;
+            if (mMtRemoteValidation)
             {
-                const auto& pos = player.getRefData().getPosition();
-                const auto cell = player.getCell()->getCell()->getId().toString();
-                if (!mMtSession->publishSnapshot(cell, {pos.pos[0], pos.pos[1], pos.pos[2]},
-                                                   {pos.rot[0], pos.rot[1], pos.rot[2]}))
-                    Log(Debug::Warning) << "Morrowind Together: player snapshot not sent";
+                cell = "MT-render-validation";
+                position = {static_cast<float>(mtFixtureSequence), 0.f, 0.f};
+                haveLocal = true;
             }
-            mtNextSnapshot = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+            else if (mStateManager->getState() == MWState::StateManager::State_Running)
+            {
+                const auto player = mWorld->getPlayerPtr();
+                if (!player.isEmpty() && player.isInCell())
+                {
+                    const auto& pos = player.getRefData().getPosition();
+                    cell = player.getCell()->getCell()->getId().toString();
+                    position = {pos.pos[0], pos.pos[1], pos.pos[2]};
+                    rotation = {pos.rot[0], pos.rot[1], pos.rot[2]};
+                    haveLocal = true;
+                }
+            }
+            if (haveLocal && now >= mtNextSnapshot)
+            {
+                if (!mMtSession->publishSnapshot(cell, position, rotation))
+                    Log(Debug::Warning) << "Morrowind Together: player snapshot not sent";
+                ++mtFixtureSequence;
+                mtNextSnapshot = now + std::chrono::milliseconds(100);
+            }
+            const auto changes = mMtRemoteView->update(cell, mMtSession->remoteSnapshots(), elapsed);
+            if (changes.spawned && mMtRemoteView->sceneChildCount() > 0)
+            {
+                mtSawSpawn = true;
+                Log(Debug::Info) << "MT_REMOTE_AVATAR_SPAWN " << changes.spawned;
+            }
+            if (changes.moved && !mtSawMove)
+            {
+                mtSawMove = true;
+                Log(Debug::Info) << "MT_REMOTE_AVATAR_MOVE";
+            }
+            if (changes.removed && mMtRemoteView->count() == 0 && mMtRemoteView->sceneChildCount() == 0)
+            {
+                mtSawRemove = true;
+                Log(Debug::Info) << "MT_REMOTE_AVATAR_REMOVE";
+            }
         }
 #endif
         const double dt = std::chrono::duration_cast<std::chrono::duration<double>>(
@@ -1134,7 +1179,8 @@ void OMW::Engine::go()
         if (mMtSession && mMtRuntimeFrames != 0)
         {
             ++mtRenderedFrames;
-            if (mtRenderedFrames >= mMtRuntimeFrames)
+            if (mtRenderedFrames >= mMtRuntimeFrames
+                && (!mMtRemoteValidation || (mtSawSpawn && mtSawMove && mtSawRemove)))
             {
                 Log(Debug::Info) << "MT_ENGINE_FRAMES_OK " << mtRenderedFrames;
                 break;
@@ -1168,10 +1214,12 @@ void OMW::Engine::go()
 
     mLuaWorker->join();
 #ifdef MT_CLIENT_INTEGRATION
+    mViewer->stopThreading();
+    mMtRemoteView.reset();
     mMtSession.reset();
     if (mMtRuntimeFrames != 0)
     {
-        if (mtRenderedFrames != mMtRuntimeFrames)
+        if (mtRenderedFrames < mMtRuntimeFrames || (mMtRemoteValidation && !(mtSawSpawn && mtSawMove && mtSawRemove)))
             throw std::runtime_error("Morrowind Together runtime validation ended before rendering requested frames");
         Log(Debug::Info) << "MT_ENGINE_SESSION_CLOSED";
         return; // Runtime fixture must not persist changes to settings or Lua storage.

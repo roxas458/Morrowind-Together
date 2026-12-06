@@ -62,12 +62,16 @@ def main():
     with (config / "settings.cfg").open("a", encoding="utf-8") as f:
         f.write("\n[Video]\nresolution x = 640\nresolution y = 480\nframerate limit = 60\nwindow mode = 2\nantialiasing = 0\n[Camera]\nreverse z = false\n[Physics]\nasync num threads = 0\n[Lua]\nlua num threads = 0\n")
     requirements = []
+    manifest_lines = []
     for p in content:
         crc = 0
         with p.open("rb") as f:
             while chunk := f.read(65536):
                 crc = zlib.crc32(chunk, crc)
         requirements.append(f"    tes3mp.AddDataFileRequirement({json.dumps(p.name)}, \"{crc}\")")
+        manifest_lines.append(f"{p.name}\t{crc}")
+    manifest_path = work / "manifest.tsv"
+    manifest_path.write_text("\n".join(manifest_lines) + "\n", encoding="utf-8")
     script = """function OnRequestDataFileList()
 """ + "\n".join(requirements) + """
 end
@@ -79,9 +83,11 @@ function Timeout()
     tes3mp.LogMessage(3, "MT_GRAPHICS_SERVER_TIMEOUT")
     tes3mp.StopServer(1)
 end
+local disconnects = 0
 function OnPlayerDisconnect(pid)
+    disconnects = disconnects + 1
     tes3mp.LogMessage(1, "MT_GRAPHICS_CLIENT_DISCONNECTED")
-    tes3mp.StopServer(0)
+    if disconnects == 2 then tes3mp.StopServer(0) end
 end
 function OnServerExit(isError)
     tes3mp.LogMessage(1, "MT_GRAPHICS_SERVER_EXIT")
@@ -99,6 +105,8 @@ end
         "[MasterServer]\nenabled = false\naddress = localhost\nport = 25561\nrate = 10000\n",
         encoding="utf-8")
     server_log, client_log = work / "server.log", work / "client.log"
+    peer_log = work / "render-peer.log"
+    peer = None
 
     def read(path):
         return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
@@ -111,16 +119,21 @@ end
                 if proc.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("Graphics test server did not start")
                 time.sleep(0.1)
+            with peer_log.open("wb") as peer_out:
+                peer = subprocess.Popen([str(client), "--mt-render-peer", "35676", str(manifest_path)],
+                                        cwd=build, stdout=peer_out, stderr=subprocess.STDOUT)
             with client_log.open("wb") as out_client:
                 client_args = [str(client), "--replace=config", "--config", str(config), "--resources",
                                str(build / "resources"), "--no-grab", "--no-sound",
                                "--mt-session-port", "35676", "--mt-player-name", "GraphicsProbe",
-                               "--mt-runtime-frames", "60"]
+                               "--mt-runtime-frames", "60", "--mt-runtime-remote"]
                 engine = subprocess.Popen(client_args, cwd=build, stdout=out_client,
                                           stderr=subprocess.STDOUT)
                 try:
                     deadline = time.monotonic() + 120
                     while engine.poll() is None:
+                        if peer.poll() is not None and peer.returncode != 0:
+                            raise RuntimeError(f"Render peer failed: {peer.returncode}")
                         logs = read(client_log) + "\n" + read(config / "openmw.log")
                         if re.search(r"OpenGL Renderer:\s*GDI Generic", logs, re.I):
                             raise RuntimeError("Graphics environment is using Microsoft GDI Generic instead of a suitable OpenGL implementation")
@@ -148,24 +161,32 @@ end
                     if engine.poll() is None:
                         engine.kill()
                         engine.wait()
+            if peer.wait(timeout=10) != 0 or "MT_RENDER_PEER_SAW_ENGINE" not in read(peer_log):
+                raise RuntimeError("Render peer did not receive engine snapshot")
             if proc.wait(timeout=15) != 0:
                 raise RuntimeError(f"Graphics server exit code {proc.returncode}")
             logs = read(client_log) + "\n" + read(config / "openmw.log")
             if not re.search(r"OpenGL Version:\s*[2-9]\.", logs):
                 raise RuntimeError("No compatible OpenGL version confirmed by engine log")
             for marker in ("MT_ENGINE_RESOURCES_READY", "MT_ENGINE_SESSION_READY",
-                           "MT_ENGINE_FRAMES_OK 60", "MT_ENGINE_SESSION_CLOSED"):
+                           "MT_ENGINE_FRAMES_OK ", "MT_ENGINE_SESSION_CLOSED",
+                           "MT_REMOTE_AVATAR_SPAWN", "MT_REMOTE_AVATAR_MOVE", "MT_REMOTE_AVATAR_REMOVE"):
                 if marker not in logs:
                     raise RuntimeError(f"Missing engine marker: {marker}")
+            if not any(int(n) >= 60 for n in re.findall(r"MT_ENGINE_FRAMES_OK (\d+)", logs)):
+                raise RuntimeError("Fewer than 60 completed frames")
             logs = read(server_log)
             for marker in ("MT_SERVER_HANDSHAKE_OK", "MT_GRAPHICS_CLIENT_DISCONNECTED",
                            "MT_GRAPHICS_SERVER_EXIT"):
                 if marker not in logs:
                     raise RuntimeError(f"Missing server marker: {marker}")
-            if logs.count("MT_SERVER_HANDSHAKE_OK") != 1 or "MT_GRAPHICS_SCRIPT_CRASH" in logs:
+            if logs.count("MT_SERVER_HANDSHAKE_OK") != 2 or logs.count("MT_PLAYER_SNAPSHOT_JOIN") != 2 or logs.count("MT_PLAYER_SNAPSHOT_LEAVE") != 2 or "MT_GRAPHICS_SCRIPT_CRASH" in logs:
                 raise RuntimeError("Unexpected handshake count or server script crash")
             print("MT_GRAPHICAL_RUNTIME_VALIDATION_PASSED")
         finally:
+            if peer is not None and peer.poll() is None:
+                peer.kill()
+                peer.wait()
             if proc.poll() is None:
                 proc.terminate()
                 try:
@@ -173,7 +194,7 @@ end
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
-            for path in (server_log, client_log, config / "openmw.log"):
+            for path in (server_log, client_log, peer_log, config / "openmw.log"):
                 print(f"--- {path.name} ---")
                 print(read(path)[-24000:])
 
