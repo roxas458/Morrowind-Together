@@ -5,6 +5,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
+#include <components/openmw-mp/NpcLifecycle.hpp>
 #include <set>
 #include <limits>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
@@ -273,11 +274,11 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
     return true;
 }
 
-bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors)
+bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete)
 {
     if (!isConnected() || !mImpl->sequence || cell != mImpl->publishedCell
         || mImpl->npcSequence == std::numeric_limits<std::uint32_t>::max()) return false;
-    NpcBatch value{mImpl->npcSequence + 1, cell, actors};
+    NpcBatch value{mImpl->npcSequence + 1, cell, actors, complete};
     RakNet::BitStream out;
     if (!writeNpcBatch(out, mImpl->peer->GetMyGUID(), value)
         || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
@@ -896,8 +897,33 @@ namespace
         return !writeNpcBatch(rejected, RakNet::RakNetGUID{}, batch);
     }
 
+    bool npcLifecycleTest()
+    {
+        using namespace mwmp;
+        const auto room = PlayerCell::interior("test");
+        NpcBatch batch{1, room, {{-1, 42, "generated"}, {0, 42, "static"}}, true};
+        RakNet::BitStream packet;
+        if (!writeNpcBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{};
+        RakNet::RakNetGUID guid;
+        NpcBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_NPC_SNAPSHOT || !packet.Read(guid)
+            || !readNpcBatch(packet, decoded) || !decoded.complete || decoded.actors != batch.actors) return false;
+        if (!findGeneratedNpc(decoded, 42) || removeGeneratedReplica(decoded, 42, "GENERATED")
+            || !removeGeneratedReplica(decoded, 42, "different")) return false;
+        decoded.actors.erase(decoded.actors.begin());
+        decoded.complete = false;
+        if (removeGeneratedReplica(decoded, 42, "generated")) return false;
+        decoded.complete = true;
+        if (!removeGeneratedReplica(decoded, 42, "generated") || findGeneratedNpc(decoded, 42)) return false;
+        batch.cell = PlayerCell::exterior("sys::default", 0, 0);
+        return !validNpcBatch(batch);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!npcLifecycleTest()) return 50;
+        std::cout << "MT_NPC_LIFECYCLE_OK" << std::endl;
         if (!npcAnimationCodecTest()) return 48;
         std::cout << "MT_NPC_ANIMATION_CODEC_OK" << std::endl;
         if (!npcTransformTest()) return 47;

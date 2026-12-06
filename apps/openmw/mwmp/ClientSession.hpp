@@ -39,7 +39,7 @@ namespace mwmp
             PlayerIdentity identity;
             std::string text;
         };
-        bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors);
+        bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete = false);
         const std::map<RemotePlayerId, NpcBatch>& npcSnapshots() const;
         bool isLocalPlayer(RemotePlayerId id) const;
         bool isNpcSnapshotFresh(RemotePlayerId id) const;

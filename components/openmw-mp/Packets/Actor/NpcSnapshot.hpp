@@ -9,7 +9,7 @@ namespace mwmp
     constexpr unsigned maxNpcPacketBytes = 8192;
     inline bool validNpcState(const NpcState& actor)
     {
-        if (actor.contentFile < 0 || actor.contentFile >= 1000 || !actor.reference
+        if (actor.contentFile < -1 || actor.contentFile >= 1000 || !actor.reference
             || actor.baseId.empty() || actor.baseId.size() > 128 || actor.baseId.find('\0') != std::string::npos
             || static_cast<unsigned>(actor.motion) >= motionNames.size()
             || !std::isfinite(actor.motionSpeed) || actor.motionSpeed < 0.1f || actor.motionSpeed > 4.f) return false;
@@ -23,7 +23,8 @@ namespace mwmp
             || value.actors.size() > maxNpcStates) return false;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         for (const auto& actor : value.actors)
-            if (!validNpcState(actor) || !ids.emplace(actor.contentFile, actor.reference).second) return false;
+            if (!validNpcState(actor) || (actor.contentFile == -1 && value.cell.kind != CellKind::Interior)
+                || !ids.emplace(actor.contentFile, actor.reference).second) return false;
         return true;
     }
     inline bool writeNpcBatch(RakNet::BitStream& out, RakNet::RakNetGUID guid, const NpcBatch& value)
@@ -34,6 +35,7 @@ namespace mwmp
         out.Write(value.sequence);
         writeCell(out, value.cell);
         out.Write(static_cast<std::uint8_t>(value.actors.size()));
+        out.Write(static_cast<std::uint8_t>(value.complete ? 1 : 0));
         for (const auto& actor : value.actors)
         {
             out.Write(actor.contentFile); out.Write(actor.reference);
@@ -48,8 +50,10 @@ namespace mwmp
     inline bool readNpcBatch(RakNet::BitStream& in, NpcBatch& result)
     {
         NpcBatch value;
-        std::uint8_t count{};
-        if (!in.Read(value.sequence) || !readCell(in, value.cell) || !in.Read(count) || count > maxNpcStates) return false;
+        std::uint8_t count{}, complete{};
+        if (!in.Read(value.sequence) || !readCell(in, value.cell) || !in.Read(count) || count > maxNpcStates
+            || !in.Read(complete) || complete > 1) return false;
+        value.complete = complete != 0;
         for (unsigned i = 0; i < count; ++i)
         {
             NpcState actor;

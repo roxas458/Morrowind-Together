@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows NPC authority and AI validation
+name: Morrowind Together - Windows NPC spawn and despawn validation
 on:
   workflow_dispatch:
   push:
-    branches: [npc-authority-ai-0.5.4]
+    branches: [npc-spawn-despawn-0.5.5]
 permissions:
   contents: read
 concurrency:

@@ -5,7 +5,7 @@
 
 namespace mwmp
 {
-    // Static ESM3 references only: content load-order index + reference index.
+    // ESM3 content reference or publisher-local generated reference (contentFile == -1).
     struct NpcState
     {
         std::int32_t contentFile = -1;
@@ -28,5 +28,6 @@ namespace mwmp
         std::uint32_t sequence = 0;
         PlayerCell cell;
         std::vector<NpcState> actors;
+        bool complete = false; // Absence is meaningful only in a complete snapshot.
     };
 }

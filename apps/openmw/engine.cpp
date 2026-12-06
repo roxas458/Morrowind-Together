@@ -6,7 +6,7 @@
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
 #include "mwmp/NpcCapture.hpp"
-#include "mwmp/NativeNpcTransform.hpp"
+#include "mwmp/NativeNpcLifecycle.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1114,6 +1114,7 @@ void OMW::Engine::go()
     auto mtNextNpcBinding = mtNextSnapshot;
     auto mtPreviousNpcBinding = mtNextSnapshot;
     mwmp::PlayerCell mtBindingCell;
+    mwmp::NativeNpcLifecycle mtNpcLifecycle;
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
     bool mtWasConnected = mMtSession && mMtSession->isConnected();
@@ -1210,6 +1211,8 @@ void OMW::Engine::go()
             const auto& cell = visibility.local;
             if (!mMtRemoteValidation)
             {
+                if (!haveLocal || !mMtSession->isConnected() || !mMtSession->hasRemoteNpcAuthority(cell))
+                    mtNpcLifecycle.clear(*mWorld);
                 if (!haveLocal || !mMtSession->isConnected() || mMtSession->npcSnapshots().empty())
                 {
                     mMtSession->setNpcBindingSummary({});
@@ -1227,14 +1230,17 @@ void OMW::Engine::go()
                     {
                         if (mMtSession->isLocalPlayer(owner) || batch.cell != cell
                             || !mMtSession->isNpcSnapshotFresh(owner)) continue;
-                        summary = mwmp::bindNativeNpcs(mWorld->getPlayerPtr(), batch,
-                            [&](const MWWorld::Ptr& ptr, const mwmp::NpcState& target) {
-                                if (mwmp::applyNativeNpcTransform(*mWorld, ptr, cell, target, npcElapsed))
-                                {
-                                    ++applied;
-                                    mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed);
-                                }
-                            });
+                        const auto apply = [&](const MWWorld::Ptr& ptr, const mwmp::NpcState& target) {
+                            if (mwmp::applyNativeNpcTransform(*mWorld, ptr, cell, target, npcElapsed))
+                            {
+                                ++applied;
+                                mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed);
+                            }
+                        };
+                        mtNpcLifecycle.update(*mWorld, mWorld->getPlayerPtr(), owner, batch, apply);
+                        auto staticBatch = batch;
+                        std::erase_if(staticBatch.actors, [](const auto& actor) { return actor.contentFile == -1; });
+                        summary = mwmp::bindNativeNpcs(mWorld->getPlayerPtr(), staticBatch, apply);
                         break; // Server admits only one publisher for the current cell.
                     }
                     mMtSession->setNpcBindingSummary(summary);
@@ -1276,7 +1282,11 @@ void OMW::Engine::go()
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextNpc)
                 {
                     if (!mMtSession->hasRemoteNpcAuthority(cell))
-                        mMtSession->publishNpcs(cell, mwmp::captureNpcs(*mWorld, mWorld->getPlayerPtr()));
+                    {
+                        bool complete = false;
+                        const auto actors = mwmp::captureNpcs(*mWorld, mWorld->getPlayerPtr(), complete);
+                        mMtSession->publishNpcs(cell, actors, complete);
+                    }
                     mtNextNpc = now + std::chrono::milliseconds(500);
                 }
                 ++mtFixtureSequence;
@@ -1413,6 +1423,7 @@ void OMW::Engine::go()
 #ifdef MT_CLIENT_INTEGRATION
     mViewer->stopThreading();
     if (mMtSession) mWindowManager->setInteractiveConsoleHandler({});
+    mtNpcLifecycle.clear(*mWorld);
     mMtRemoteView.reset();
     mMtSession.reset();
     if (mMtRuntimeFrames != 0)
