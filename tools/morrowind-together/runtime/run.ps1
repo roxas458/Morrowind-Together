@@ -71,14 +71,19 @@ try {
     if ($output -match 'MT_SCRIPT_CRASH') { throw 'Lua script crash' }
     if ([regex]::Matches($output,'A connection is incoming').Count -lt 2) { throw 'Missing server-side incoming connections' }
     if ([regex]::Matches($output,'has disconnected').Count -lt 2) { throw 'Missing server-side disconnects' }
-    $expectedHandshakes = if ($PlayerSync) { 3 } else { 1 }
-    if ($ClientIntegration -and [regex]::Matches($output, 'MT_SERVER_HANDSHAKE_OK').Count -ne $expectedHandshakes) { throw 'Unexpected accepted application handshake count' }
-    if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_JOIN').Count -ne 2 -or [regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_LEAVE').Count -ne 2)) { throw 'Server snapshot lifecycle mismatch' }
-    if ($ClientIntegration -and $output -notmatch 'Client was not allowed to connect due to incompatible data files') { throw 'Missing server-side checksum rejection' }
-    if ($PlayerSync -and ([regex]::Matches($output, 'MT_INVENTORY_ACCEPTED revision=').Count -lt 6)) { throw 'Missing accepted inventory revisions' }
-    if ($PlayerSync -and ([regex]::Matches($output, 'MT_STATISTICS_ACCEPTED revision=').Count -lt 6)) { throw 'Missing accepted statistics revisions' }
+    # A/B each join once; C opens three fresh sessions and rejects one invalid manifest.
+    $sessionRounds = if ($PlayerSync) { 3 } else { 0 }
+    $expectedParticipants = 2 + $sessionRounds
+    $expectedHandshakes = if ($PlayerSync) { 1 + $expectedParticipants } else { 1 }
+    $expectedRejections = if ($PlayerSync) { 2 } else { 1 }
+    $actualHandshakes = [regex]::Matches($output, 'MT_SERVER_HANDSHAKE_OK').Count
+    if ($ClientIntegration -and $actualHandshakes -ne $expectedHandshakes) { throw "Unexpected accepted application handshake count: $actualHandshakes, expected $expectedHandshakes" }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_JOIN').Count -ne $expectedParticipants -or [regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_LEAVE').Count -ne $expectedParticipants)) { throw 'Server snapshot lifecycle mismatch' }
+    if ($ClientIntegration -and [regex]::Matches($output, 'Client was not allowed to connect due to incompatible data files').Count -ne $expectedRejections) { throw 'Unexpected server-side checksum rejection count' }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_INVENTORY_ACCEPTED revision=').Count -lt (6 + $sessionRounds))) { throw 'Missing accepted inventory revisions' }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_STATISTICS_ACCEPTED revision=').Count -lt (6 + $sessionRounds))) { throw 'Missing accepted statistics revisions' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_CELL_CHANGE').Count -lt 4)) { throw 'Missing server-side cell changes' }
-    if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne 2)) { throw 'Unexpected accepted chat count' }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne $expectedParticipants)) { throw 'Unexpected accepted chat count' }
     Write-Host 'Local server runtime validation passed'
 } finally {
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
