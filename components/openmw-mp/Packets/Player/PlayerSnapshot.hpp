@@ -1,4 +1,5 @@
 #pragma once
+#include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/NetworkMessages.hpp>
 #include <BitStream.h>
 #include <RakNetTypes.h>
@@ -6,20 +7,13 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 namespace mwmp
 {
     // Transitional player-state protocol. Deliberately separate from the
     // old ID_PLAYER_POSITION processor until its engine hooks are migrated.
     static_assert(ID_MT_PLAYER_LEAVE <= 255);
-    struct PlayerSnapshot
-    {
-        std::uint32_t sequence = 0;
-        std::string cell;
-        std::array<float, 3> position{};
-        std::array<float, 3> rotation{};
-    };
-
     inline bool validSnapshot(const PlayerSnapshot& value)
     {
         if (!value.sequence || value.cell.empty() || value.cell.size() > 256

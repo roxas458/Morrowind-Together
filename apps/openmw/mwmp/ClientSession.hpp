@@ -5,7 +5,7 @@
 #include <string>
 #include <utility>
 #include <vector>
-#include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
+#include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <map>
 
 namespace mwmp
@@ -25,7 +25,7 @@ namespace mwmp
         bool poll();
         bool publishSnapshot(const std::string& cell, const std::array<float, 3>& position,
                              const std::array<float, 3>& rotation);
-        const std::map<RakNet::RakNetGUID, PlayerSnapshot>& remoteSnapshots() const;
+        const std::map<RemotePlayerId, PlayerSnapshot>& remoteSnapshots() const;
         void disconnect();
     private:
         struct Impl;

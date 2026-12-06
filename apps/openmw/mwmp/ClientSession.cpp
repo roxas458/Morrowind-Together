@@ -1,4 +1,6 @@
 #include "ClientSession.hpp"
+#include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
+#include <limits>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
 #include <components/openmw-mp/Packets/System/PacketSystemHandshake.hpp>
 #include <components/openmw-mp/NetworkMessages.hpp>
@@ -63,7 +65,7 @@ struct mwmp::ClientSession::Impl
     RakNet::SystemAddress server;
     bool connected = false;
     std::uint32_t sequence = 0;
-    std::map<RakNet::RakNetGUID, PlayerSnapshot> remote;
+    std::map<RemotePlayerId, PlayerSnapshot> remote;
 };
 
 mwmp::ClientSession::ClientSession() : mImpl(std::make_unique<Impl>()) {}
@@ -171,7 +173,7 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
 bool mwmp::ClientSession::publishSnapshot(const std::string& cell, const std::array<float, 3>& position,
                                           const std::array<float, 3>& rotation)
 {
-    if (!mImpl->connected || !mImpl->peer || mImpl->sequence == UINT32_MAX) return false;
+    if (!mImpl->connected || !mImpl->peer || mImpl->sequence == std::numeric_limits<std::uint32_t>::max()) return false;
     PlayerSnapshot value{mImpl->sequence + 1, cell, position, rotation};
     RakNet::BitStream out;
     if (!writeSnapshot(out, mImpl->peer->GetMyGUID(), value)) return false;
@@ -181,7 +183,7 @@ bool mwmp::ClientSession::publishSnapshot(const std::string& cell, const std::ar
     return true;
 }
 
-const std::map<RakNet::RakNetGUID, mwmp::PlayerSnapshot>& mwmp::ClientSession::remoteSnapshots() const
+const std::map<mwmp::RemotePlayerId, mwmp::PlayerSnapshot>& mwmp::ClientSession::remoteSnapshots() const
 {
     return mImpl->remote;
 }
@@ -212,14 +214,14 @@ bool mwmp::ClientSession::poll()
         if (!input.Read(type) || !input.Read(guid) || guid == mImpl->peer->GetMyGUID()) continue;
         if (type == ID_MT_PLAYER_LEAVE)
         {
-            if (input.GetNumberOfUnreadBits() == 0) mImpl->remote.erase(guid);
+            if (input.GetNumberOfUnreadBits() == 0) mImpl->remote.erase(guid.g);
             continue;
         }
         PlayerSnapshot value;
         if (!readSnapshot(input, value)) continue;
-        const auto old = mImpl->remote.find(guid);
+        const auto old = mImpl->remote.find(guid.g);
         if (old == mImpl->remote.end() || old->second.sequence < value.sequence)
-            mImpl->remote.insert_or_assign(guid, std::move(value));
+            mImpl->remote.insert_or_assign(guid.g, std::move(value));
     }
     if (mImpl->peer->GetConnectionState(mImpl->server) != RakNet::IS_CONNECTED)
     {
