@@ -1098,7 +1098,9 @@ void OMW::Engine::go()
     unsigned int mtRenderedFrames = 0;
     auto mtNextSnapshot = std::chrono::steady_clock::now();
     auto mtPreviousFrame = mtNextSnapshot;
-    bool mtSawSpawn = false, mtSawMove = false, mtSawRemove = false, mtSawNative = false, mtSawAnimation = false;
+    bool mtSawSpawn = false, mtSawMove = false, mtSawRemove = false, mtSawNative = false, mtSawAnimation = false, mtSawEquipmentAdd = false, mtSawEquipmentRemove = false;
+    mwmp::PlayerAppearance mtEquipmentFixture;
+    if (mMtRemoteValidation) mtEquipmentFixture = mwmp::captureEquipmentFixture(mWorld->getPlayerPtr());
     unsigned int mtFixtureSequence = 0;
  #endif
     while (!mViewer->done() && !mStateManager->hasQuitRequest())
@@ -1125,7 +1127,7 @@ void OMW::Engine::go()
             {
                 cell = "MT-render-validation";
                 position = {static_cast<float>(mtFixtureSequence), 0.f, 0.f};
-                appearance = mwmp::captureAppearance(mWorld->getPlayerPtr());
+                appearance = mtEquipmentFixture;
                 haveLocal = true;
             }
             else if (mStateManager->getState() == MWState::StateManager::State_Running)
@@ -1137,8 +1139,9 @@ void OMW::Engine::go()
                     cell = player.getCell()->getCell()->getId().toString();
                     position = {pos.pos[0], pos.pos[1], pos.pos[2]};
                     rotation = {pos.rot[0], pos.rot[1], pos.rot[2]};
-                    appearance = mwmp::captureAppearance(player);
-                    motion = mwmp::captureMotion(mWorld->getAnimation(player));
+                    const auto* animation = mWorld->getAnimation(player);
+                    appearance = mwmp::captureAppearance(player, animation);
+                    motion = mwmp::captureMotion(animation);
                     haveLocal = true;
                 }
             }
@@ -1164,6 +1167,16 @@ void OMW::Engine::go()
             {
                 mtSawAnimation = true;
                 Log(Debug::Info) << "MT_REMOTE_ANIMATION_ADVANCED";
+            }
+            if (changes.equipmentAdded && !mtSawEquipmentAdd)
+            {
+                mtSawEquipmentAdd = true;
+                Log(Debug::Info) << "MT_REMOTE_EQUIPMENT_ADDED";
+            }
+            if (changes.equipmentRemoved && !mtSawEquipmentRemove)
+            {
+                mtSawEquipmentRemove = true;
+                Log(Debug::Info) << "MT_REMOTE_EQUIPMENT_REMOVED";
             }
             if (changes.moved && !mtSawMove)
             {
@@ -1196,7 +1209,7 @@ void OMW::Engine::go()
         {
             ++mtRenderedFrames;
             if (mtRenderedFrames >= mMtRuntimeFrames
-                && (!mMtRemoteValidation || (mtSawSpawn && mtSawMove && mtSawRemove && mtSawNative && mtSawAnimation)))
+                && (!mMtRemoteValidation || (mtSawSpawn && mtSawMove && mtSawRemove && mtSawNative && mtSawAnimation && mtSawEquipmentAdd && mtSawEquipmentRemove)))
             {
                 Log(Debug::Info) << "MT_ENGINE_FRAMES_OK " << mtRenderedFrames;
                 break;
@@ -1235,7 +1248,7 @@ void OMW::Engine::go()
     mMtSession.reset();
     if (mMtRuntimeFrames != 0)
     {
-        if (mtRenderedFrames < mMtRuntimeFrames || (mMtRemoteValidation && !(mtSawSpawn && mtSawMove && mtSawRemove && mtSawNative && mtSawAnimation)))
+        if (mtRenderedFrames < mMtRuntimeFrames || (mMtRemoteValidation && !(mtSawSpawn && mtSawMove && mtSawRemove && mtSawNative && mtSawAnimation && mtSawEquipmentAdd && mtSawEquipmentRemove)))
             throw std::runtime_error("Morrowind Together runtime validation ended before rendering requested frames");
         Log(Debug::Info) << "MT_ENGINE_SESSION_CLOSED";
         return; // Runtime fixture must not persist changes to settings or Lua storage.

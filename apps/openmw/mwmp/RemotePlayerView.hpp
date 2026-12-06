@@ -19,7 +19,7 @@ namespace mwmp
     class RemotePlayerView
     {
     public:
-        struct Changes { unsigned spawned = 0, moved = 0, removed = 0, nativeAppearance = 0, animated = 0; };
+        struct Changes { unsigned spawned = 0, moved = 0, removed = 0, nativeAppearance = 0, animated = 0, equipmentAdded = 0, equipmentRemoved = 0; };
 
         explicit RemotePlayerView(osg::Group& scene, Resource::ResourceSystem& resources)
             : mScene(&scene), mRoot(new osg::Group), mResources(resources)
@@ -71,8 +71,25 @@ namespace mwmp
                     continue;
                 }
                 auto& entry = it->second;
-                if (entry.appearance != state.appearance && applyAppearance(entry, state.appearance))
-                    ++changes.nativeAppearance;
+                if (entry.appearance != state.appearance)
+                {
+                    if (entry.native && entry.native->matchesIdentity(state.appearance))
+                    {
+                        try
+                        {
+                            const auto gear = entry.native->updateEquipment(state.appearance,
+                                entry.appearance.equipment != state.appearance.equipment);
+                            changes.equipmentAdded += gear.added;
+                            changes.equipmentRemoved += gear.removed;
+                        }
+                        catch (const std::exception& e)
+                        {
+                            Log(Debug::Warning) << "MT remote equipment update failed: " << e.what();
+                        }
+                        entry.appearance = state.appearance;
+                    }
+                    else if (applyAppearance(entry, state.appearance)) ++changes.nativeAppearance;
+                }
                 if (entry.native && entry.native->updateMotion(state.motion, dt)) ++changes.animated;
                 const auto before = entry.node->getPosition();
                 const auto delta = target - before;

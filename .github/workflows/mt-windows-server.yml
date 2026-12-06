@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows player animation validation
+name: Morrowind Together - Windows player equipment validation
 on:
   workflow_dispatch:
   push:
-    branches: [player-animations-0.4.3]
+    branches: [player-equipment-0.4.4]
 permissions:
   contents: read
 concurrency:

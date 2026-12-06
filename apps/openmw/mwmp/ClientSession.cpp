@@ -254,6 +254,7 @@ namespace
         bool seen = false;
         unsigned sent = 0;
         mwmp::PlayerAppearance appearance;
+        std::array<std::string, 19> fixtureEquipment{};
         mwmp::PlayerMotion motion;
         while (std::chrono::steady_clock::now() < deadline)
         {
@@ -263,7 +264,12 @@ namespace
             {
                 ++sent;
                 if (seen)
-                    motion.group = now - seenAt < std::chrono::seconds(2) ? mwmp::MotionGroup::Idle : mwmp::MotionGroup::WalkForward;
+                {
+                    const auto age = now - seenAt;
+                    motion.group = age < std::chrono::seconds(2) ? mwmp::MotionGroup::Idle : mwmp::MotionGroup::WalkForward;
+                    appearance.equipment = (age >= std::chrono::seconds(2) && age < std::chrono::seconds(4))
+                        ? fixtureEquipment : std::array<std::string, 19>{};
+                }
                 motion.headYaw = 0.15f;
                 if (!session.publishSnapshot("MT-render-validation", {100.f + static_cast<float>(sent), 20.f, 0.f},
                                              {0.f, 0.f, 1.f}, appearance, motion)) return 33;
@@ -276,10 +282,12 @@ namespace
                     seen = true;
                     seenAt = now;
                     appearance = state.appearance;
+                    fixtureEquipment = appearance.equipment;
+                    appearance.equipment.fill({});
                     std::cout << "MT_RENDER_PEER_SAW_ENGINE" << std::endl;
                 }
             }
-            if (seen && now - seenAt > std::chrono::seconds(4))
+            if (seen && now - seenAt > std::chrono::seconds(6))
             {
                 session.disconnect();
                 return 0;
@@ -307,6 +315,11 @@ namespace
         appearance.hair = first ? "MT-hair-a" : "MT-hair-b";
         appearance.male = first;
         appearance.equipment[8] = first ? "MT-shirt-a" : "MT-shirt-b";
+        appearance.equipment[16] = first ? "MT-held-a" : "MT-held-b";
+        appearance.equipment[17] = first ? "MT-left-a" : "MT-left-b";
+        appearance.equipment[18] = first ? "MT-ammo-a" : "MT-ammo-b";
+        appearance.rightHandShown = first;
+        appearance.leftHandShown = !first;
         mwmp::PlayerMotion motion;
         motion.group = first ? mwmp::MotionGroup::RunForward : mwmp::MotionGroup::SneakLeft;
         motion.speed = first ? 1.25f : 0.75f;
@@ -337,6 +350,10 @@ namespace
                     && value.appearance.hair == (first ? "MT-hair-b" : "MT-hair-a")
                     && value.appearance.male != first
                     && value.appearance.equipment[8] == (first ? "MT-shirt-b" : "MT-shirt-a")
+                    && value.appearance.equipment[16] == (first ? "MT-held-b" : "MT-held-a")
+                    && value.appearance.equipment[17] == (first ? "MT-left-b" : "MT-left-a")
+                    && value.appearance.equipment[18] == (first ? "MT-ammo-b" : "MT-ammo-a")
+                    && value.appearance.rightHandShown != first && value.appearance.leftHandShown == first
                     && value.motion.group == (first ? mwmp::MotionGroup::SneakLeft : mwmp::MotionGroup::RunForward)
                     && value.motion.speed == (first ? 0.75f : 1.25f)
                     && value.motion.headYaw == (first ? -0.5f : 0.25f)

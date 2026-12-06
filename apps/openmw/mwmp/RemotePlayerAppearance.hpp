@@ -5,6 +5,8 @@
 #include <components/esm3/loadbody.hpp>
 #include <components/esm3/loadarmo.hpp>
 #include <components/esm3/loadclot.hpp>
+#include <components/esm3/loadweap.hpp>
+#include <components/esm3/loadligh.hpp>
 #include <components/debug/debuglog.hpp>
 #include "../mwbase/environment.hpp"
 #include "../mwclass/npc.hpp"
@@ -20,7 +22,13 @@
 
 namespace mwmp
 {
-    inline PlayerAppearance captureAppearance(const MWWorld::Ptr& player)
+    inline bool isCosmeticEquipment(unsigned type)
+    {
+        return type == ESM::Armor::sRecordId || type == ESM::Clothing::sRecordId
+            || type == ESM::Weapon::sRecordId || type == ESM::Light::sRecordId;
+    }
+
+    inline PlayerAppearance captureAppearance(const MWWorld::Ptr& player, const MWRender::Animation* animation = nullptr)
     {
         PlayerAppearance result;
         if (player.isEmpty() || player.getType() != ESM::NPC::sRecordId) return result;
@@ -29,14 +37,49 @@ namespace mwmp
         result.head = base.mHead.toString();
         result.hair = base.mHair.toString();
         result.male = base.isMale();
+        if (animation)
+        {
+            result.rightHandShown = animation->getWeaponsShown();
+            result.leftHandShown = animation->getCarriedLeftShown();
+        }
         static_assert(MWWorld::InventoryStore::Slots == 19);
         const auto& inv = player.getClass().getInventoryStore(player);
         for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
         {
             const auto iter = inv.getSlot(slot);
-            if (iter != inv.end() && (iter->getType() == ESM::Armor::sRecordId || iter->getType() == ESM::Clothing::sRecordId))
+            if (iter != inv.end() && isCosmeticEquipment(iter->getType()))
                 result.equipment[slot] = iter->getCellRef().getRefId().toString();
         }
+        return result;
+    }
+
+    // CI only: choose a real body-slot record from the loaded fixture rather than inventing an ID.
+    inline PlayerAppearance captureEquipmentFixture(const MWWorld::Ptr& player)
+    {
+        auto result = captureAppearance(player);
+        result.equipment.fill({});
+        const auto& store = *MWBase::Environment::get().getESMStore();
+        const auto choose = [&](const auto& records) {
+            for (const auto& record : records)
+            {
+                if (record.mId.empty() || record.mId.toString().size() > 128) continue;
+                try
+                {
+                    MWWorld::ManualRef item(store, record.mId);
+                    const auto slots = item.getPtr().getClass().getEquipmentSlots(item.getPtr());
+                    for (int slot : slots.first)
+                    {
+                        if (slot < 0 || slot > MWWorld::InventoryStore::Slot_Belt) continue;
+                        result.equipment[slot] = record.mId.toString();
+                        return true;
+                    }
+                }
+                catch (const std::exception&) {}
+            }
+            return false;
+        };
+        if (!choose(store.get<ESM::Clothing>()) && !choose(store.get<ESM::Armor>()))
+            throw std::runtime_error("No clothing or armor record in graphical equipment fixture");
         return result;
     }
 
@@ -48,6 +91,38 @@ namespace mwmp
         osg::ref_ptr<MWRender::NpcAnimation> mAnimation;
         std::string mMotionGroup;
         MotionGroup mRequestedMotion = MotionGroup::Count;
+        PlayerAppearance mIdentity;
+
+        static std::array<std::string, 19> equippedIds(const MWWorld::InventoryStore& inv)
+        {
+            std::array<std::string, 19> ids{};
+            for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+            {
+                const auto item = inv.getSlot(slot);
+                if (item != inv.end()) ids[slot] = item->getCellRef().getRefId().toString();
+            }
+            return ids;
+        }
+
+        void populateEquipment(MWWorld::InventoryStore& inv, const PlayerAppearance& appearance)
+        {
+            const auto& store = *MWBase::Environment::get().getESMStore();
+            for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+            {
+                if (appearance.equipment[slot].empty()) continue;
+                try
+                {
+                    const auto id = ESM::RefId::stringRefId(appearance.equipment[slot]);
+                    if (!isCosmeticEquipment(store.find(id))) continue;
+                    MWWorld::ManualRef item(store, id);
+                    inv.equipAppearancePreview(slot, item.getPtr());
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "MT remote cosmetic item skipped: " << e.what();
+                }
+            }
+        }
 
         static ESM::NPC resolve(const PlayerAppearance& appearance)
         {
@@ -79,38 +154,64 @@ namespace mwmp
     public:
         RemotePlayerAppearance(const PlayerAppearance& appearance, osg::PositionAttitudeTransform& node,
                                Resource::ResourceSystem& resources)
-            : mBase(resolve(appearance)), mRef(ESM::makeBlankCellRef(), &mBase)
+            : mBase(resolve(appearance)), mRef(ESM::makeBlankCellRef(), &mBase), mIdentity(appearance)
         {
             const MWWorld::Ptr ptr(&mRef, nullptr);
             MWClass::Npc::initializeAppearancePreview(ptr);
             auto& inv = ptr.getClass().getInventoryStore(ptr);
             const auto& store = *MWBase::Environment::get().getESMStore();
-            for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
-            {
-                if (appearance.equipment[slot].empty()) continue;
-                try
-                {
-                    const auto id = ESM::RefId::stringRefId(appearance.equipment[slot]);
-                    const auto type = store.find(id);
-                    if (type != ESM::Armor::sRecordId && type != ESM::Clothing::sRecordId) continue;
-                    MWWorld::ManualRef item(store, id);
-                    inv.equipAppearancePreview(slot, item.getPtr());
-                }
-                catch (const std::exception& e)
-                {
-                    Log(Debug::Warning) << "MT remote cosmetic item skipped: " << e.what();
-                }
-            }
+            populateEquipment(inv, appearance);
             mAnimation = new MWRender::NpcAnimation(ptr, &node, &resources, true);
             if (!mAnimation->getObjectRoot() || mAnimation->getObjectRoot()->getNumChildren() == 0)
                 throw std::runtime_error("Remote NPC has no model");
             mAnimation->setRemoteRenderOnly(true);
+            mAnimation->showWeapons(appearance.rightHandShown);
+            mAnimation->showCarriedLeft(appearance.leftHandShown);
             mAnimation->setAccumulation(osg::Vec3f(1.f, 1.f, 1.f));
             mAnimation->runAnimation(0.f);
             const auto& race = store.get<ESM::Race>().find(mBase.mRace)->mData;
             const float height = appearance.male ? race.mMaleHeight : race.mFemaleHeight;
             const float weight = appearance.male ? race.mMaleWeight : race.mFemaleWeight;
             node.setScale(osg::Vec3d(weight, weight, height));
+        }
+
+        bool matchesIdentity(const PlayerAppearance& appearance) const
+        {
+            return mIdentity.sameIdentity(appearance);
+        }
+
+        struct EquipmentChanges { unsigned added = 0, removed = 0; };
+
+        EquipmentChanges updateEquipment(const PlayerAppearance& appearance, bool itemsChanged)
+        {
+            const MWWorld::Ptr ptr(&mRef, nullptr);
+            auto& inv = ptr.getClass().getInventoryStore(ptr);
+            const auto before = equippedIds(inv);
+            auto* const skeleton = mAnimation->getObjectRoot();
+            if (itemsChanged)
+            {
+                MWWorld::InventoryStore replacement;
+                replacement.setPtr(ptr);
+                populateEquipment(replacement, appearance);
+                // Clear attached hand visuals before replacing their backing cosmetic inventory.
+                mAnimation->showWeapons(false);
+                mAnimation->showCarriedLeft(false);
+                inv = std::move(replacement);
+                mAnimation->updateParts();
+            }
+            mAnimation->showWeapons(appearance.rightHandShown);
+            mAnimation->showCarriedLeft(appearance.leftHandShown);
+            if (mAnimation->getObjectRoot() != skeleton)
+                throw std::runtime_error("Cosmetic equipment unexpectedly replaced the skeleton");
+            const auto after = equippedIds(inv);
+            EquipmentChanges changes;
+            for (std::size_t slot = 0; slot < before.size(); ++slot)
+            {
+                if (before[slot] == after[slot]) continue;
+                if (!before[slot].empty()) ++changes.removed;
+                if (!after[slot].empty()) ++changes.added;
+            }
+            return changes;
         }
 
         // Returns whether a real animation clock advanced, not merely a requested group.

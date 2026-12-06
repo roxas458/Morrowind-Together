@@ -12,8 +12,13 @@ namespace mwmp
     {
         std::string race, head, hair;
         bool male = true;
+        bool rightHandShown = false, leftHandShown = true;
         std::array<std::string, 19> equipment{};
         bool operator==(const PlayerAppearance&) const = default;
+        bool sameIdentity(const PlayerAppearance& other) const
+        {
+            return race == other.race && head == other.head && hair == other.hair && male == other.male;
+        }
     };
     enum class MotionGroup : std::uint8_t
     {

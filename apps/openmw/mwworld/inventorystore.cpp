@@ -1,3 +1,4 @@
+#include <components/esm3/loadligh.hpp>
 #include "inventorystore.hpp"
 
 #include <algorithm>
@@ -162,7 +163,8 @@ MWWorld::ContainerStoreIterator MWWorld::InventoryStore::add(
 void MWWorld::InventoryStore::equipAppearancePreview(int slot, const ConstPtr& item)
 {
     if (getPtr().isEmpty() || getPtr().isInCell() || getPtr() == MWMechanics::getPlayer()
-        || (item.getType() != ESM::Armor::sRecordId && item.getType() != ESM::Clothing::sRecordId))
+        || (item.getType() != ESM::Armor::sRecordId && item.getType() != ESM::Clothing::sRecordId
+            && item.getType() != ESM::Weapon::sRecordId && item.getType() != ESM::Light::sRecordId))
         throw std::logic_error("Invalid cosmetic inventory copy");
     const auto slots = item.getClass().getEquipmentSlots(item);
     if (std::find(slots.first.begin(), slots.first.end(), slot) == slots.first.end())

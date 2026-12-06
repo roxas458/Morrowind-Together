@@ -83,6 +83,7 @@ namespace mwmp
         writeAppearanceId(out, appearance.head);
         writeAppearanceId(out, appearance.hair);
         for (const auto& id : appearance.equipment) writeAppearanceId(out, id);
+        out.Write(static_cast<std::uint8_t>((appearance.rightHandShown ? 1 : 0) | (appearance.leftHandShown ? 2 : 0)));
         const auto& motion = value.motion;
         out.Write(static_cast<std::uint8_t>(motion.group));
         out.Write(motion.speed);
@@ -111,6 +112,10 @@ namespace mwmp
             || !readAppearanceId(in, appearance.head) || !readAppearanceId(in, appearance.hair)) return false;
         appearance.male = male != 0;
         for (auto& id : appearance.equipment) if (!readAppearanceId(in, id)) return false;
+        std::uint8_t visibility{};
+        if (!in.Read(visibility) || visibility > 3) return false;
+        appearance.rightHandShown = (visibility & 1) != 0;
+        appearance.leftHandShown = (visibility & 2) != 0;
         auto& motion = value.motion;
         std::uint8_t group{};
         if (!in.Read(group) || !in.Read(motion.speed) || !in.Read(motion.headYaw) || !in.Read(motion.headPitch)
