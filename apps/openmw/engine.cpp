@@ -7,6 +7,7 @@
 #include "mwmp/PlayerCellCapture.hpp"
 #include "mwmp/NpcCapture.hpp"
 #include "mwmp/NativeNpcLifecycle.hpp"
+#include "mwmp/NativeNpcCells.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1226,24 +1227,35 @@ void OMW::Engine::go()
                     unsigned applied = 0;
                     const float npcElapsed = std::clamp(
                         std::chrono::duration<float>(now - mtPreviousNpcBinding).count(), 0.01f, 0.25f);
+                    const auto player = mWorld->getPlayerPtr();
+                    const auto npcCells = mwmp::activeNpcCells(player, mWorld->getWorldScene());
                     for (const auto& [owner, batch] : mMtSession->npcSnapshots())
                     {
-                        if (mMtSession->isLocalPlayer(owner) || batch.cell != cell
+                        const auto store = npcCells.find(batch.cell);
+                        if (mMtSession->isLocalPlayer(owner.first) || store == npcCells.end()
                             || !mMtSession->isNpcSnapshotFresh(owner)) continue;
+                        mwmp::migrateNativeNpcs(*mWorld, player, npcCells, batch, [&](const mwmp::PlayerCell& source) -> const mwmp::NpcBatch* {
+                            const mwmp::NpcOwnerCell key{owner.first, source};
+                            const auto it = mMtSession->npcSnapshots().find(key);
+                            return it != mMtSession->npcSnapshots().end() && mMtSession->isNpcSnapshotFresh(key)
+                                ? &it->second : nullptr;
+                        });
                         const auto apply = [&](const MWWorld::Ptr& ptr, const mwmp::NpcState& target) {
                             // Only remote, current-cell, identity-matched actors reach this callback.
                             mwmp::applyNpcStatistics(*mMechanicsManager, ptr, target.statistics);
-                            if (mwmp::applyNativeNpcTransform(*mWorld, ptr, cell, target, npcElapsed))
+                            if (mwmp::applyNativeNpcTransform(*mWorld, ptr, batch.cell, target, npcElapsed))
                             {
                                 ++applied;
                                 mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed, target.combat);
                             }
                         };
-                        mtNpcLifecycle.update(*mWorld, mWorld->getPlayerPtr(), owner, batch, apply);
+                        if (batch.cell == cell && cell.kind == mwmp::CellKind::Interior)
+                            mtNpcLifecycle.update(*mWorld, player, owner.first, batch, apply);
                         auto staticBatch = batch;
                         std::erase_if(staticBatch.actors, [](const auto& actor) { return actor.contentFile == -1; });
-                        summary = mwmp::bindNativeNpcs(mWorld->getPlayerPtr(), staticBatch, apply);
-                        break; // Server admits only one publisher for the current cell.
+                        const auto bound = mwmp::bindNativeNpcs(player, store->second, staticBatch, apply);
+                        summary.matched += bound.matched; summary.missing += bound.missing;
+                        summary.mismatched += bound.mismatched; summary.ambiguous += bound.ambiguous;
                     }
                     mMtSession->setNpcBindingSummary(summary);
                     mMtSession->setNpcAppliedCount(applied);
@@ -1283,11 +1295,13 @@ void OMW::Engine::go()
                 }
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextNpc)
                 {
-                    if (!mMtSession->hasRemoteNpcAuthority(cell))
+                    const auto player = mWorld->getPlayerPtr();
+                    for (const auto& [npcCell, store] : mwmp::activeNpcCells(player, mWorld->getWorldScene()))
                     {
+                        if (mMtSession->hasRemoteNpcAuthority(npcCell)) continue;
                         bool complete = false;
-                        const auto actors = mwmp::captureNpcs(*mWorld, mWorld->getPlayerPtr(), complete);
-                        mMtSession->publishNpcs(cell, actors, complete);
+                        const auto actors = mwmp::captureNpcs(*mWorld, player, store, complete);
+                        mMtSession->publishNpcs(npcCell, actors, complete);
                     }
                     mtNextNpc = now + std::chrono::milliseconds(500);
                 }

@@ -74,10 +74,20 @@ struct mwmp::ClientSession::Impl
     std::uint32_t sequence = 0;
     std::uint32_t npcSequence = 0;
     PlayerCell publishedCell;
-    std::map<RemotePlayerId, NpcBatch> npcs;
+    std::map<NpcOwnerCell, NpcBatch> npcs;
     NpcBindingSummary npcBinding;
     unsigned npcApplied = 0;
-    std::map<RemotePlayerId, std::chrono::steady_clock::time_point> npcReceived;
+    std::map<NpcOwnerCell, std::chrono::steady_clock::time_point> npcReceived;
+    void pruneNpcOwner(RemotePlayerId owner, const PlayerCell& center)
+    {
+        for (auto it = npcs.begin(); it != npcs.end();)
+            if (it->first.first == owner && !npcCellInScope(center, it->first.second))
+            {
+                npcReceived.erase(it->first);
+                it = npcs.erase(it);
+            }
+            else ++it;
+    }
     std::map<RemotePlayerId, PlayerSnapshot> remote;
     std::map<RemotePlayerId, PlayerInventory> inventories;
     PlayerInventory sentInventory, acceptedInventory;
@@ -267,8 +277,7 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
     mImpl->sequence = value.sequence;
     if (cell != mImpl->publishedCell)
     {
-        mImpl->npcs.erase(mImpl->peer->GetMyGUID().g);
-        mImpl->npcReceived.erase(mImpl->peer->GetMyGUID().g);
+        mImpl->pruneNpcOwner(mImpl->peer->GetMyGUID().g, cell);
         mImpl->publishedCell = cell;
     }
     return true;
@@ -276,7 +285,7 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
 
 bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete)
 {
-    if (!isConnected() || !mImpl->sequence || cell != mImpl->publishedCell
+    if (!isConnected() || !mImpl->sequence || !npcCellInScope(mImpl->publishedCell, cell)
         || mImpl->npcSequence == std::numeric_limits<std::uint32_t>::max()) return false;
     NpcBatch value{mImpl->npcSequence + 1, cell, actors, complete};
     RakNet::BitStream out;
@@ -286,7 +295,7 @@ bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<
     return true;
 }
 
-const std::map<mwmp::RemotePlayerId, mwmp::NpcBatch>& mwmp::ClientSession::npcSnapshots() const
+const std::map<mwmp::NpcOwnerCell, mwmp::NpcBatch>& mwmp::ClientSession::npcSnapshots() const
 {
     return mImpl->npcs;
 }
@@ -296,17 +305,17 @@ bool mwmp::ClientSession::isLocalPlayer(RemotePlayerId id) const
     return isConnected() && mImpl->peer->GetMyGUID().g == id;
 }
 
-bool mwmp::ClientSession::isNpcSnapshotFresh(RemotePlayerId id) const
+bool mwmp::ClientSession::isNpcSnapshotFresh(const NpcOwnerCell& key) const
 {
-    const auto it = mImpl->npcReceived.find(id);
-    return isConnected() && mImpl->npcs.contains(id) && it != mImpl->npcReceived.end()
+    const auto it = mImpl->npcReceived.find(key);
+    return isConnected() && mImpl->npcs.contains(key) && it != mImpl->npcReceived.end()
         && npcLeaseFresh(it->second, std::chrono::steady_clock::now());
 }
 
 bool mwmp::ClientSession::hasRemoteNpcAuthority(const PlayerCell& cell) const
 {
     for (const auto& [owner, batch] : mImpl->npcs)
-        if (!isLocalPlayer(owner) && batch.cell == cell && isNpcSnapshotFresh(owner)) return true;
+        if (!isLocalPlayer(owner.first) && batch.cell == cell && isNpcSnapshotFresh(owner)) return true;
     return false;
 }
 
@@ -468,23 +477,24 @@ bool mwmp::ClientSession::poll()
             NpcBatch value;
             if (!readNpcBatch(input, value)) continue;
             const auto remote = mImpl->remote.find(guid.g);
-            if (guid == mImpl->peer->GetMyGUID() ? value.cell != mImpl->publishedCell
-                : remote == mImpl->remote.end() || remote->second.cell != value.cell) continue;
-            const auto old = mImpl->npcs.find(guid.g);
+            if (guid == mImpl->peer->GetMyGUID() ? !npcCellInScope(mImpl->publishedCell, value.cell)
+                : remote == mImpl->remote.end() || !npcCellInScope(remote->second.cell, value.cell)) continue;
+            const NpcOwnerCell key{guid.g, value.cell};
+            const auto old = mImpl->npcs.find(key);
             if (old == mImpl->npcs.end() || old->second.sequence < value.sequence)
             {
                 // The server accepted a new owner; discard any previous owner for this cell.
                 for (auto it = mImpl->npcs.begin(); it != mImpl->npcs.end();)
                 {
-                    if (it->first != guid.g && it->second.cell == value.cell)
+                    if (it->first.first != guid.g && it->second.cell == value.cell)
                     {
                         mImpl->npcReceived.erase(it->first);
                         it = mImpl->npcs.erase(it);
                     }
                     else ++it;
                 }
-                mImpl->npcs.insert_or_assign(guid.g, std::move(value));
-                mImpl->npcReceived.insert_or_assign(guid.g, std::chrono::steady_clock::now());
+                mImpl->npcs.insert_or_assign(key, std::move(value));
+                mImpl->npcReceived.insert_or_assign(key, std::chrono::steady_clock::now());
             }
             continue;
         }
@@ -549,8 +559,7 @@ bool mwmp::ClientSession::poll()
             if (input.GetNumberOfUnreadBits() == 0)
             {
                 mImpl->remote.erase(guid.g);
-                mImpl->npcs.erase(guid.g);
-                mImpl->npcReceived.erase(guid.g);
+                mImpl->pruneNpcOwner(guid.g, {});
                 mImpl->inventories.erase(guid.g);
                 mImpl->statistics.erase(guid.g);
                 const auto person = mImpl->roster.find(guid.g);
@@ -570,10 +579,7 @@ bool mwmp::ClientSession::poll()
         if (old == mImpl->remote.end() || old->second.sequence < value.sequence)
         {
             if (old != mImpl->remote.end() && old->second.cell != value.cell)
-            {
-                mImpl->npcs.erase(guid.g);
-                mImpl->npcReceived.erase(guid.g);
-            }
+                mImpl->pruneNpcOwner(guid.g, value.cell);
             mImpl->remote.insert_or_assign(guid.g, std::move(value));
         }
     }
@@ -994,8 +1000,28 @@ namespace
         return !validNpcCombat(next);
     }
 
+    bool npcCellScopeTest()
+    {
+        using namespace mwmp;
+        const auto a = PlayerCell::exterior("sys::default", -2, 5);
+        const auto b = PlayerCell::exterior("sys::default", -1, 5);
+        if (!npcCellInScope(a, a) || !npcCellInScope(a, b)
+            || npcCellInScope(a, PlayerCell::exterior("sys::default", 0, 5))
+            || npcCellInScope(a, PlayerCell::exterior("other", -1, 5))
+            || npcCellInScope(a, PlayerCell::interior("test")) || npcCellInScope({}, {})) return false;
+        NpcState actor{0, 42, "fixture"};
+        NpcBatch source{1, a, {}, true}, destination{2, b, {actor}, true};
+        if (!canMigrateNpc(source, destination, actor)) return false;
+        source.complete = false;
+        if (canMigrateNpc(source, destination, actor)) return false;
+        source.complete = true; source.actors.push_back(actor);
+        return !canMigrateNpc(source, destination, actor);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!npcCellScopeTest()) return 53;
+        std::cout << "MT_NPC_CELL_SCOPE_OK" << std::endl;
         if (!npcCombatTest()) return 52;
         std::cout << "MT_NPC_COMBAT_OK" << std::endl;
         if (!npcStatisticsTest()) return 51;
@@ -1028,6 +1054,9 @@ namespace
         bool chatSent = false, ownChat = false, peerChat = false;
         bool npcSent = false, npcSeen = false, npcRunSent = false, npcRunSeen = false;
         bool conflictSent = false, handoffSeen = false, reclaimSeen = false;
+        bool neighborSent = false, multiCellSeen = false;
+        const auto npcExterior = mwmp::PlayerCell::exterior("sys::default", -2, 5);
+        const auto npcNeighbor = mwmp::PlayerCell::exterior("sys::default", -1, 5);
         auto handoffAt = deadline;
         auto nextClaim = std::chrono::steady_clock::now();
         const mwmp::NpcState npc{0, 42, "mt-npc-fixture", {10.f, 20.f, 30.f}, {0.f, 0.f, 1.f}, mwmp::MotionGroup::WalkForward, 0.75f, npcStatisticsFixture(), {true, "spellcast", "self start", "self stop", 0.25f, 1.f}};
@@ -1103,6 +1132,11 @@ namespace
                 const unsigned stage = age < std::chrono::milliseconds(1800) ? 0u
                     : age < std::chrono::milliseconds(3600) ? 1u : 2u;
                 if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
+                if (first && stage == 1 && !neighborSent)
+                {
+                    neighborSent = session.publishNpcs(npcExterior, {}, true)
+                        && session.publishNpcs(npcNeighbor, {}, true);
+                }
                 if (first && stage == 2 && !npcSent)
                     npcSent = session.publishNpcs(cell, {npc});
                 else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
@@ -1146,6 +1180,9 @@ namespace
                 if (event.kind == Kind::Chat && event.identity.name == ownName && event.text == ownText) ownChat = true;
                 if (event.kind == Kind::Chat && event.identity.name == peerName && event.text == peerText) peerChat = true;
             }
+            for (const auto& [key, batch] : session.npcSnapshots())
+                if (batch.cell == npcExterior && session.npcSnapshots().contains({key.first, npcNeighbor}))
+                    multiCellSeen = true;
             for (const auto& [owner, batch] : session.npcSnapshots())
                 if (batch.cell == mwmp::PlayerCell::interior("MT-probe-cell")
                     && (batch.actors == std::vector<mwmp::NpcState>{npc}
@@ -1168,14 +1205,14 @@ namespace
                 if (batch.cell != mwmp::PlayerCell::interior("MT-probe-cell") || batch.actors.size() != 1) continue;
                 if (batch.actors.front() == npcHandoff)
                 {
-                    if (session.isLocalPlayer(owner) == first) return 49;
+                    if (session.isLocalPlayer(owner.first) == first) return 49;
                     if (!handoffSeen)
                     {
                         handoffSeen = true;
                         handoffAt = now;
                     }
                 }
-                if (first && session.isLocalPlayer(owner) && batch.actors.front() == npcReclaim)
+                if (first && session.isLocalPlayer(owner.first) && batch.actors.front() == npcReclaim)
                     reclaimSeen = true;
             }
             const auto& remote = session.remoteSnapshots();
@@ -1225,11 +1262,12 @@ namespace
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && npcSeen && npcRunSeen && conflictSent && handoffSeen
+            if (!first && seen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_NPC_MULTICELL_OK B" << std::endl;
                 std::cout << "MT_NPC_AUTHORITY_HANDOFF_OK B" << std::endl;
                 std::cout << "MT_NPC_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INTERACTION_ROUNDTRIP_OK B" << std::endl;
@@ -1239,10 +1277,11 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (first && seen && multiCellSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_NPC_MULTICELL_OK A" << std::endl;
                 std::cout << "MT_NPC_AUTHORITY_RECLAIM_OK A" << std::endl;
                 std::cout << "MT_NPC_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INTERACTION_ROUNDTRIP_OK A" << std::endl;

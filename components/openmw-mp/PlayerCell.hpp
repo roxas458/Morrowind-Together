@@ -5,6 +5,7 @@
 #include <vector>
 #include <algorithm>
 #include <utility>
+#include <tuple>
 
 namespace mwmp
 {
@@ -24,6 +25,8 @@ namespace mwmp
         std::string id; // interior record ID or exterior worldspace ID
         std::int32_t x = 0, y = 0;
         bool operator==(const PlayerCell&) const = default;
+        bool operator<(const PlayerCell& other) const
+        { return std::tie(kind, id, x, y) < std::tie(other.kind, other.id, other.x, other.y); }
         static PlayerCell interior(std::string_view id)
         {
             return {CellKind::Interior, canonicalCellId(id), 0, 0};

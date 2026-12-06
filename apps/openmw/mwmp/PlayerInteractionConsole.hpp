@@ -39,7 +39,9 @@ namespace mwmp
         else if (command == "/mt npcs")
         {
             for (const auto& [owner, batch] : session.npcSnapshots())
-                print("Cell " + batch.cell.id + ": " + std::to_string(batch.actors.size()) + " NPC records");
+                print("Cell " + batch.cell.id + (batch.cell.kind == CellKind::Exterior
+                    ? " [" + std::to_string(batch.cell.x) + "," + std::to_string(batch.cell.y) + "]" : "")
+                    + ": " + std::to_string(batch.actors.size()) + " NPC records");
             if (session.npcSnapshots().empty()) print("No NPC snapshots received.");
         }
         else if (command == "/mt players")

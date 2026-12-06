@@ -12,15 +12,15 @@
 namespace mwmp
 {
     // Capture loaded ESM3 actors and eligible generated actors in interiors.
-    inline std::vector<NpcState> captureNpcs(MWBase::World& world, const MWWorld::Ptr& player, bool& complete)
+    inline std::vector<NpcState> captureNpcs(MWBase::World& world, const MWWorld::Ptr& player, MWWorld::CellStore* store, bool& complete)
     {
         complete = false;
         std::vector<NpcState> actors;
-        if (player.isEmpty() || !player.isInCell()) return actors;
+        if (player.isEmpty() || !player.isInCell() || !store) return actors;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         bool truncated = false;
-        const bool interior = !player.getCell()->isExterior();
-        const bool visited = player.getCell()->forEach([&](const MWWorld::Ptr& ptr) {
+        const bool interior = !store->isExterior();
+        const bool visited = store->forEach([&](const MWWorld::Ptr& ptr) {
             if (ptr == player || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
                 || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0) return true;
             const auto ref = ptr.getCellRef().getRefNum();

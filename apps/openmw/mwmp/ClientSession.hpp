@@ -14,6 +14,7 @@
 
 namespace mwmp
 {
+    using NpcOwnerCell = std::pair<RemotePlayerId, PlayerCell>;
     using ClientManifest = std::vector<std::pair<std::string, std::uint32_t>>;
     std::uint32_t clientFileChecksum(const std::filesystem::path& path);
 
@@ -40,9 +41,9 @@ namespace mwmp
             std::string text;
         };
         bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete = false);
-        const std::map<RemotePlayerId, NpcBatch>& npcSnapshots() const;
+        const std::map<NpcOwnerCell, NpcBatch>& npcSnapshots() const;
         bool isLocalPlayer(RemotePlayerId id) const;
-        bool isNpcSnapshotFresh(RemotePlayerId id) const;
+        bool isNpcSnapshotFresh(const NpcOwnerCell& key) const;
         bool hasRemoteNpcAuthority(const PlayerCell& cell) const;
         void setNpcAppliedCount(unsigned count);
         unsigned npcAppliedCount() const;

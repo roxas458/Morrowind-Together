@@ -6,10 +6,9 @@ namespace mwmp
 {
     // Match to loaded native ESM3 objects only; the visitor must not retain Ptrs.
     template<class Visitor>
-    NpcBindingSummary bindNativeNpcs(const MWWorld::Ptr& player, const NpcBatch& batch, Visitor&& visitor)
+    NpcBindingSummary bindNativeNpcs(const MWWorld::Ptr& player, MWWorld::CellStore* store, const NpcBatch& batch, Visitor&& visitor)
     {
-        if (player.isEmpty() || !player.isInCell()) return {};
-        auto* store = player.getCell();
+        if (player.isEmpty() || !player.isInCell() || !store) return {};
         const auto cell = captureCell(*store->getCell());
         if (cell.kind == CellKind::Unavailable || cell != batch.cell) return {};
         NpcBindingIndex<MWWorld::Ptr> index;
