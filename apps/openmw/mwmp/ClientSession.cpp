@@ -119,6 +119,41 @@ void mwmp::ClientSession::disconnect()
 int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& manifest, const std::string& name)
 {
     disconnect();
+    try
+    {
+        const int result = connectImpl(port, manifest, name);
+        if (result != 0)
+        {
+            disconnect();
+            return result;
+        }
+        mLastManifest = manifest;
+        mLastName = name;
+        mLastPort = port;
+        return 0;
+    }
+    catch (...)
+    {
+        disconnect();
+        throw;
+    }
+}
+
+bool mwmp::ClientSession::isConnected() const
+{
+    return mImpl->connected && static_cast<bool>(mImpl->peer);
+}
+
+int mwmp::ClientSession::reconnect()
+{
+    if (isConnected() || !mLastPort) return 1;
+    const auto manifest = mLastManifest;
+    const auto name = mLastName;
+    return connect(mLastPort, manifest, name);
+}
+
+int mwmp::ClientSession::connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name)
+{
     if (!port || manifest.empty() || manifest.size() > 1000 || name.empty() || name.size() > 32)
         return 1;
     PacketPreInit::PluginContainer files;
@@ -196,7 +231,7 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
                 if (!handshake.Send(mImpl->server)) return 7;
                 std::cout << "MT_CLIENT_HANDSHAKE_SENT" << std::endl;
                 mImpl->connected = true;
-                return 0; // No application ACK in protocol 12; server log verifies acceptance.
+                return 0; // Handshake sent; own presence and state echoes confirm preview admission.
             }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -332,13 +367,10 @@ bool mwmp::ClientSession::poll()
         if (!packet->data || !packet->length || packet->systemAddress != mImpl->server) continue;
         if (failure(packet->data[0]))
         {
+            // Release the received packet before destroying the peer that owns it.
+            packet.reset();
             mImpl->connected = false;
-            mImpl->remote.clear();
-        mImpl->inventories.clear();
-        mImpl->acceptedInventory = {};
-        mImpl->statistics.clear();
-        mImpl->acceptedStatistics = {};
-        mImpl->clearInteraction();
+            disconnect();
             return false;
         }
         const auto id = packet->data[0];
@@ -435,12 +467,7 @@ bool mwmp::ClientSession::poll()
     if (mImpl->peer->GetConnectionState(mImpl->server) != RakNet::IS_CONNECTED)
     {
         mImpl->connected = false;
-        mImpl->remote.clear();
-        mImpl->inventories.clear();
-        mImpl->acceptedInventory = {};
-        mImpl->statistics.clear();
-        mImpl->acceptedStatistics = {};
-        mImpl->clearInteraction();
+        disconnect();
         return false;
     }
     return true;
@@ -614,6 +641,72 @@ namespace
         return mwmp::validChatText("\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82")
             && !mwmp::validChatText("\xc0\xaf")
             && mwmp::safePlayerName("bad#name", 4) == "Player 4";
+    }
+
+    // Exercise reuse of the same session object, including its counters and caches.
+    int runSessionProbe(unsigned short port)
+    {
+        mwmp::ClientSession session;
+        const mwmp::ClientManifest manifest{{"MT-test.esm", 3421780262u}};
+        const auto clean = [&] {
+            return !session.isConnected() && !session.poll() && session.roster().empty()
+                && session.remoteSnapshots().empty() && session.remoteInventories().empty()
+                && session.remoteStatistics().empty() && session.acknowledgedInventory().revision == 0
+                && session.acknowledgedStatistics().revision == 0 && session.takeInteractionEvents().empty()
+                && !session.sendChat("offline");
+        };
+        if (!clean() || session.reconnect() == 0) return 40;
+        for (unsigned round = 0; round < 3; ++round)
+        {
+            const int result = round == 0 ? session.connect(port, manifest, "SessionProbe") : session.reconnect();
+            if (result != 0 || !session.isConnected()) return 41;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            bool ready = false, chatSent = false, ownChat = false;
+            unsigned joins = 0;
+            const auto items = mwmp::InventoryItems{{"mt-session-item", 1u}};
+            const auto stats = statisticsFixture(true, 0);
+            if (!session.publishSnapshot(mwmp::PlayerCell::interior("MT-session-probe"), {1.f, 2.f, 3.f},
+                    {0.f, 0.f, 0.f}) || !session.publishInventory(items) || !session.publishStatistics(stats))
+                return 42;
+            while (std::chrono::steady_clock::now() < deadline)
+            {
+                if (!session.poll()) return 43;
+                const auto& roster = session.roster();
+                if (roster.size() == 1 && roster.begin()->second.name == "SessionProbe")
+                {
+                    if (!chatSent) chatSent = session.sendChat("Session check");
+                }
+                for (const auto& event : session.takeInteractionEvents())
+                {
+                    using Kind = mwmp::ClientSession::InteractionEvent::Kind;
+                    if (event.kind == Kind::Joined && event.identity.name == "SessionProbe") ++joins;
+                    if (event.kind == Kind::Chat && event.identity.name == "SessionProbe"
+                        && event.text == "Session check") ownChat = true;
+                }
+                if (roster.size() == 1 && joins == 1 && ownChat
+                    && session.acknowledgedInventory().revision == 1 && session.acknowledgedInventory().items == items
+                    && session.acknowledgedStatistics().revision == 1 && session.acknowledgedStatistics().values == stats
+                    && session.remoteSnapshots().empty() && session.remoteInventories().empty()
+                    && session.remoteStatistics().empty())
+                {
+                    ready = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            if (!ready) return 44;
+            session.disconnect();
+            session.disconnect();
+            if (!clean()) return 45;
+            if (round == 0)
+            {
+                // A failed attempt must not retain transport or overwrite the last successful destination.
+                if (session.connect(port, {{"MT-test.esm", 54321u}}, "RejectedSession") != 6 || !clean())
+                    return 46;
+            }
+        }
+        std::cout << "MT_SESSION_RECONNECT_OK" << std::endl;
+        return 0;
     }
 
     int runSnapshotProbe(unsigned short port, bool first)
@@ -806,6 +899,7 @@ int mwmp::runClientConnectionCheck(int argc, char** argv)
         {
             if (!parseNumber(argv[2], port)) return 1;
             const std::string_view role(argv[3]);
+            if (role == "C") return runSessionProbe(port);
             if (role != "A" && role != "B") return 1;
             return runSnapshotProbe(port, role == "A");
         }

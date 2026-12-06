@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows player interaction validation
+name: Morrowind Together - Windows player session stability validation
 on:
   workflow_dispatch:
   push:
-    branches: [player-interaction-0.4.8]
+    branches: [player-session-stability-0.4.9]
 permissions:
   contents: read
 concurrency:
@@ -193,6 +193,8 @@ jobs:
           player-a-error.log
           player-b.log
           player-b-error.log
+          player-session.log
+          player-session-error.log
           runtime-stdout.log
           runtime-stderr.log
           build-server/CMakeCache.txt

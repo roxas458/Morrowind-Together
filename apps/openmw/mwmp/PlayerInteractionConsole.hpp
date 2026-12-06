@@ -12,7 +12,22 @@ namespace mwmp
         const auto print = [&](const std::string& text) {
             ui.printToConsole("[MT] " + text + "\n", MWBase::WindowManager::sConsoleColor_Info);
         };
-        if (command == "/mt players")
+        if (command == "/mt disconnect")
+        {
+            session.disconnect();
+            print("Disconnected. /mt reconnect to join again.");
+        }
+        else if (command == "/mt reconnect")
+        {
+            if (session.isConnected()) print("Already connected; disconnect first.");
+            else
+            {
+                const int result = session.reconnect();
+                if (result == 0) print("Handshake sent. Waiting for player presence.");
+                else print("Reconnect failed (" + std::to_string(result) + "). Retry with /mt reconnect.");
+            }
+        }
+        else if (command == "/mt players")
         {
             print("Players: " + std::to_string(session.roster().size()));
             for (const auto& [guid, person] : session.roster())
@@ -33,7 +48,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot>");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)

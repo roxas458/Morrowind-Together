@@ -1110,6 +1110,7 @@ void OMW::Engine::go()
     auto mtNextStatistics = mtNextSnapshot;
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
+    bool mtWasConnected = mMtSession && mMtSession->isConnected();
     mwmp::PlayerCell mtLastPublishedCell;
     bool mtFixtureExterior = false;
     bool mtSawInteriorHide = false, mtSawInteriorReturn = false, mtSawExterior = false,
@@ -1134,10 +1135,25 @@ void OMW::Engine::go()
     while (!mViewer->done() && !mStateManager->hasQuitRequest())
     {
 #ifdef MT_CLIENT_INTEGRATION
-        if (mMtSession && !mMtSession->poll())
+        if (mMtSession)
         {
-            Log(Debug::Warning) << "Morrowind Together connection closed; leaving preview";
-            break;
+            const bool connected = mMtSession->poll();
+            if (connected != mtWasConnected)
+            {
+                if (!connected)
+                {
+                    Log(Debug::Warning) << "Morrowind Together connection closed; /mt reconnect to join again";
+                    if (mMtRuntimeFrames != 0 || mMtRemoteValidation) break;
+                    mWindowManager->printToConsole("[MT] Disconnected. Use /mt reconnect to join again.\n",
+                        MWBase::WindowManager::sConsoleColor_Info);
+                }
+                mtPublishedLocation = false;
+                mtLastPublishedCell = {};
+                mtNextSnapshot = mtNextInventory = mtNextStatistics = std::chrono::steady_clock::now();
+                mtPreviousFrame = mtNextSnapshot;
+                mtInventoryWarning = mtStatisticsWarning = false;
+                mtWasConnected = connected;
+            }
         }
 #endif
 #ifdef MT_CLIENT_INTEGRATION
@@ -1182,7 +1198,8 @@ void OMW::Engine::go()
                 }
             }
             const auto& cell = visibility.local;
-            if ((haveLocal || (mtPublishedLocation && mtLastPublishedCell.kind != mwmp::CellKind::Unavailable))
+            if (mMtSession->isConnected()
+                && (haveLocal || (mtPublishedLocation && mtLastPublishedCell.kind != mwmp::CellKind::Unavailable))
                 && (now >= mtNextSnapshot || cell != mtLastPublishedCell))
             {
                 if (!mMtSession->publishSnapshot(cell, position, rotation, appearance, motion))

@@ -53,6 +53,13 @@ try {
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
             } finally { if (-not $a.HasExited) { Stop-Process -Id $a.Id -Force } }
+            $c = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-player-probe','35675','C') -RedirectStandardOutput player-session.log -RedirectStandardError player-session-error.log -PassThru -NoNewWindow
+            try {
+                if (-not $c.WaitForExit(20000) -or $c.ExitCode -ne 0) { throw 'Player session reconnect test failed' }
+                $sessionLog = Get-Content player-session.log -Raw
+                if ($sessionLog -notmatch 'MT_SESSION_RECONNECT_OK') { throw 'Missing reconnect validation marker' }
+                Write-Host $sessionLog
+            } finally { if (-not $c.HasExited) { Stop-Process -Id $c.Id -Force } }
         }
     }
     if (-not $p.WaitForExit(65000)) { throw 'Server failed to stop via Lua timer' }

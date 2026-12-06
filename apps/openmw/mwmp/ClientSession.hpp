@@ -26,6 +26,8 @@ namespace mwmp
         ClientSession& operator=(const ClientSession&) = delete;
         int connect(unsigned short port, const ClientManifest& manifest, const std::string& name);
         bool poll();
+        bool isConnected() const;
+        int reconnect();
         bool publishSnapshot(const PlayerCell& cell, const std::array<float, 3>& position,
                              const std::array<float, 3>& rotation, const PlayerAppearance& appearance = {}, const PlayerMotion& motion = {});
         struct InteractionEvent
@@ -49,6 +51,10 @@ namespace mwmp
         const std::map<RemotePlayerId, PlayerSnapshot>& remoteSnapshots() const;
         void disconnect();
     private:
+        int connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name);
+        unsigned short mLastPort = 0;
+        ClientManifest mLastManifest;
+        std::string mLastName;
         struct Impl;
         std::unique_ptr<Impl> mImpl;
     };
