@@ -1962,6 +1962,11 @@ namespace MWMechanics
         }
     }
 
+    bool CharacterController::isMtNpcRemote() const
+    {
+        return std::chrono::steady_clock::now() < mMtMotionExpires;
+    }
+
     bool CharacterController::setMtNpcMotion(mwmp::MotionGroup group, float speed)
     {
         if (!mAnimation || mPtr.isEmpty() || !mPtr.getClass().isActor() || mPtr == MWMechanics::getPlayer()
@@ -2021,12 +2026,18 @@ namespace MWMechanics
             bool isrunning = cls.getCreatureStats(mPtr).getStance(MWMechanics::CreatureStats::Stance_Run) && !flying;
             CreatureStats& stats = cls.getCreatureStats(mPtr);
             Movement& movementSettings = cls.getMovementSettings(mPtr);
+            const bool mtRemote = !isPlayer && isMtNpcRemote();
+            if (mtRemote)
+            {
+                for (auto& v : movementSettings.mPosition) v = 0.f;
+                for (auto& v : movementSettings.mRotation) v = 0.f;
+            }
 
             // Force Jump Logic
 
             bool isMoving
                 = (std::abs(movementSettings.mPosition[0]) > .5 || std::abs(movementSettings.mPosition[1]) > .5);
-            if (!inwater && !flying)
+            if (!mtRemote && !inwater && !flying)
             {
                 // Force Jump
                 if (stats.getMovementFlag(MWMechanics::CreatureStats::Flag_ForceJump))
@@ -2471,7 +2482,7 @@ namespace MWMechanics
                     scale *= std::max(1.f, speedMult / maxSpeedMult);
             }
 
-            if (!mSkipAnim)
+            if (!mSkipAnim && !mtRemote)
             {
                 if (!isKnockedDown() && !isKnockedOut())
                 {
@@ -2566,7 +2577,7 @@ namespace MWMechanics
 
             // Position snapshots drive horizontal translation while the remote animation is active.
             // Keep vertical physics; full NPC AI authority is a later stage.
-            if (mtMotionActive)
+            if (!isPlayer && isMtNpcRemote())
                 movement.x() = movement.y() = 0.f;
             movement.x() *= scale;
             movement.y() *= scale;

@@ -1,0 +1,7 @@
+# 0.5.4 NPC Authority & AI
+
+Protocol 22 unchanged. A valid NPC publisher owns its current cell for a renewable two-second server lease. A live lease rejects competitors; expiry, cell change or disconnect releases it. Expired snapshots are not replayed to newcomers. Clients drop older owners for a cell when a newly accepted batch arrives, and the engine does not publish while a fresh remote owner exists.
+
+For matched static actors with fresh remote state, the native character-controller request expires in 300 ms unless refreshed by the 100 ms correction loop. Actors skip local AI package execution, greetings, crime pursuit, autonomous combat initiation, Lua movement controls and collision avoidance while the remote request is active. Desired movement and rotation are cleared; local horizontal root motion is suppressed. Local AI resumes automatically when the request expires. The player and unmatched actors retain native behavior. Scripted actions, magic, stats, vertical physics, direct script effects, combat events and dynamic references are not fully synchronized; the handoff does not transfer internal AI packages or guarantee continuity of their goals.
+
+A/B runtime probe verifies a competing publisher is rejected, B takes over after A stops renewing, then A reclaims after B disconnects. Server requires conflict, expiry and acquisition markers. Existing tests remain. No positive native gameplay NPC AI test yet: graphical smoke is unchanged. Windows validation pending.

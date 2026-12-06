@@ -1358,6 +1358,9 @@ namespace MWMechanics
             const MWWorld::Ptr& ptr = cached.mPtr;
             if (ptr == player)
                 continue; // Don't interfere with player controls.
+            const auto actorIt = mIndex.find(ptr.mRef);
+            if (actorIt != mIndex.end() && actorIt->second->getCharacterController().isMtNpcRemote())
+                continue; // Remote owner already controls desired movement.
 
             const float maxSpeed = cached.mMaxSpeed;
             if (maxSpeed == 0.0)
@@ -1547,6 +1550,7 @@ namespace MWMechanics
                     continue;
                 const bool isPlayer = actor.getPtr() == player;
                 CharacterController& ctrl = actor.getCharacterController();
+                const bool mtRemote = !isPlayer && ctrl.isMtNpcRemote();
                 MWBase::LuaManager::ActorControls* luaControls
                     = MWBase::Environment::get().getLuaManager()->getActorControls(actor.getPtr());
 
@@ -1597,7 +1601,7 @@ namespace MWMechanics
                         return; // for now abort update of the old cell when cell changes by teleportation magic effect
                                 // a better solution might be to apply cell changes at the end of the frame
                     }
-                    if (aiActive && inProcessingRange)
+                    if (!mtRemote && aiActive && inProcessingRange)
                     {
                         if (engageCombatTimerStatus == Misc::TimerStatus::Elapsed)
                         {
@@ -1632,7 +1636,7 @@ namespace MWMechanics
                             }
                         }
                     }
-                    else if (aiActive && !isPlayer && isConscious(actor.getPtr())
+                    else if (!mtRemote && aiActive && !isPlayer && isConscious(actor.getPtr())
                         && !(luaControls && luaControls->mDisableAI))
                     {
                         CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
@@ -1648,7 +1652,7 @@ namespace MWMechanics
                     if (mTimerUpdateEquippedLight == 0 && actor.getPtr().getClass().hasInventoryStore(actor.getPtr()))
                         updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches);
 
-                    if (luaControls != nullptr && isConscious(actor.getPtr()))
+                    if (!mtRemote && luaControls != nullptr && isConscious(actor.getPtr()))
                         updateLuaControls(actor.getPtr(), isPlayer, *luaControls);
                 }
             }

@@ -1275,7 +1275,8 @@ void OMW::Engine::go()
                 }
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextNpc)
                 {
-                    mMtSession->publishNpcs(cell, mwmp::captureNpcs(*mWorld, mWorld->getPlayerPtr()));
+                    if (!mMtSession->hasRemoteNpcAuthority(cell))
+                        mMtSession->publishNpcs(cell, mwmp::captureNpcs(*mWorld, mWorld->getPlayerPtr()));
                     mtNextNpc = now + std::chrono::milliseconds(500);
                 }
                 ++mtFixtureSequence;

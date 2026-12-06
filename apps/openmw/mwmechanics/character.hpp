@@ -286,6 +286,7 @@ namespace MWMechanics
 
         void update(float duration);
         bool setMtNpcMotion(mwmp::MotionGroup group, float speed);
+        bool isMtNpcRemote() const;
 
         bool onOpen() const;
         void onClose() const;

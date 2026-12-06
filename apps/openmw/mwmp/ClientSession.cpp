@@ -299,7 +299,14 @@ bool mwmp::ClientSession::isNpcSnapshotFresh(RemotePlayerId id) const
 {
     const auto it = mImpl->npcReceived.find(id);
     return isConnected() && mImpl->npcs.contains(id) && it != mImpl->npcReceived.end()
-        && std::chrono::steady_clock::now() - it->second <= std::chrono::seconds(2);
+        && npcLeaseFresh(it->second, std::chrono::steady_clock::now());
+}
+
+bool mwmp::ClientSession::hasRemoteNpcAuthority(const PlayerCell& cell) const
+{
+    for (const auto& [owner, batch] : mImpl->npcs)
+        if (!isLocalPlayer(owner) && batch.cell == cell && isNpcSnapshotFresh(owner)) return true;
+    return false;
 }
 
 void mwmp::ClientSession::setNpcAppliedCount(unsigned count)
@@ -465,6 +472,16 @@ bool mwmp::ClientSession::poll()
             const auto old = mImpl->npcs.find(guid.g);
             if (old == mImpl->npcs.end() || old->second.sequence < value.sequence)
             {
+                // The server accepted a new owner; discard any previous owner for this cell.
+                for (auto it = mImpl->npcs.begin(); it != mImpl->npcs.end();)
+                {
+                    if (it->first != guid.g && it->second.cell == value.cell)
+                    {
+                        mImpl->npcReceived.erase(it->first);
+                        it = mImpl->npcs.erase(it);
+                    }
+                    else ++it;
+                }
                 mImpl->npcs.insert_or_assign(guid.g, std::move(value));
                 mImpl->npcReceived.insert_or_assign(guid.g, std::chrono::steady_clock::now());
             }
@@ -906,10 +923,18 @@ namespace
         bool sawRoster = false, sawPeerJoin = false, sawPeerLeave = false;
         bool chatSent = false, ownChat = false, peerChat = false;
         bool npcSent = false, npcSeen = false, npcRunSent = false, npcRunSeen = false;
+        bool conflictSent = false, handoffSeen = false, reclaimSeen = false;
+        auto handoffAt = deadline;
+        auto nextClaim = std::chrono::steady_clock::now();
         const mwmp::NpcState npc{0, 42, "mt-npc-fixture", {10.f, 20.f, 30.f}, {0.f, 0.f, 1.f}, mwmp::MotionGroup::WalkForward, 0.75f};
         auto npcRun = npc;
         npcRun.motion = mwmp::MotionGroup::RunForward;
         npcRun.motionSpeed = 1.5f;
+        auto npcHandoff = npcRun;
+        npcHandoff.motion = mwmp::MotionGroup::Idle;
+        npcHandoff.motionSpeed = 1.f;
+        auto npcReclaim = npc;
+        npcReclaim.position[0] = 50.f;
         const std::string ownName = first ? "SnapshotA" : "SnapshotB";
         const std::string peerName = first ? "SnapshotB" : "SnapshotA";
         const std::string ownText = first ? "Hello from A" : "Hello from B";
@@ -973,6 +998,24 @@ namespace
                     npcSent = session.publishNpcs(cell, {npc});
                 else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
                     npcRunSent = session.publishNpcs(cell, {npcRun});
+                if (!first && npcRunSeen && !handoffSeen && now >= nextClaim)
+                {
+                    if (!conflictSent && session.hasRemoteNpcAuthority(cell))
+                    {
+                        conflictSent = session.publishNpcs(cell, {npcHandoff});
+                        nextClaim = now + std::chrono::milliseconds(250);
+                    }
+                    else if (conflictSent && !session.hasRemoteNpcAuthority(cell))
+                    {
+                        session.publishNpcs(cell, {npcHandoff});
+                        nextClaim = now + std::chrono::milliseconds(250);
+                    }
+                }
+                if (first && handoffSeen && sawPeerLeave && !reclaimSeen && now >= nextClaim)
+                {
+                    session.publishNpcs(cell, {npcReclaim});
+                    nextClaim = now + std::chrono::milliseconds(250);
+                }
                 next = now + std::chrono::milliseconds(100);
             }
             if (session.roster().size() == 2)
@@ -1011,6 +1054,21 @@ namespace
                     npcSeen |= matched && summary.matched == 1 && batch.actors.front() == npc;
                     npcRunSeen |= matched && summary.matched == 1 && batch.actors.front() == npcRun;
                 }
+            for (const auto& [owner, batch] : session.npcSnapshots())
+            {
+                if (batch.cell != mwmp::PlayerCell::interior("MT-probe-cell") || batch.actors.size() != 1) continue;
+                if (batch.actors.front() == npcHandoff)
+                {
+                    if (session.isLocalPlayer(owner) == first) return 49;
+                    if (!handoffSeen)
+                    {
+                        handoffSeen = true;
+                        handoffAt = now;
+                    }
+                }
+                if (first && session.isLocalPlayer(owner) && batch.actors.front() == npcReclaim)
+                    reclaimSeen = true;
+            }
             const auto& remote = session.remoteSnapshots();
             for (const auto& [guid, value] : remote)
             {
@@ -1058,10 +1116,12 @@ namespace
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && npcSeen && npcRunSeen && sawRoster && sawPeerJoin && ownChat && peerChat
+            if (!first && seen && npcSeen && npcRunSeen && conflictSent && handoffSeen
+                && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_NPC_AUTHORITY_HANDOFF_OK B" << std::endl;
                 std::cout << "MT_NPC_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INTERACTION_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_CELL_ROUNDTRIP_OK B" << std::endl;
@@ -1070,10 +1130,11 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && npcSeen && npcRunSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (first && seen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_NPC_AUTHORITY_RECLAIM_OK A" << std::endl;
                 std::cout << "MT_NPC_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INTERACTION_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_CELL_ROUNDTRIP_OK A" << std::endl;

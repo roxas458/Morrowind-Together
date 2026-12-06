@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows NPC animation synchronization validation
+name: Morrowind Together - Windows NPC authority and AI validation
 on:
   workflow_dispatch:
   push:
-    branches: [npc-animation-0.5.3]
+    branches: [npc-authority-ai-0.5.4]
 permissions:
   contents: read
 concurrency:

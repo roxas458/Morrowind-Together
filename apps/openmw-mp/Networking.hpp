@@ -88,6 +88,7 @@ namespace  mwmp
         void processPreviewStatistics(RakNet::Packet* packet);
         void processPreviewChat(RakNet::Packet* packet);
         void processNpcSnapshot(RakNet::Packet* packet);
+        void expireNpcAuthority(std::chrono::steady_clock::time_point now);
         struct NpcEntry { NpcBatch value; std::chrono::steady_clock::time_point received; };
         std::map<RakNet::RakNetGUID, NpcEntry> previewNpcs;
         struct ChatEntry { std::uint32_t sequence = 0; std::chrono::steady_clock::time_point received; };

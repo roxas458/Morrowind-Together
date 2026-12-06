@@ -43,6 +43,7 @@ namespace mwmp
         const std::map<RemotePlayerId, NpcBatch>& npcSnapshots() const;
         bool isLocalPlayer(RemotePlayerId id) const;
         bool isNpcSnapshotFresh(RemotePlayerId id) const;
+        bool hasRemoteNpcAuthority(const PlayerCell& cell) const;
         void setNpcAppliedCount(unsigned count);
         unsigned npcAppliedCount() const;
         void setNpcBindingSummary(const NpcBindingSummary& summary);

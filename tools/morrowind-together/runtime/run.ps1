@@ -53,6 +53,7 @@ try {
                     if ($logA -notmatch 'MT_NPC_BINDING_OK' -or $logB -notmatch 'MT_NPC_BINDING_OK') { throw 'Missing NPC identity binding validation marker' }
                     if ($logA -notmatch 'MT_NPC_TRANSFORM_OK' -or $logB -notmatch 'MT_NPC_TRANSFORM_OK') { throw 'Missing NPC transform validation marker' }
                     if ($logA -notmatch 'MT_NPC_ANIMATION_CODEC_OK' -or $logB -notmatch 'MT_NPC_ANIMATION_CODEC_OK') { throw 'Missing NPC animation validation marker' }
+                    if ($logA -notmatch 'MT_NPC_AUTHORITY_RECLAIM_OK A' -or $logB -notmatch 'MT_NPC_AUTHORITY_HANDOFF_OK B') { throw 'Missing NPC authority handoff marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
@@ -88,6 +89,7 @@ try {
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_STATISTICS_ACCEPTED revision=').Count -lt (6 + $sessionRounds))) { throw 'Missing accepted statistics revisions' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_CELL_CHANGE').Count -lt 4)) { throw 'Missing server-side cell changes' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne $expectedParticipants)) { throw 'Unexpected accepted chat count' }
+    if ($PlayerSync -and ($output -notmatch 'MT_NPC_AUTHORITY_CONFLICT' -or $output -notmatch 'MT_NPC_AUTHORITY_EXPIRED' -or [regex]::Matches($output, 'MT_NPC_AUTHORITY_ACQUIRED').Count -lt 3)) { throw 'NPC authority lifecycle mismatch' }
     Write-Host 'Local server runtime validation passed'
 } finally {
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }

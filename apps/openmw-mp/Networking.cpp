@@ -339,7 +339,7 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         for (const auto& [guid, entry] : previewNpcs)
         {
             RakNet::BitStream out;
-            if (writeNpcBatch(out, guid, entry.value))
+            if (npcLeaseFresh(entry.received, now) && writeNpcBatch(out, guid, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
         for (const auto& [guid, entry] : previewInventories)
@@ -467,6 +467,19 @@ void Networking::processPreviewChat(RakNet::Packet* packet)
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_CHAT_ACCEPTED");
 }
 
+void Networking::expireNpcAuthority(std::chrono::steady_clock::time_point now)
+{
+    for (auto it = previewNpcs.begin(); it != previewNpcs.end();)
+    {
+        if (!npcLeaseFresh(it->second.received, now))
+        {
+            it = previewNpcs.erase(it);
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_EXPIRED");
+        }
+        else ++it;
+    }
+}
+
 void Networking::processNpcSnapshot(RakNet::Packet* packet)
 {
     auto* player = Players::getPlayer(packet->guid);
@@ -479,15 +492,21 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
     NpcBatch value;
     if (!input.Read(id) || id != ID_MT_NPC_SNAPSHOT || !input.Read(claimed)
         || claimed != packet->guid || !readNpcBatch(input, value) || value.cell != participant->second.value.cell) return;
-    // First valid publisher owns this cell until moving away or disconnecting.
-    // No competing publisher can overwrite its state.
-    for (const auto& [guid, entry] : previewNpcs)
-        if (guid != packet->guid && entry.value.cell == value.cell) return;
+    // First valid publisher owns the cell while renewing its lease.
     const auto now = std::chrono::steady_clock::now();
+    expireNpcAuthority(now);
+    for (const auto& [guid, entry] : previewNpcs)
+        if (guid != packet->guid && entry.value.cell == value.cell)
+        {
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_CONFLICT");
+            return;
+        }
     const auto old = previewNpcs.find(packet->guid);
     if (old != previewNpcs.end() && (value.sequence <= old->second.value.sequence
         || now - old->second.received < std::chrono::milliseconds(200))) return;
+    const bool acquired = old == previewNpcs.end();
     previewNpcs.insert_or_assign(packet->guid, NpcEntry{value, now});
+    if (acquired) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_ACQUIRED");
     RakNet::BitStream out;
     if (!writeNpcBatch(out, packet->guid, value)) return;
     for (const auto& [guid, entry] : previewPlayers)
@@ -731,6 +750,7 @@ int Networking::mainLoop(bool headless)
     
     while (running && !killLoop)
     {
+        expireNpcAuthority(std::chrono::steady_clock::now());
 #ifndef _WIN32
         sigaction(SIGTERM, &sigIntHandler, NULL);
         sigaction(SIGINT, &sigIntHandler, NULL);

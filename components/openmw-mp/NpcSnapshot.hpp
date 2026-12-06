@@ -1,6 +1,7 @@
 #pragma once
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <vector>
+#include <chrono>
 
 namespace mwmp
 {
@@ -16,6 +17,12 @@ namespace mwmp
         bool operator==(const NpcState&) const = default;
     };
     constexpr unsigned maxNpcStates = 32;
+    inline constexpr auto npcAuthorityTimeout = std::chrono::seconds(2);
+    inline bool npcLeaseFresh(std::chrono::steady_clock::time_point received,
+        std::chrono::steady_clock::time_point now)
+    {
+        return now >= received && now - received < npcAuthorityTimeout;
+    }
     struct NpcBatch
     {
         std::uint32_t sequence = 0;
