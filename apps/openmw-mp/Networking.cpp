@@ -130,6 +130,7 @@ void Networking::processSystemPacket(RakNet::Packet *packet)
                     packet->systemAddress.ToString());
             }
         }
+        player->previewName = safePlayerName(baseSystem.playerName, player->getId());
         player->setHandshake();
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_SERVER_HANDSHAKE_OK %s", packet->systemAddress.ToString());
         return;
@@ -344,6 +345,24 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             if (writeStatistics(out, guid, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
+        // Send the roster to the newcomer before any subsequent chat can arrive.
+        for (const auto& [guid, entry] : previewPlayers)
+        {
+            const auto* unused = &entry;
+            (void)unused;
+            auto* participant = Players::getPlayer(guid);
+            if (!participant) continue;
+            RakNet::BitStream out;
+            if (writePresence(out, guid, {participant->getId(), participant->previewName}))
+                peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+        }
+        RakNet::BitStream presence;
+        if (writePresence(presence, packet->guid, {player->getId(), player->previewName}))
+        {
+            peer->Send(&presence, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+            for (const auto& [guid, entry] : previewPlayers)
+                peer->Send(&presence, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+        }
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
     }
     previewPlayers.insert_or_assign(packet->guid, SnapshotEntry{value, now});
@@ -414,8 +433,34 @@ void Networking::processPreviewStatistics(RakNet::Packet* packet)
     }
 }
 
+void Networking::processPreviewChat(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    if (!player || !player->isHandshaked() || !previewPlayers.contains(packet->guid)
+        || packet->length > maxInteractionPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{};
+    RakNet::RakNetGUID claimed;
+    PlayerChat value;
+    if (!input.Read(id) || id != ID_MT_PLAYER_CHAT || !input.Read(claimed)
+        || claimed != packet->guid || !readChat(input, value)) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto existing = previewChat.find(packet->guid);
+    if (existing != previewChat.end()
+        && (value.sequence <= existing->second.sequence
+            || now - existing->second.received < std::chrono::milliseconds(750))) return;
+    previewChat.insert_or_assign(packet->guid, ChatEntry{value.sequence, now});
+    RakNet::BitStream out;
+    if (!writeChat(out, packet->guid, value)) return;
+    for (const auto& [guid, entry] : previewPlayers)
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    // Never log chat contents.
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_CHAT_ACCEPTED");
+}
+
 void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
 {
+    previewChat.erase(guid);
     previewStatistics.erase(guid);
     previewInventories.erase(guid);
     if (!previewPlayers.erase(guid)) return;
@@ -437,8 +482,10 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processPreviewInventory(packet);
     else if (packet->data[0] == ID_MT_PLAYER_STATISTICS)
         processPreviewStatistics(packet);
-    else if (packet->data[0] == ID_MT_PLAYER_LEAVE)
-        return; // Only the server can announce a departure.
+    else if (packet->data[0] == ID_MT_PLAYER_CHAT)
+        processPreviewChat(packet);
+    else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE)
+        return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
     {
         systemPacketController->SetStream(&bsIn, nullptr);

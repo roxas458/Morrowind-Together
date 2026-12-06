@@ -8,6 +8,7 @@
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/PlayerInventory.hpp>
 #include <components/openmw-mp/PlayerStatistics.hpp>
+#include <components/openmw-mp/PlayerInteraction.hpp>
 #include <map>
 
 namespace mwmp
@@ -27,6 +28,18 @@ namespace mwmp
         bool poll();
         bool publishSnapshot(const PlayerCell& cell, const std::array<float, 3>& position,
                              const std::array<float, 3>& rotation, const PlayerAppearance& appearance = {}, const PlayerMotion& motion = {});
+        struct InteractionEvent
+        {
+            enum class Kind { Joined, Left, Chat };
+            Kind kind;
+            RemotePlayerId guid;
+            PlayerIdentity identity;
+            std::string text;
+        };
+        bool sendChat(std::string_view text);
+        const std::map<RemotePlayerId, PlayerIdentity>& roster() const;
+        std::vector<InteractionEvent> takeInteractionEvents();
+        bool setMuted(std::uint16_t slot, bool muted);
         bool publishStatistics(const StatisticsValues& values);
         const PlayerStatistics& acknowledgedStatistics() const;
         const std::map<RemotePlayerId, PlayerStatistics>& remoteStatistics() const;

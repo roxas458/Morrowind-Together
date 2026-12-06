@@ -2,6 +2,8 @@
 #define MWGUI_CONSOLE_H
 
 #include <list>
+#include <functional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -59,6 +61,8 @@ namespace MWGui
         void printError(const std::string& msg);
 
         void execute(const std::string& command);
+        void setInteractiveCommandHandler(std::function<bool(std::string_view)> handler)
+        { mInteractiveCommandHandler = std::move(handler); }
 
         void executeFile(const std::filesystem::path& path);
 
@@ -77,6 +81,7 @@ namespace MWGui
 
     private:
         std::string mConsoleMode;
+        std::function<bool(std::string_view)> mInteractiveCommandHandler;
 
         void updateConsoleTitle();
 

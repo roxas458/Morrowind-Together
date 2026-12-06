@@ -377,6 +377,13 @@ namespace MWGui
         if (cm.empty())
             return;
 
+        // Multiplayer messages are interactive only and are not written to command history.
+        if (mInteractiveCommandHandler && mInteractiveCommandHandler(cm))
+        {
+            mCommandLine->setCaption({});
+            return;
+        }
+
         // Add the command to the history, and set the current pointer to
         // the end of the list
         if (mCommandHistory.empty() || mCommandHistory.back() != cm)

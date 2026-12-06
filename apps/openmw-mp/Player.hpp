@@ -58,6 +58,7 @@ public:
     int getHandshakeAttempts();
     void incrementHandshakeAttempts();
     void setHandshake();
+    std::string previewName; // Session display name, separate from the character record.
 
     void setLoadState(int state);
     int getLoadState();

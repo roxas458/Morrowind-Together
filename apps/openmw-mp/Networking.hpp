@@ -11,6 +11,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
+#include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <chrono>
 #include <map>
 
@@ -84,6 +85,9 @@ namespace  mwmp
         void removePreviewSnapshot(RakNet::RakNetGUID guid);
         void processPreviewInventory(RakNet::Packet* packet);
         void processPreviewStatistics(RakNet::Packet* packet);
+        void processPreviewChat(RakNet::Packet* packet);
+        struct ChatEntry { std::uint32_t sequence = 0; std::chrono::steady_clock::time_point received; };
+        std::map<RakNet::RakNetGUID, ChatEntry> previewChat;
         struct StatisticsEntry { PlayerStatistics value; std::chrono::steady_clock::time_point received; };
         std::map<RakNet::RakNetGUID, StatisticsEntry> previewStatistics;
         struct InventoryEntry { PlayerInventory value; std::chrono::steady_clock::time_point received; };

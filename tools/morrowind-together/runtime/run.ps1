@@ -48,6 +48,7 @@ try {
                     if ($logA -notmatch 'MT_INVENTORY_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_INVENTORY_ROUNDTRIP_OK B') { throw 'Missing inventory roundtrip marker' }
                     if ($logA -notmatch 'MT_STATISTICS_CODEC_OK' -or $logB -notmatch 'MT_STATISTICS_CODEC_OK' -or $logA -notmatch 'MT_STATISTICS_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_STATISTICS_ROUNDTRIP_OK B') { throw 'Missing statistics validation marker' }
                     if ($logA -notmatch 'MT_CELL_CODEC_OK' -or $logB -notmatch 'MT_CELL_CODEC_OK' -or $logA -notmatch 'MT_CELL_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_CELL_ROUNDTRIP_OK B') { throw 'Missing cell validation marker' }
+                    if ($logA -notmatch 'MT_INTERACTION_CODEC_OK' -or $logB -notmatch 'MT_INTERACTION_CODEC_OK' -or $logA -notmatch 'MT_INTERACTION_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_INTERACTION_ROUNDTRIP_OK B') { throw 'Missing interaction validation marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
@@ -70,6 +71,7 @@ try {
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_INVENTORY_ACCEPTED revision=').Count -lt 6)) { throw 'Missing accepted inventory revisions' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_STATISTICS_ACCEPTED revision=').Count -lt 6)) { throw 'Missing accepted statistics revisions' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_CELL_CHANGE').Count -lt 4)) { throw 'Missing server-side cell changes' }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne 2)) { throw 'Unexpected accepted chat count' }
     Write-Host 'Local server runtime validation passed'
 } finally {
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }

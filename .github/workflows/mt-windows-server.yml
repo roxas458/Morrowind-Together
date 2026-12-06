@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows player cell validation
+name: Morrowind Together - Windows player interaction validation
 on:
   workflow_dispatch:
   push:
-    branches: [player-cell-sync-0.4.7]
+    branches: [player-interaction-0.4.8]
 permissions:
   contents: read
 concurrency:

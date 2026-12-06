@@ -1,0 +1,51 @@
+#pragma once
+#include "ClientSession.hpp"
+#include "../mwgui/windowmanagerimp.hpp"
+#include <charconv>
+#include <string_view>
+
+namespace mwmp
+{
+    inline bool handleInteractionCommand(std::string_view command, ClientSession& session, MWGui::WindowManager& ui)
+    {
+        if (command != "/mt" && !command.starts_with("/mt ")) return false;
+        const auto print = [&](const std::string& text) {
+            ui.printToConsole("[MT] " + text + "\n", MWBase::WindowManager::sConsoleColor_Info);
+        };
+        if (command == "/mt players")
+        {
+            print("Players: " + std::to_string(session.roster().size()));
+            for (const auto& [guid, person] : session.roster())
+                print("[" + std::to_string(person.slot) + "] " + person.name);
+        }
+        else if (command.starts_with("/mt say "))
+        {
+            if (!session.sendChat(command.substr(8)))
+                print("Message not sent: wait for session, use 1-256 UTF-8 bytes, and send at most once per second.");
+        }
+        else if (command.starts_with("/mt mute ") || command.starts_with("/mt unmute "))
+        {
+            const bool mute = command.starts_with("/mt mute ");
+            const auto arg = command.substr(mute ? 9 : 11);
+            std::uint16_t slot{};
+            const auto [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), slot);
+            if (arg.empty() || error != std::errc{} || end != arg.data() + arg.size() || !session.setMuted(slot, mute))
+                print("Use a remote player's slot from /mt players.");
+            else print(mute ? "Player muted for this session." : "Player unmuted.");
+        }
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot>");
+        return true;
+    }
+    inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
+    {
+        for (const auto& event : session.takeInteractionEvents())
+        {
+            const std::string label = "[" + std::to_string(event.identity.slot) + "] " + event.identity.name;
+            using Kind = ClientSession::InteractionEvent::Kind;
+            const auto text = event.kind == Kind::Joined ? label + " joined"
+                : event.kind == Kind::Left ? label + " left" : label + ": " + event.text;
+            // Console::print escapes MyGUI tags. Never execute remote strings.
+            ui.printToConsole("[MT] " + text + "\n", MWBase::WindowManager::sConsoleColor_Info);
+        }
+    }
+}

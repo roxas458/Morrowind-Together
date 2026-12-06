@@ -2427,6 +2427,11 @@ namespace MWGui
         mConsole->print(msg, color);
     }
 
+    void WindowManager::setInteractiveConsoleHandler(std::function<bool(std::string_view)> handler)
+    {
+        mConsole->setInteractiveCommandHandler(std::move(handler));
+    }
+
     void WindowManager::setConsoleMode(std::string_view mode)
     {
         mConsole->setConsoleMode(mode);

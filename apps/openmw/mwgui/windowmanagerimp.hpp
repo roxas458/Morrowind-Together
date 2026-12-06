@@ -8,6 +8,7 @@
 **/
 
 #include <memory>
+#include <functional>
 #include <vector>
 
 #include <osg/ref_ptr>
@@ -197,6 +198,7 @@ namespace MWGui
         void setConsoleSelectedObject(const MWWorld::Ptr& object) override;
         MWWorld::Ptr getConsoleSelectedObject() const override;
         void printToConsole(const std::string& msg, std::string_view color) override;
+        void setInteractiveConsoleHandler(std::function<bool(std::string_view)> handler);
         void setConsoleMode(std::string_view mode) override;
         const std::string& getConsoleMode() override;
 

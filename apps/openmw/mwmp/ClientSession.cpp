@@ -2,6 +2,8 @@
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
+#include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
+#include <set>
 #include <limits>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
 #include <components/openmw-mp/Packets/System/PacketSystemHandshake.hpp>
@@ -72,6 +74,22 @@ struct mwmp::ClientSession::Impl
     PlayerInventory sentInventory, acceptedInventory;
     std::map<RemotePlayerId, PlayerStatistics> statistics;
     PlayerStatistics sentStatistics, acceptedStatistics;
+    std::map<RemotePlayerId, PlayerIdentity> roster;
+    std::map<RemotePlayerId, std::uint32_t> chatSequences;
+    std::set<RemotePlayerId> muted;
+    std::vector<InteractionEvent> events;
+    std::uint32_t chatSequence = 0;
+    std::chrono::steady_clock::time_point lastChatSend{};
+    void pushEvent(InteractionEvent event)
+    {
+        if (events.size() >= 64) events.erase(events.begin());
+        events.push_back(std::move(event));
+    }
+    void clearInteraction()
+    {
+        roster.clear(); chatSequences.clear(); muted.clear(); events.clear();
+        chatSequence = 0; lastChatSend = {};
+    }
     std::chrono::steady_clock::time_point lastStatisticsSend{};
     std::chrono::steady_clock::time_point lastInventorySend{};
 };
@@ -94,6 +112,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->sentStatistics = {};
     mImpl->acceptedStatistics = {};
     mImpl->lastStatisticsSend = {};
+    mImpl->clearInteraction();
     mImpl->peer.reset();
 }
 
@@ -199,6 +218,47 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
     return true;
 }
 
+bool mwmp::ClientSession::sendChat(std::string_view text)
+{
+    if (!mImpl->connected || !mImpl->peer || !validChatText(text)
+        || !mImpl->roster.contains(mImpl->peer->GetMyGUID().g)
+        || mImpl->chatSequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - mImpl->lastChatSend < std::chrono::milliseconds(1000)) return false;
+    PlayerChat message{mImpl->chatSequence + 1, std::string(text)};
+    RakNet::BitStream out;
+    if (!writeChat(out, mImpl->peer->GetMyGUID(), message)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->chatSequence = message.sequence;
+    mImpl->lastChatSend = now;
+    return true;
+}
+
+const std::map<mwmp::RemotePlayerId, mwmp::PlayerIdentity>& mwmp::ClientSession::roster() const
+{
+    return mImpl->roster;
+}
+
+std::vector<mwmp::ClientSession::InteractionEvent> mwmp::ClientSession::takeInteractionEvents()
+{
+    std::vector<InteractionEvent> result;
+    result.swap(mImpl->events);
+    return result;
+}
+
+bool mwmp::ClientSession::setMuted(std::uint16_t slot, bool muted)
+{
+    if (!mImpl->peer) return false;
+    for (const auto& [guid, player] : mImpl->roster)
+    {
+        if (player.slot != slot || guid == mImpl->peer->GetMyGUID().g) continue;
+        if (muted) mImpl->muted.insert(guid);
+        else mImpl->muted.erase(guid);
+        return true;
+    }
+    return false;
+}
+
 bool mwmp::ClientSession::publishStatistics(const StatisticsValues& values)
 {
     if (!mImpl->connected || !mImpl->peer || !mImpl->sequence) return false;
@@ -278,18 +338,41 @@ bool mwmp::ClientSession::poll()
         mImpl->acceptedInventory = {};
         mImpl->statistics.clear();
         mImpl->acceptedStatistics = {};
+        mImpl->clearInteraction();
             return false;
         }
         const auto id = packet->data[0];
         const unsigned cap = id == ID_MT_PLAYER_INVENTORY ? maxInventoryPacketBytes
-            : id == ID_MT_PLAYER_STATISTICS ? maxStatisticsPacketBytes : maxSnapshotBytes;
+            : id == ID_MT_PLAYER_STATISTICS ? maxStatisticsPacketBytes
+            : (id == ID_MT_PLAYER_PRESENCE || id == ID_MT_PLAYER_CHAT) ? maxInteractionPacketBytes : maxSnapshotBytes;
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
-            && id != ID_MT_PLAYER_STATISTICS) continue;
+            && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_PLAYER_PRESENCE)
+        {
+            PlayerIdentity identity;
+            if (!readPresence(input, identity)) continue;
+            const auto [it, inserted] = mImpl->roster.emplace(guid.g, identity);
+            if (inserted)
+                mImpl->pushEvent({InteractionEvent::Kind::Joined, guid.g, std::move(identity), {}});
+            continue;
+        }
+        if (type == ID_MT_PLAYER_CHAT)
+        {
+            PlayerChat message;
+            const auto person = mImpl->roster.find(guid.g);
+            if (person == mImpl->roster.end() || !readChat(input, message)) continue;
+            auto& previous = mImpl->chatSequences[guid.g];
+            if (message.sequence <= previous) continue;
+            previous = message.sequence;
+            if (!mImpl->muted.contains(guid.g))
+                mImpl->pushEvent({InteractionEvent::Kind::Chat, guid.g, person->second, std::move(message.text)});
+            continue;
+        }
         if (type == ID_MT_PLAYER_STATISTICS)
         {
             PlayerStatistics value;
@@ -332,6 +415,14 @@ bool mwmp::ClientSession::poll()
                 mImpl->remote.erase(guid.g);
                 mImpl->inventories.erase(guid.g);
                 mImpl->statistics.erase(guid.g);
+                const auto person = mImpl->roster.find(guid.g);
+                if (person != mImpl->roster.end())
+                {
+                    mImpl->pushEvent({InteractionEvent::Kind::Left, guid.g, person->second, {}});
+                    mImpl->roster.erase(person);
+                }
+                mImpl->chatSequences.erase(guid.g);
+                mImpl->muted.erase(guid.g);
             }
             continue;
         }
@@ -349,6 +440,7 @@ bool mwmp::ClientSession::poll()
         mImpl->acceptedInventory = {};
         mImpl->statistics.clear();
         mImpl->acceptedStatistics = {};
+        mImpl->clearInteraction();
         return false;
     }
     return true;
@@ -498,8 +590,36 @@ namespace
             && mwmp::CellVisibility{room, {}}.visible(mwmp::PlayerCell::interior("mt-room"));
     }
 
+    bool interactionCodecTest()
+    {
+        const mwmp::PlayerIdentity identity{3, "SnapshotA"};
+        const mwmp::PlayerChat message{1, "Hello from test"};
+        RakNet::BitStream presence, chat;
+        if (!mwmp::writePresence(presence, RakNet::RakNetGUID{}, identity)
+            || !mwmp::writeChat(chat, RakNet::RakNetGUID{}, message)) return false;
+        unsigned char type{};
+        RakNet::RakNetGUID guid;
+        mwmp::PlayerIdentity decodedIdentity;
+        mwmp::PlayerChat decodedChat;
+        if (!presence.Read(type) || type != ID_MT_PLAYER_PRESENCE || !presence.Read(guid)
+            || !mwmp::readPresence(presence, decodedIdentity) || decodedIdentity != identity
+            || !chat.Read(type) || type != ID_MT_PLAYER_CHAT || !chat.Read(guid)
+            || !mwmp::readChat(chat, decodedChat) || decodedChat.sequence != message.sequence
+            || decodedChat.text != message.text) return false;
+        RakNet::BitStream rejected;
+        if (mwmp::writeChat(rejected, RakNet::RakNetGUID{}, {1, "bad\nline"})
+            || mwmp::writeChat(rejected, RakNet::RakNetGUID{}, {1, std::string(257, 'x')})
+            || mwmp::writeChat(rejected, RakNet::RakNetGUID{}, {0, "test"})
+            || mwmp::writePresence(rejected, RakNet::RakNetGUID{}, {0, "bad#name"})) return false;
+        return mwmp::validChatText("\xd0\x9f\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82")
+            && !mwmp::validChatText("\xc0\xaf")
+            && mwmp::safePlayerName("bad#name", 4) == "Player 4";
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!interactionCodecTest()) return 28;
+        std::cout << "MT_INTERACTION_CODEC_OK" << std::endl;
         if (!cellCodecTest()) return 27;
         std::cout << "MT_CELL_CODEC_OK" << std::endl;
         if (!statisticsCodecTest()) return 25;
@@ -514,6 +634,12 @@ namespace
         unsigned sent = 0;
         bool statisticsInitial = false, statisticsChanged = false, statisticsFinal = false, statisticsAck = false;
         bool sawExterior = false, sawInteriorReturn = false;
+        bool sawRoster = false, sawPeerJoin = false, sawPeerLeave = false;
+        bool chatSent = false, ownChat = false, peerChat = false;
+        const std::string ownName = first ? "SnapshotA" : "SnapshotB";
+        const std::string peerName = first ? "SnapshotB" : "SnapshotA";
+        const std::string ownText = first ? "Hello from A" : "Hello from B";
+        const std::string peerText = first ? "Hello from B" : "Hello from A";
         bool inventoryInitial = false, inventoryChanged = false;
         bool inventoryRemoved = false, inventoryAck = false;
         auto inventoryStarted = deadline;
@@ -571,6 +697,25 @@ namespace
                 if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
                 next = now + std::chrono::milliseconds(100);
             }
+            if (session.roster().size() == 2)
+            {
+                bool own = false, other = false;
+                for (const auto& [id, person] : session.roster())
+                {
+                    own |= person.name == ownName;
+                    other |= person.name == peerName;
+                }
+                sawRoster |= own && other;
+                if (sawRoster && !chatSent) chatSent = session.sendChat(ownText);
+            }
+            for (const auto& event : session.takeInteractionEvents())
+            {
+                using Kind = mwmp::ClientSession::InteractionEvent::Kind;
+                if (event.kind == Kind::Joined && event.identity.name == peerName) sawPeerJoin = true;
+                if (event.kind == Kind::Left && event.identity.name == peerName) sawPeerLeave = true;
+                if (event.kind == Kind::Chat && event.identity.name == ownName && event.text == ownText) ownChat = true;
+                if (event.kind == Kind::Chat && event.identity.name == peerName && event.text == peerText) peerChat = true;
+            }
             const auto& remote = session.remoteSnapshots();
             for (const auto& [guid, value] : remote)
             {
@@ -618,18 +763,22 @@ namespace
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+            if (!first && seen && sawRoster && sawPeerJoin && ownChat && peerChat
+                && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_INTERACTION_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_CELL_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_STATISTICS_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+            if (first && seen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+                && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_INTERACTION_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_CELL_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_STATISTICS_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;

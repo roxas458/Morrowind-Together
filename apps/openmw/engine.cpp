@@ -5,6 +5,7 @@
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
+#include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
 
@@ -1026,6 +1027,9 @@ void OMW::Engine::go()
         if (result != 0)
             throw std::runtime_error("Morrowind Together connection failed: " + std::to_string(result));
         mMtRemoteView = std::make_unique<mwmp::RemotePlayerView>(*mWorld->getRenderingManager()->getLightRoot(), *mResourceSystem);
+        mWindowManager->setInteractiveConsoleHandler([this](std::string_view command) {
+            return mMtSession && mwmp::handleInteractionCommand(command, *mMtSession, *mWindowManager);
+        });
         Log(Debug::Info) << "MT_ENGINE_SESSION_READY: handshake sent; preview only";
     }
 #endif
@@ -1139,6 +1143,7 @@ void OMW::Engine::go()
 #ifdef MT_CLIENT_INTEGRATION
         if (mMtSession && mMtRemoteView)
         {
+            mwmp::showInteractionEvents(*mMtSession, *mWindowManager);
             const auto now = std::chrono::steady_clock::now();
             const auto elapsed = std::chrono::duration<float>(now - mtPreviousFrame).count();
             mtPreviousFrame = now;
@@ -1338,6 +1343,7 @@ void OMW::Engine::go()
     mLuaWorker->join();
 #ifdef MT_CLIENT_INTEGRATION
     mViewer->stopThreading();
+    if (mMtSession) mWindowManager->setInteractiveConsoleHandler({});
     mMtRemoteView.reset();
     mMtSession.reset();
     if (mMtRuntimeFrames != 0)
