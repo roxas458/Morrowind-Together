@@ -49,6 +49,7 @@ try {
                     if ($logA -notmatch 'MT_STATISTICS_CODEC_OK' -or $logB -notmatch 'MT_STATISTICS_CODEC_OK' -or $logA -notmatch 'MT_STATISTICS_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_STATISTICS_ROUNDTRIP_OK B') { throw 'Missing statistics validation marker' }
                     if ($logA -notmatch 'MT_CELL_CODEC_OK' -or $logB -notmatch 'MT_CELL_CODEC_OK' -or $logA -notmatch 'MT_CELL_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_CELL_ROUNDTRIP_OK B') { throw 'Missing cell validation marker' }
                     if ($logA -notmatch 'MT_INTERACTION_CODEC_OK' -or $logB -notmatch 'MT_INTERACTION_CODEC_OK' -or $logA -notmatch 'MT_INTERACTION_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_INTERACTION_ROUNDTRIP_OK B') { throw 'Missing interaction validation marker' }
+                    if ($logA -notmatch 'MT_NPC_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_NPC_ROUNDTRIP_OK B') { throw 'Missing NPC roundtrip validation marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }

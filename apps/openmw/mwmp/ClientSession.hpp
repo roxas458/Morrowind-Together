@@ -10,6 +10,7 @@
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
 #include <map>
+#include <components/openmw-mp/NpcSnapshot.hpp>
 
 namespace mwmp
 {
@@ -38,6 +39,8 @@ namespace mwmp
             PlayerIdentity identity;
             std::string text;
         };
+        bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors);
+        const std::map<RemotePlayerId, NpcBatch>& npcSnapshots() const;
         bool sendChat(std::string_view text);
         const std::map<RemotePlayerId, PlayerIdentity>& roster() const;
         std::vector<InteractionEvent> takeInteractionEvents();

@@ -1,0 +1,24 @@
+#pragma once
+#include <components/openmw-mp/PlayerSnapshot.hpp>
+#include <vector>
+
+namespace mwmp
+{
+    // Static ESM3 references only: content load-order index + reference index.
+    struct NpcState
+    {
+        std::int32_t contentFile = -1;
+        std::uint32_t reference = 0;
+        std::string baseId;
+        std::array<float, 3> position{}, rotation{};
+        MotionGroup motion = MotionGroup::Idle;
+        bool operator==(const NpcState&) const = default;
+    };
+    constexpr unsigned maxNpcStates = 32;
+    struct NpcBatch
+    {
+        std::uint32_t sequence = 0;
+        PlayerCell cell;
+        std::vector<NpcState> actors;
+    };
+}

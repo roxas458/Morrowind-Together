@@ -5,6 +5,7 @@
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
+#include "mwmp/NpcCapture.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1108,6 +1109,7 @@ void OMW::Engine::go()
     auto mtNextInventory = mtNextSnapshot;
     bool mtInventoryWarning = false;
     auto mtNextStatistics = mtNextSnapshot;
+    auto mtNextNpc = mtNextSnapshot;
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
     bool mtWasConnected = mMtSession && mMtSession->isConnected();
@@ -1149,7 +1151,7 @@ void OMW::Engine::go()
                 }
                 mtPublishedLocation = false;
                 mtLastPublishedCell = {};
-                mtNextSnapshot = mtNextInventory = mtNextStatistics = std::chrono::steady_clock::now();
+                mtNextSnapshot = mtNextInventory = mtNextStatistics = mtNextNpc = std::chrono::steady_clock::now();
                 mtPreviousFrame = mtNextSnapshot;
                 mtInventoryWarning = mtStatisticsWarning = false;
                 mtWasConnected = connected;
@@ -1226,6 +1228,11 @@ void OMW::Engine::go()
                         Log(Debug::Warning) << "MT statistics snapshot unavailable: invalid values or transport";
                     mtStatisticsWarning = !ok;
                     mtNextStatistics = now + std::chrono::milliseconds(250);
+                }
+                if (haveLocal && !mMtRemoteValidation && now >= mtNextNpc)
+                {
+                    mMtSession->publishNpcs(cell, mwmp::captureNpcs(*mWorld, mWorld->getPlayerPtr()));
+                    mtNextNpc = now + std::chrono::milliseconds(500);
                 }
                 ++mtFixtureSequence;
                 mtNextSnapshot = now + std::chrono::milliseconds(100);

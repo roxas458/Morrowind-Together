@@ -323,7 +323,10 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
     if (!joined && (value.sequence <= existing->second.value.sequence
         || now - existing->second.received < std::chrono::milliseconds(40))) return;
     if (!joined && value.cell != existing->second.value.cell)
+    {
+        previewNpcs.erase(packet->guid);
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_CELL_CHANGE");
+    }
     // Only send preview state to other authenticated snapshot participants.
     if (joined)
     {
@@ -331,6 +334,12 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         {
             RakNet::BitStream out;
             if (writeSnapshot(out, guid, entry.value))
+                peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+        }
+        for (const auto& [guid, entry] : previewNpcs)
+        {
+            RakNet::BitStream out;
+            if (writeNpcBatch(out, guid, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
         for (const auto& [guid, entry] : previewInventories)
@@ -458,8 +467,36 @@ void Networking::processPreviewChat(RakNet::Packet* packet)
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_CHAT_ACCEPTED");
 }
 
+void Networking::processNpcSnapshot(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    const auto participant = previewPlayers.find(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || packet->length > maxNpcPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{};
+    RakNet::RakNetGUID claimed;
+    NpcBatch value;
+    if (!input.Read(id) || id != ID_MT_NPC_SNAPSHOT || !input.Read(claimed)
+        || claimed != packet->guid || !readNpcBatch(input, value) || value.cell != participant->second.value.cell) return;
+    // First valid publisher owns this cell until moving away or disconnecting.
+    // No competing publisher can overwrite its state.
+    for (const auto& [guid, entry] : previewNpcs)
+        if (guid != packet->guid && entry.value.cell == value.cell) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto old = previewNpcs.find(packet->guid);
+    if (old != previewNpcs.end() && (value.sequence <= old->second.value.sequence
+        || now - old->second.received < std::chrono::milliseconds(200))) return;
+    previewNpcs.insert_or_assign(packet->guid, NpcEntry{value, now});
+    RakNet::BitStream out;
+    if (!writeNpcBatch(out, packet->guid, value)) return;
+    for (const auto& [guid, entry] : previewPlayers)
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+}
+
 void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
 {
+    previewNpcs.erase(guid);
     previewChat.erase(guid);
     previewStatistics.erase(guid);
     previewInventories.erase(guid);
@@ -484,6 +521,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processPreviewStatistics(packet);
     else if (packet->data[0] == ID_MT_PLAYER_CHAT)
         processPreviewChat(packet);
+    else if (packet->data[0] == ID_MT_NPC_SNAPSHOT)
+        processNpcSnapshot(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
