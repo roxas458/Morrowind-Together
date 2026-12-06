@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows NPC spawn and despawn validation
+name: Morrowind Together - Windows NPC statistics validation
 on:
   workflow_dispatch:
   push:
-    branches: [npc-spawn-despawn-0.5.5]
+    branches: [npc-statistics-0.5.6]
 permissions:
   contents: read
 concurrency:

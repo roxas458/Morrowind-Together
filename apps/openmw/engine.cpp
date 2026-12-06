@@ -1231,6 +1231,8 @@ void OMW::Engine::go()
                         if (mMtSession->isLocalPlayer(owner) || batch.cell != cell
                             || !mMtSession->isNpcSnapshotFresh(owner)) continue;
                         const auto apply = [&](const MWWorld::Ptr& ptr, const mwmp::NpcState& target) {
+                            // Only remote, current-cell, identity-matched actors reach this callback.
+                            mwmp::applyNpcStatistics(*mMechanicsManager, ptr, target.statistics);
                             if (mwmp::applyNativeNpcTransform(*mWorld, ptr, cell, target, npcElapsed))
                             {
                                 ++applied;

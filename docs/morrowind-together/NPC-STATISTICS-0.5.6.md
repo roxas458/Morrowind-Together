@@ -1,0 +1,7 @@
+# 0.5.6 NPC Statistics
+
+Protocol 24 adds optional NPC statistics to the existing owner-controlled batch. Capture reads native CreatureStats for NPCs and creatures: level, health/magicka/fatigue (base, modifier, current), eight attributes (base, modifier, damage), alive/dead flag. Invalid or unavailable values produce absent statistics rather than losing the actor. Validation rejects non-finite/out-of-range values and inconsistent health/dead flags; negative fatigue is allowed. Packet cap increases to 16 KiB, population stays 32.
+
+Remote matching actors, including generated replicas, apply attributes before dynamics, use native health transitions and mechanics resurrection, and never apply to the owning player's own echo. Existing cell/authority/freshness checks apply. The snapshot is authoritative for values, not independent damage events or magic effects. Native local magic, scripts and derived values can still modify statistics between corrections; death callbacks and save side effects require gameplay testing. No synchronization of skills, inventory, spells, equipment or combat actions in this stage. Use separate test saves.
+
+A/B tests exercise serialization, health/dead consistency, malformed values, full-size packet bound, and actual relay of two different statistics states. Native gameplay effects are not exercised by the existing menu/render smoke test. Windows validation pending.

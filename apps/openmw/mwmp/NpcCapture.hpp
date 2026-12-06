@@ -1,6 +1,7 @@
 #pragma once
 #include "PlayerCellCapture.hpp"
 #include "PlayerMotionCapture.hpp"
+#include "NativeNpcStatistics.hpp"
 #include <components/openmw-mp/NpcSnapshot.hpp>
 #include "../mwbase/world.hpp"
 #include "../mwworld/refdata.hpp"
@@ -33,7 +34,7 @@ namespace mwmp
             const auto motion = captureMotion(world.getAnimation(ptr));
             NpcState actor{ref.mContentFile, ref.mIndex, std::string(base),
                 {pos.pos[0], pos.pos[1], pos.pos[2]}, {pos.rot[0], pos.rot[1], pos.rot[2]},
-                motion.group, motion.speed};
+                motion.group, motion.speed, captureNpcStatistics(ptr)};
             for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return true;
             for (float f : actor.rotation) if (!std::isfinite(f) || std::abs(f) > 1000.f) return true;
             if (actors.size() < maxNpcStates) actors.push_back(std::move(actor));

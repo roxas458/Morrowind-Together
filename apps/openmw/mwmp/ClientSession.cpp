@@ -920,8 +920,60 @@ namespace
         return !validNpcBatch(batch);
     }
 
+    mwmp::NpcStatistics npcStatisticsFixture()
+    {
+        mwmp::NpcStatistics stats;
+        stats.present = true;
+        stats.level = 8;
+        stats.dynamics = {{{120.f, 10.f, 100.f}, {80.f, 5.f, 45.f}, {200.f, -5.f, -12.f}}};
+        stats.attributes[0] = {true, 40.f, 5.f, 2.f, 0.f};
+        stats.attributes[7] = {true, 30.f, -2.f, 1.f, 0.f};
+        return stats;
+    }
+
+    bool npcStatisticsTest()
+    {
+        using namespace mwmp;
+        auto stats = npcStatisticsFixture();
+        NpcBatch batch{1, PlayerCell::interior("test"), {{0, 42, "fixture", {}, {}, MotionGroup::Idle, 1.f, stats}}, true};
+        RakNet::BitStream packet;
+        if (!writeNpcBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{};
+        RakNet::RakNetGUID guid;
+        NpcBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_NPC_SNAPSHOT || !packet.Read(guid)
+            || !readNpcBatch(packet, decoded) || decoded.actors != batch.actors) return false;
+        stats.dead = true;
+        if (validNpcStatistics(stats)) return false;
+        stats.dynamics[0].current = 0.f;
+        if (!validNpcStatistics(stats)) return false;
+        stats.dead = false;
+        if (validNpcStatistics(stats)) return false;
+        stats = npcStatisticsFixture();
+        stats.attributes[0].damage = std::numeric_limits<float>::quiet_NaN();
+        if (validNpcStatistics(stats)) return false;
+        stats = npcStatisticsFixture();
+        stats.dynamics[1].current = -1.f;
+        if (validNpcStatistics(stats)) return false;
+        stats = npcStatisticsFixture();
+        stats.level = 0;
+        if (validNpcStatistics(stats)) return false;
+        // Full-size population with statistics must fit the transport cap.
+        batch.actors.clear();
+        for (unsigned i = 1; i <= maxNpcStates; ++i)
+        {
+            NpcState actor{0, i, std::string(128, 'a'), {}, {}, MotionGroup::Idle, 1.f, npcStatisticsFixture()};
+            batch.actors.push_back(actor);
+        }
+        RakNet::BitStream full;
+        return writeNpcBatch(full, RakNet::RakNetGUID{}, batch)
+            && full.GetNumberOfBytesUsed() <= maxNpcPacketBytes;
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!npcStatisticsTest()) return 51;
+        std::cout << "MT_NPC_STATISTICS_OK" << std::endl;
         if (!npcLifecycleTest()) return 50;
         std::cout << "MT_NPC_LIFECYCLE_OK" << std::endl;
         if (!npcAnimationCodecTest()) return 48;
@@ -952,10 +1004,14 @@ namespace
         bool conflictSent = false, handoffSeen = false, reclaimSeen = false;
         auto handoffAt = deadline;
         auto nextClaim = std::chrono::steady_clock::now();
-        const mwmp::NpcState npc{0, 42, "mt-npc-fixture", {10.f, 20.f, 30.f}, {0.f, 0.f, 1.f}, mwmp::MotionGroup::WalkForward, 0.75f};
+        const mwmp::NpcState npc{0, 42, "mt-npc-fixture", {10.f, 20.f, 30.f}, {0.f, 0.f, 1.f}, mwmp::MotionGroup::WalkForward, 0.75f, npcStatisticsFixture()};
         auto npcRun = npc;
         npcRun.motion = mwmp::MotionGroup::RunForward;
         npcRun.motionSpeed = 1.5f;
+        npcRun.statistics.dynamics[0].current = 70.f;
+        npcRun.statistics.dynamics[1].current = 30.f;
+        npcRun.statistics.dynamics[2].current = 100.f;
+        npcRun.statistics.attributes[0].damage = 3.f;
         auto npcHandoff = npcRun;
         npcHandoff.motion = mwmp::MotionGroup::Idle;
         npcHandoff.motionSpeed = 1.f;

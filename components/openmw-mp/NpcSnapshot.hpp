@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/PlayerSnapshot.hpp>
+#include <components/openmw-mp/NpcStatistics.hpp>
 #include <vector>
 #include <chrono>
 
@@ -14,6 +15,7 @@ namespace mwmp
         std::array<float, 3> position{}, rotation{};
         MotionGroup motion = MotionGroup::Idle;
         float motionSpeed = 1.f;
+        NpcStatistics statistics;
         bool operator==(const NpcState&) const = default;
     };
     constexpr unsigned maxNpcStates = 32;
