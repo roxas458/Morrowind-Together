@@ -7,6 +7,7 @@
 #include <vector>
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/PlayerInventory.hpp>
+#include <components/openmw-mp/PlayerStatistics.hpp>
 #include <map>
 
 namespace mwmp
@@ -26,6 +27,9 @@ namespace mwmp
         bool poll();
         bool publishSnapshot(const std::string& cell, const std::array<float, 3>& position,
                              const std::array<float, 3>& rotation, const PlayerAppearance& appearance = {}, const PlayerMotion& motion = {});
+        bool publishStatistics(const StatisticsValues& values);
+        const PlayerStatistics& acknowledgedStatistics() const;
+        const std::map<RemotePlayerId, PlayerStatistics>& remoteStatistics() const;
         bool publishInventory(const InventoryItems& items);
         const PlayerInventory& acknowledgedInventory() const;
         const std::map<RemotePlayerId, PlayerInventory>& remoteInventories() const;

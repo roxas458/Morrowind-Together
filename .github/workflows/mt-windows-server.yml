@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows player inventory validation
+name: Morrowind Together - Windows player statistics validation
 on:
   workflow_dispatch:
   push:
-    branches: [player-inventory-0.4.5]
+    branches: [player-statistics-0.4.6]
 permissions:
   contents: read
 concurrency:

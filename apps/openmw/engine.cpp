@@ -3,6 +3,7 @@
 #include "mwmp/RemotePlayerView.hpp"
 #include "mwmp/PlayerMotionCapture.hpp"
 #include "mwmp/PlayerInventoryCapture.hpp"
+#include "mwmp/PlayerStatisticsCapture.hpp"
 #endif
 #include "engine.hpp"
 
@@ -1101,6 +1102,8 @@ void OMW::Engine::go()
     auto mtPreviousFrame = mtNextSnapshot;
     auto mtNextInventory = mtNextSnapshot;
     bool mtInventoryWarning = false;
+    auto mtNextStatistics = mtNextSnapshot;
+    bool mtStatisticsWarning = false;
     bool mtSawSpawn = false, mtSawMove = false, mtSawRemove = false, mtSawNative = false, mtSawAnimation = false, mtSawEquipmentAdd = false, mtSawEquipmentRemove = false;
     mwmp::PlayerAppearance mtEquipmentFixture;
     if (mMtRemoteValidation)
@@ -1172,6 +1175,15 @@ void OMW::Engine::go()
                         Log(Debug::Warning) << "MT inventory snapshot unavailable: unsupported ID, size or transport";
                     mtInventoryWarning = !ok;
                     mtNextInventory = now + std::chrono::milliseconds(500);
+                }
+                if (!mMtRemoteValidation && now >= mtNextStatistics)
+                {
+                    const auto stats = mwmp::captureStatistics(mWorld->getPlayerPtr());
+                    const bool ok = stats && mMtSession->publishStatistics(*stats);
+                    if (!ok && !mtStatisticsWarning)
+                        Log(Debug::Warning) << "MT statistics snapshot unavailable: invalid values or transport";
+                    mtStatisticsWarning = !ok;
+                    mtNextStatistics = now + std::chrono::milliseconds(250);
                 }
                 ++mtFixtureSequence;
                 mtNextSnapshot = now + std::chrono::milliseconds(100);

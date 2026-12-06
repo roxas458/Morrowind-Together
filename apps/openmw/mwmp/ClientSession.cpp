@@ -1,6 +1,7 @@
 #include "ClientSession.hpp"
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
+#include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <limits>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
 #include <components/openmw-mp/Packets/System/PacketSystemHandshake.hpp>
@@ -69,6 +70,9 @@ struct mwmp::ClientSession::Impl
     std::map<RemotePlayerId, PlayerSnapshot> remote;
     std::map<RemotePlayerId, PlayerInventory> inventories;
     PlayerInventory sentInventory, acceptedInventory;
+    std::map<RemotePlayerId, PlayerStatistics> statistics;
+    PlayerStatistics sentStatistics, acceptedStatistics;
+    std::chrono::steady_clock::time_point lastStatisticsSend{};
     std::chrono::steady_clock::time_point lastInventorySend{};
 };
 
@@ -86,6 +90,10 @@ void mwmp::ClientSession::disconnect()
     mImpl->sentInventory = {};
     mImpl->acceptedInventory = {};
     mImpl->lastInventorySend = {};
+    mImpl->statistics.clear();
+    mImpl->sentStatistics = {};
+    mImpl->acceptedStatistics = {};
+    mImpl->lastStatisticsSend = {};
     mImpl->peer.reset();
 }
 
@@ -191,6 +199,33 @@ bool mwmp::ClientSession::publishSnapshot(const std::string& cell, const std::ar
     return true;
 }
 
+bool mwmp::ClientSession::publishStatistics(const StatisticsValues& values)
+{
+    if (!mImpl->connected || !mImpl->peer || !mImpl->sequence) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (mImpl->sentStatistics.revision && values == mImpl->sentStatistics.values
+        && mImpl->acceptedStatistics.revision == mImpl->sentStatistics.revision) return true;
+    if (now - mImpl->lastStatisticsSend < std::chrono::milliseconds(250)) return true;
+    if (mImpl->sentStatistics.revision == std::numeric_limits<std::uint32_t>::max()) return false;
+    PlayerStatistics state{mImpl->sentStatistics.revision + 1, values};
+    RakNet::BitStream out;
+    if (!writeStatistics(out, mImpl->peer->GetMyGUID(), state)) return false;
+    if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->sentStatistics = std::move(state);
+    mImpl->lastStatisticsSend = now;
+    return true;
+}
+
+const mwmp::PlayerStatistics& mwmp::ClientSession::acknowledgedStatistics() const
+{
+    return mImpl->acceptedStatistics;
+}
+
+const std::map<mwmp::RemotePlayerId, mwmp::PlayerStatistics>& mwmp::ClientSession::remoteStatistics() const
+{
+    return mImpl->statistics;
+}
+
 bool mwmp::ClientSession::publishInventory(const InventoryItems& items)
 {
     if (!mImpl->connected || !mImpl->peer || !mImpl->sequence) return false;
@@ -241,15 +276,37 @@ bool mwmp::ClientSession::poll()
             mImpl->remote.clear();
         mImpl->inventories.clear();
         mImpl->acceptedInventory = {};
+        mImpl->statistics.clear();
+        mImpl->acceptedStatistics = {};
             return false;
         }
         const auto id = packet->data[0];
-        if (packet->length > (id == ID_MT_PLAYER_INVENTORY ? maxInventoryPacketBytes : maxSnapshotBytes)) continue;
-        if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY) continue;
+        const unsigned cap = id == ID_MT_PLAYER_INVENTORY ? maxInventoryPacketBytes
+            : id == ID_MT_PLAYER_STATISTICS ? maxStatisticsPacketBytes : maxSnapshotBytes;
+        if (packet->length > cap) continue;
+        if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
+            && id != ID_MT_PLAYER_STATISTICS) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_PLAYER_STATISTICS)
+        {
+            PlayerStatistics value;
+            if (!readStatistics(input, value)) continue;
+            if (guid == mImpl->peer->GetMyGUID())
+            {
+                if (value.revision > mImpl->acceptedStatistics.revision && value.revision <= mImpl->sentStatistics.revision)
+                    mImpl->acceptedStatistics = std::move(value);
+            }
+            else if (mImpl->remote.contains(guid.g))
+            {
+                const auto old = mImpl->statistics.find(guid.g);
+                if (old == mImpl->statistics.end() || old->second.revision < value.revision)
+                    mImpl->statistics.insert_or_assign(guid.g, std::move(value));
+            }
+            continue;
+        }
         if (type == ID_MT_PLAYER_INVENTORY)
         {
             PlayerInventory value;
@@ -274,6 +331,7 @@ bool mwmp::ClientSession::poll()
             {
                 mImpl->remote.erase(guid.g);
                 mImpl->inventories.erase(guid.g);
+                mImpl->statistics.erase(guid.g);
             }
             continue;
         }
@@ -289,6 +347,8 @@ bool mwmp::ClientSession::poll()
         mImpl->remote.clear();
         mImpl->inventories.clear();
         mImpl->acceptedInventory = {};
+        mImpl->statistics.clear();
+        mImpl->acceptedStatistics = {};
         return false;
     }
     return true;
@@ -359,8 +419,49 @@ namespace
         return 34;
     }
 
+    mwmp::StatisticsValues statisticsFixture(bool first, unsigned stage)
+    {
+        mwmp::StatisticsValues v;
+        v.level = (first ? 4u : 7u) + stage;
+        v.levelProgress = stage * 2;
+        v.dead = stage == 2;
+        const float initial = first ? 90.f : 120.f;
+        v.dynamics = {{{initial, 5.f, stage == 2 ? 0.f : initial - 10.f * stage},
+                       {80.f, 10.f, 60.f - 5.f * stage}, {100.f, -5.f, 20.f - 20.f * stage}}};
+        for (unsigned i = 0; i < v.attributes.size(); ++i)
+            v.attributes[i] = {true, 30.f + static_cast<float>(i + stage), 2.f, 1.f, 0.f};
+        for (unsigned i = 0; i < v.skills.size(); ++i)
+            v.skills[i] = {true, 10.f + static_cast<float>(i + stage), -1.f, 0.f, 0.25f * stage};
+        return v;
+    }
+
+    bool statisticsCodecTest()
+    {
+        const mwmp::PlayerStatistics source{1, statisticsFixture(true, 1)};
+        RakNet::BitStream packet;
+        if (!mwmp::writeStatistics(packet, RakNet::RakNetGUID{}, source)) return false;
+        unsigned char type{};
+        RakNet::RakNetGUID guid;
+        mwmp::PlayerStatistics decoded;
+        if (!packet.Read(type) || type != ID_MT_PLAYER_STATISTICS || !packet.Read(guid)
+            || !mwmp::readStatistics(packet, decoded) || decoded.revision != 1 || decoded.values != source.values)
+            return false;
+        auto invalid = source;
+        invalid.values.dynamics[0].current = std::numeric_limits<float>::quiet_NaN();
+        RakNet::BitStream rejected;
+        if (mwmp::writeStatistics(rejected, RakNet::RakNetGUID{}, invalid)) return false;
+        invalid = source;
+        invalid.values.level = 0;
+        if (mwmp::writeStatistics(rejected, RakNet::RakNetGUID{}, invalid)) return false;
+        RakNet::BitStream truncated(packet.GetData(), packet.GetNumberOfBytesUsed() - 1, false);
+        if (!truncated.Read(type) || !truncated.Read(guid) || mwmp::readStatistics(truncated, decoded)) return false;
+        return decoded.revision == 1 && decoded.values == source.values;
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!statisticsCodecTest()) return 25;
+        std::cout << "MT_STATISTICS_CODEC_OK" << std::endl;
         mwmp::ClientSession session;
         if (session.connect(port, {{"MT-test.esm", 3421780262u}}, first ? "SnapshotA" : "SnapshotB") != 0)
             return 20;
@@ -369,6 +470,7 @@ namespace
         auto seenAt = deadline;
         bool seen = false;
         unsigned sent = 0;
+        bool statisticsInitial = false, statisticsChanged = false, statisticsFinal = false, statisticsAck = false;
         bool inventoryInitial = false, inventoryChanged = false;
         bool inventoryRemoved = false, inventoryAck = false;
         auto inventoryStarted = deadline;
@@ -416,6 +518,9 @@ namespace
                     items.emplace(ownExtra, 1u);
                 }
                 if (!session.publishInventory(items)) return 24;
+                const unsigned stage = age < std::chrono::milliseconds(1800) ? 0u
+                    : age < std::chrono::milliseconds(3600) ? 1u : 2u;
+                if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
                 next = now + std::chrono::milliseconds(100);
             }
             const auto& remote = session.remoteSnapshots();
@@ -451,17 +556,28 @@ namespace
                     inventoryChanged = true;
                 if (inventoryChanged && inv.items.empty()) inventoryRemoved = true;
             }
+            for (const auto& [guid, stats] : session.remoteStatistics())
+            {
+                if (stats.values == statisticsFixture(!first, 0)) statisticsInitial = true;
+                if (statisticsInitial && stats.values == statisticsFixture(!first, 1)) statisticsChanged = true;
+                if (statisticsChanged && stats.values == statisticsFixture(!first, 2)) statisticsFinal = true;
+            }
+            const auto& acceptedStats = session.acknowledgedStatistics();
+            if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && inventoryRemoved && inventoryAck
+            if (!first && seen && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_STATISTICS_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && inventoryRemoved && inventoryAck && remote.empty() && session.remoteInventories().empty())
+            if (first && seen && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_STATISTICS_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
                 session.disconnect();
