@@ -171,10 +171,10 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
 }
 
 bool mwmp::ClientSession::publishSnapshot(const std::string& cell, const std::array<float, 3>& position,
-                                          const std::array<float, 3>& rotation)
+                                          const std::array<float, 3>& rotation, const PlayerAppearance& appearance)
 {
     if (!mImpl->connected || !mImpl->peer || mImpl->sequence == std::numeric_limits<std::uint32_t>::max()) return false;
-    PlayerSnapshot value{mImpl->sequence + 1, cell, position, rotation};
+    PlayerSnapshot value{mImpl->sequence + 1, cell, position, rotation, appearance};
     RakNet::BitStream out;
     if (!writeSnapshot(out, mImpl->peer->GetMyGUID(), value)) return false;
     if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
@@ -205,7 +205,7 @@ bool mwmp::ClientSession::poll()
             mImpl->remote.clear();
             return false;
         }
-        if (packet->length > 512) continue;
+        if (packet->length > maxSnapshotBytes) continue;
         const auto id = packet->data[0];
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
@@ -253,6 +253,7 @@ namespace
         auto seenAt = deadline;
         bool seen = false;
         unsigned sent = 0;
+        mwmp::PlayerAppearance appearance;
         while (std::chrono::steady_clock::now() < deadline)
         {
             if (!session.poll()) return 32;
@@ -261,19 +262,20 @@ namespace
             {
                 ++sent;
                 if (!session.publishSnapshot("MT-render-validation", {100.f + static_cast<float>(sent), 20.f, 0.f},
-                                             {0.f, 0.f, 1.f})) return 33;
+                                             {0.f, 0.f, 1.f}, appearance)) return 33;
                 next = now + std::chrono::milliseconds(100);
             }
             for (const auto& [id, state] : session.remoteSnapshots())
             {
-                if (!seen && state.cell == "MT-render-validation" && state.sequence >= 2)
+                if (!seen && state.cell == "MT-render-validation" && state.sequence >= 2 && !state.appearance.race.empty())
                 {
                     seen = true;
                     seenAt = now;
+                    appearance = state.appearance;
                     std::cout << "MT_RENDER_PEER_SAW_ENGINE" << std::endl;
                 }
             }
-            if (seen && now - seenAt > std::chrono::seconds(2))
+            if (seen && now - seenAt > std::chrono::seconds(4))
             {
                 session.disconnect();
                 return 0;
@@ -295,6 +297,12 @@ namespace
         unsigned sent = 0;
         const float local = first ? 100.f : 200.f;
         const float expected = first ? 200.f : 100.f;
+        mwmp::PlayerAppearance appearance;
+        appearance.race = first ? "MT-race-a" : "MT-race-b";
+        appearance.head = first ? "MT-head-a" : "MT-head-b";
+        appearance.hair = first ? "MT-hair-a" : "MT-hair-b";
+        appearance.male = first;
+        appearance.equipment[8] = first ? "MT-shirt-a" : "MT-shirt-b";
         while (std::chrono::steady_clock::now() < deadline)
         {
             if (!session.poll()) return 21;
@@ -303,7 +311,7 @@ namespace
             {
                 ++sent;
                 if (!session.publishSnapshot("MT-probe-cell", {local + static_cast<float>(sent), 20.f, 30.f},
-                                             {0.f, 0.f, 1.f})) return 22;
+                                             {0.f, 0.f, 1.f}, appearance)) return 22;
                 next = now + std::chrono::milliseconds(100);
             }
             const auto& remote = session.remoteSnapshots();
@@ -312,7 +320,11 @@ namespace
                 if (value.sequence >= 2 && value.cell == "MT-probe-cell"
                     && value.position[0] == expected + static_cast<float>(value.sequence)
                     && value.position[1] == 20.f && value.position[2] == 30.f
-                    && value.rotation[2] == 1.f && !seen)
+                    && value.rotation[2] == 1.f && value.appearance.race == (first ? "MT-race-b" : "MT-race-a")
+                    && value.appearance.head == (first ? "MT-head-b" : "MT-head-a")
+                    && value.appearance.hair == (first ? "MT-hair-b" : "MT-hair-a")
+                    && value.appearance.male != first
+                    && value.appearance.equipment[8] == (first ? "MT-shirt-b" : "MT-shirt-a") && !seen)
                 {
                     seen = true;
                     seenAt = now;

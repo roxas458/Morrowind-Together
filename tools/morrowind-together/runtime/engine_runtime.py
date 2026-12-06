@@ -170,7 +170,8 @@ end
                 raise RuntimeError("No compatible OpenGL version confirmed by engine log")
             for marker in ("MT_ENGINE_RESOURCES_READY", "MT_ENGINE_SESSION_READY",
                            "MT_ENGINE_FRAMES_OK ", "MT_ENGINE_SESSION_CLOSED",
-                           "MT_REMOTE_AVATAR_SPAWN", "MT_REMOTE_AVATAR_MOVE", "MT_REMOTE_AVATAR_REMOVE"):
+                           "MT_REMOTE_AVATAR_SPAWN", "MT_REMOTE_AVATAR_MOVE", "MT_REMOTE_AVATAR_REMOVE",
+                           "MT_REMOTE_NATIVE_APPEARANCE"):
                 if marker not in logs:
                     raise RuntimeError(f"Missing engine marker: {marker}")
             if not any(int(n) >= 60 for n in re.findall(r"MT_ENGINE_FRAMES_OK (\d+)", logs)):

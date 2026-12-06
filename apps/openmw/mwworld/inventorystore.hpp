@@ -111,6 +111,8 @@ namespace MWWorld
         /// @return if stacking happened, return iterator to the item that was stacked against, otherwise iterator to
         /// the newly inserted item.
 
+        // Cosmetic copy only: avoids adding item scripts or invoking inventory callbacks.
+        void equipAppearancePreview(int slot, const ConstPtr& item);
         void equip(int slot, const ContainerStoreIterator& iterator);
         ///< \warning \a iterator can not be an end()-iterator, use unequip function instead
 

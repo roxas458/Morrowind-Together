@@ -49,6 +49,8 @@ namespace MWClass
         static const GMST& getGmst();
 
     public:
+        // Private render-only NPC instances; never insert them into a cell.
+        static void initializeAppearancePreview(const MWWorld::Ptr& ptr);
         void insertObjectRendering(const MWWorld::Ptr& ptr, const std::string& model,
             MWRender::RenderingInterface& renderingInterface) const override;
         ///< Add reference into a cell for rendering

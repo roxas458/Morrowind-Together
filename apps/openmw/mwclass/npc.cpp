@@ -314,6 +314,20 @@ namespace MWClass
         return staticGmst;
     }
 
+    void Npc::initializeAppearancePreview(const MWWorld::Ptr& ptr)
+    {
+        if (ptr.isEmpty() || ptr.isInCell() || ptr.getRefData().getCustomData())
+            throw std::logic_error("Invalid render-only NPC preview");
+        MWBase::Environment::get().getWorldModel()->registerPtr(ptr);
+        auto data = std::make_unique<NpcCustomData>();
+        data->mNpcStats.setHealth(100);
+        data->mNpcStats.setMagicka(100);
+        data->mNpcStats.setFatigue(100);
+        data->mNpcStats.setLevel(1);
+        data->mInventoryStore.setPtr(ptr);
+        ptr.getRefData().setCustomData(std::move(data));
+    }
+
     void Npc::ensureCustomData(const MWWorld::Ptr& ptr) const
     {
         if (!ptr.getRefData().getCustomData())

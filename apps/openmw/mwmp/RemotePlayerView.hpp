@@ -1,6 +1,7 @@
 #pragma once
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include "../mwrender/vismask.hpp"
+#include "RemotePlayerAppearance.hpp"
 
 #include <osg/Geode>
 #include <osg/Group>
@@ -18,9 +19,10 @@ namespace mwmp
     class RemotePlayerView
     {
     public:
-        struct Changes { unsigned spawned = 0, moved = 0, removed = 0; };
+        struct Changes { unsigned spawned = 0, moved = 0, removed = 0, nativeAppearance = 0; };
 
-        explicit RemotePlayerView(osg::Group& scene) : mScene(&scene), mRoot(new osg::Group)
+        explicit RemotePlayerView(osg::Group& scene, Resource::ResourceSystem& resources)
+            : mScene(&scene), mRoot(new osg::Group), mResources(resources)
         {
             mRoot->setName("Morrowind Together remote players");
             mRoot->setNodeMask(MWRender::Mask_Actor);
@@ -63,11 +65,14 @@ namespace mwmp
                     node->setPosition(target);
                     node->setAttitude(rotation);
                     mRoot->addChild(node);
-                    mPlayers.emplace(id, Entry{node, state.sequence});
+                    auto [inserted, ok] = mPlayers.emplace(id, Entry{node, state.sequence, {}, {}});
+                    if (applyAppearance(inserted->second, state.appearance)) ++changes.nativeAppearance;
                     ++changes.spawned;
                     continue;
                 }
                 auto& entry = it->second;
+                if (entry.appearance != state.appearance && applyAppearance(entry, state.appearance))
+                    ++changes.nativeAppearance;
                 const auto before = entry.node->getPosition();
                 const auto delta = target - before;
                 if (delta.length2() > 1024.0 * 1024.0)
@@ -92,10 +97,41 @@ namespace mwmp
         {
             osg::ref_ptr<osg::PositionAttitudeTransform> node;
             std::uint32_t sequence;
+            PlayerAppearance appearance;
+            std::unique_ptr<RemotePlayerAppearance> native;
         };
         osg::ref_ptr<osg::Group> mScene;
         osg::ref_ptr<osg::Group> mRoot;
+        Resource::ResourceSystem& mResources;
         std::map<RemotePlayerId, Entry> mPlayers;
+
+        bool applyAppearance(Entry& entry, const PlayerAppearance& appearance)
+        {
+            if (entry.appearance == appearance) return false;
+            entry.appearance = appearance;
+            auto candidate = makeAvatar();
+            // Construct a replacement node first; the old avatar stays intact on failure.
+            if (!appearance.race.empty())
+            {
+                try
+                {
+                    candidate->removeChildren(0, candidate->getNumChildren());
+                    auto native = std::make_unique<RemotePlayerAppearance>(appearance, *candidate, mResources);
+                    candidate->setPosition(entry.node->getPosition());
+                    candidate->setAttitude(entry.node->getAttitude());
+                    mRoot->replaceChild(entry.node, candidate);
+                    entry.native.reset();
+                    entry.node = candidate;
+                    entry.native = std::move(native);
+                    return true;
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "MT remote appearance fallback: " << e.what();
+                }
+            }
+            return false;
+        }
 
         static osg::ref_ptr<osg::PositionAttitudeTransform> makeAvatar()
         {

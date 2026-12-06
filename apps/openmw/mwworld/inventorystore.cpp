@@ -159,6 +159,18 @@ MWWorld::ContainerStoreIterator MWWorld::InventoryStore::add(
     return retVal;
 }
 
+void MWWorld::InventoryStore::equipAppearancePreview(int slot, const ConstPtr& item)
+{
+    if (getPtr().isEmpty() || getPtr().isInCell() || getPtr() == MWMechanics::getPlayer()
+        || (item.getType() != ESM::Armor::sRecordId && item.getType() != ESM::Clothing::sRecordId))
+        throw std::logic_error("Invalid cosmetic inventory copy");
+    const auto slots = item.getClass().getEquipmentSlots(item);
+    if (std::find(slots.first.begin(), slots.first.end(), slot) == slots.first.end())
+        throw std::runtime_error("Invalid cosmetic equipment slot");
+    auto iter = addNewStack(item, 1);
+    equip(slot, iter);
+}
+
 void MWWorld::InventoryStore::equip(int slot, const ContainerStoreIterator& iterator)
 {
     if (iterator == end())

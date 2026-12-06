@@ -309,7 +309,7 @@ bool Networking::preInit(RakNet::Packet *packet, RakNet::BitStream &bsIn)
 void Networking::processPreviewSnapshot(RakNet::Packet* packet)
 {
     auto* player = Players::getPlayer(packet->guid);
-    if (!player || !player->isHandshaked() || packet->length > 512) return;
+    if (!player || !player->isHandshaked() || packet->length > maxSnapshotBytes) return;
     RakNet::BitStream input(packet->data, packet->length, false);
     unsigned char id{};
     RakNet::RakNetGUID claimed;

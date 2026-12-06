@@ -14,6 +14,38 @@ namespace mwmp
     // Transitional player-state protocol. Deliberately separate from the
     // old ID_PLAYER_POSITION processor until its engine hooks are migrated.
     static_assert(ID_MT_PLAYER_LEAVE <= 255);
+    constexpr unsigned maxSnapshotBytes = 4096;
+    inline bool validAppearance(const PlayerAppearance& value)
+    {
+        const auto validId = [](const std::string& id) {
+            return id.size() <= 128 && id.find('\0') == std::string::npos;
+        };
+        if (!validId(value.race) || !validId(value.head) || !validId(value.hair)) return false;
+        for (const auto& id : value.equipment) if (!validId(id)) return false;
+        return true;
+    }
+
+    inline void writeAppearanceId(RakNet::BitStream& out, const std::string& id)
+    {
+        out.Write(static_cast<std::uint16_t>(id.size()));
+        for (unsigned char c : id) out.Write(c);
+    }
+
+    inline bool readAppearanceId(RakNet::BitStream& in, std::string& id)
+    {
+        std::uint16_t size{};
+        if (!in.Read(size) || size > 128) return false;
+        id.clear();
+        id.reserve(size);
+        for (unsigned i = 0; i < size; ++i)
+        {
+            unsigned char c{};
+            if (!in.Read(c) || c == 0) return false;
+            id.push_back(static_cast<char>(c));
+        }
+        return true;
+    }
+
     inline bool validSnapshot(const PlayerSnapshot& value)
     {
         if (!value.sequence || value.cell.empty() || value.cell.size() > 256
@@ -22,7 +54,7 @@ namespace mwmp
             if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;
         for (float f : value.rotation)
             if (!std::isfinite(f) || std::abs(f) > 1000.f) return false;
-        return true;
+        return validAppearance(value.appearance);
     }
 
     inline bool writeSnapshot(RakNet::BitStream& out, RakNet::RakNetGUID guid, const PlayerSnapshot& value)
@@ -35,6 +67,12 @@ namespace mwmp
         for (unsigned char c : value.cell) out.Write(c);
         for (float f : value.position) out.Write(f);
         for (float f : value.rotation) out.Write(f);
+        const auto& appearance = value.appearance;
+        out.Write(static_cast<std::uint8_t>(appearance.male ? 1 : 0));
+        writeAppearanceId(out, appearance.race);
+        writeAppearanceId(out, appearance.head);
+        writeAppearanceId(out, appearance.hair);
+        for (const auto& id : appearance.equipment) writeAppearanceId(out, id);
         return true;
     }
 
@@ -52,6 +90,12 @@ namespace mwmp
         }
         for (float& f : value.position) if (!in.Read(f)) return false;
         for (float& f : value.rotation) if (!in.Read(f)) return false;
+        std::uint8_t male{};
+        auto& appearance = value.appearance;
+        if (!in.Read(male) || male > 1 || !readAppearanceId(in, appearance.race)
+            || !readAppearanceId(in, appearance.head) || !readAppearanceId(in, appearance.hair)) return false;
+        appearance.male = male != 0;
+        for (auto& id : appearance.equipment) if (!readAppearanceId(in, id)) return false;
         if (in.GetNumberOfUnreadBits() != 0 || !validSnapshot(value)) return false;
         result = std::move(value);
         return true;

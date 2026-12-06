@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows remote player validation
+name: Morrowind Together - Windows player appearance validation
 on:
   workflow_dispatch:
   push:
-    branches: [remote-player-spawning-0.4.1]
+    branches: [player-appearance-0.4.2]
 permissions:
   contents: read
 concurrency:
