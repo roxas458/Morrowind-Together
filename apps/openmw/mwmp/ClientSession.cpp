@@ -4,6 +4,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
+#include <components/openmw-mp/NpcTransform.hpp>
 #include <set>
 #include <limits>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
@@ -74,6 +75,8 @@ struct mwmp::ClientSession::Impl
     PlayerCell publishedCell;
     std::map<RemotePlayerId, NpcBatch> npcs;
     NpcBindingSummary npcBinding;
+    unsigned npcApplied = 0;
+    std::map<RemotePlayerId, std::chrono::steady_clock::time_point> npcReceived;
     std::map<RemotePlayerId, PlayerSnapshot> remote;
     std::map<RemotePlayerId, PlayerInventory> inventories;
     PlayerInventory sentInventory, acceptedInventory;
@@ -113,6 +116,8 @@ void mwmp::ClientSession::disconnect()
     mImpl->publishedCell = {};
     mImpl->npcs.clear();
     mImpl->npcBinding = {};
+    mImpl->npcApplied = 0;
+    mImpl->npcReceived.clear();
     mImpl->inventories.clear();
     mImpl->sentInventory = {};
     mImpl->acceptedInventory = {};
@@ -262,6 +267,7 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
     if (cell != mImpl->publishedCell)
     {
         mImpl->npcs.erase(mImpl->peer->GetMyGUID().g);
+        mImpl->npcReceived.erase(mImpl->peer->GetMyGUID().g);
         mImpl->publishedCell = cell;
     }
     return true;
@@ -287,6 +293,23 @@ const std::map<mwmp::RemotePlayerId, mwmp::NpcBatch>& mwmp::ClientSession::npcSn
 bool mwmp::ClientSession::isLocalPlayer(RemotePlayerId id) const
 {
     return isConnected() && mImpl->peer->GetMyGUID().g == id;
+}
+
+bool mwmp::ClientSession::isNpcSnapshotFresh(RemotePlayerId id) const
+{
+    const auto it = mImpl->npcReceived.find(id);
+    return isConnected() && mImpl->npcs.contains(id) && it != mImpl->npcReceived.end()
+        && std::chrono::steady_clock::now() - it->second <= std::chrono::seconds(2);
+}
+
+void mwmp::ClientSession::setNpcAppliedCount(unsigned count)
+{
+    mImpl->npcApplied = count;
+}
+
+unsigned mwmp::ClientSession::npcAppliedCount() const
+{
+    return mImpl->npcApplied;
 }
 
 void mwmp::ClientSession::setNpcBindingSummary(const NpcBindingSummary& summary)
@@ -441,7 +464,10 @@ bool mwmp::ClientSession::poll()
                 : remote == mImpl->remote.end() || remote->second.cell != value.cell) continue;
             const auto old = mImpl->npcs.find(guid.g);
             if (old == mImpl->npcs.end() || old->second.sequence < value.sequence)
+            {
                 mImpl->npcs.insert_or_assign(guid.g, std::move(value));
+                mImpl->npcReceived.insert_or_assign(guid.g, std::chrono::steady_clock::now());
+            }
             continue;
         }
         if (type == ID_MT_PLAYER_PRESENCE)
@@ -506,6 +532,7 @@ bool mwmp::ClientSession::poll()
             {
                 mImpl->remote.erase(guid.g);
                 mImpl->npcs.erase(guid.g);
+                mImpl->npcReceived.erase(guid.g);
                 mImpl->inventories.erase(guid.g);
                 mImpl->statistics.erase(guid.g);
                 const auto person = mImpl->roster.find(guid.g);
@@ -524,7 +551,11 @@ bool mwmp::ClientSession::poll()
         const auto old = mImpl->remote.find(guid.g);
         if (old == mImpl->remote.end() || old->second.sequence < value.sequence)
         {
-            if (old != mImpl->remote.end() && old->second.cell != value.cell) mImpl->npcs.erase(guid.g);
+            if (old != mImpl->remote.end() && old->second.cell != value.cell)
+            {
+                mImpl->npcs.erase(guid.g);
+                mImpl->npcReceived.erase(guid.g);
+            }
             mImpl->remote.insert_or_assign(guid.g, std::move(value));
         }
     }
@@ -797,8 +828,37 @@ namespace
             && bindNpcBatch({}, batch, index, visitor) == NpcBindingSummary{} && handles.empty();
     }
 
+    bool npcTransformTest()
+    {
+        using namespace mwmp;
+        const auto room = PlayerCell::interior("test");
+        NpcTransform current{{0.f, 0.f, 0.f}, {0.f, 0.f, 3.13f}};
+        NpcState target{0, 1, "test", {100.f, 0.f, 0.f}, {0.f, 0.f, -3.13f}};
+        auto step = correctNpcTransform(room, current, target, 0.1f);
+        if (!step || step->position[0] <= 0.f || step->position[0] >= 100.f
+            || std::abs(npcAngleDelta(current.rotation[2], step->rotation[2])) > 0.024f) return false;
+        for (int i = 0; i < 20; ++i)
+        {
+            step = correctNpcTransform(room, *step, target, 0.1f);
+            if (!step) return false;
+        }
+        if (step->position != target.position || std::abs(npcAngleDelta(step->rotation[2], target.rotation[2])) > 0.001f)
+            return false;
+        target.position[0] = 2000.f;
+        step = correctNpcTransform(room, current, target, 0.1f);
+        if (!step || step->position != target.position) return false;
+        target.position[0] = 8192.f;
+        if (correctNpcTransform(PlayerCell::exterior("sys::default", 0, 0), current, target, 0.1f)) return false;
+        if (!npcPositionInCell(PlayerCell::exterior("sys::default", -1, -1), {-1.f, -8192.f, 0.f})) return false;
+        target.position[0] = std::numeric_limits<float>::quiet_NaN();
+        return !correctNpcTransform(room, current, target, 0.1f)
+            && !correctNpcTransform(room, current, target, 0.f);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!npcTransformTest()) return 47;
+        std::cout << "MT_NPC_TRANSFORM_OK" << std::endl;
         if (!npcBindingTest()) return 29;
         std::cout << "MT_NPC_BINDING_OK" << std::endl;
         if (!interactionCodecTest()) return 28;
@@ -910,7 +970,11 @@ namespace
                     index.add(0, 42, "mt-npc-fixture", 17);
                     bool matched = false;
                     const auto summary = mwmp::bindNpcBatch(batch.cell, batch, index,
-                        [&](int handle, const mwmp::NpcState& value) { matched = handle == 17 && value == npc; });
+                        [&](int handle, const mwmp::NpcState& value) {
+                            const auto corrected = mwmp::correctNpcTransform(batch.cell, {}, value, 0.1f);
+                            matched = handle == 17 && value == npc && corrected
+                                && corrected->position[0] > 0.f && corrected->position[0] < value.position[0];
+                        });
                     npcSeen |= matched && summary.matched == 1;
                 }
             const auto& remote = session.remoteSnapshots();

@@ -33,7 +33,8 @@ namespace mwmp
             print("Local NPC bindings: " + std::to_string(status.matched)
                 + ", missing: " + std::to_string(status.missing)
                 + ", wrong base: " + std::to_string(status.mismatched)
-                + ", ambiguous: " + std::to_string(status.ambiguous));
+                + ", ambiguous: " + std::to_string(status.ambiguous)
+                + ", transforms applied: " + std::to_string(session.npcAppliedCount()));
         }
         else if (command == "/mt npcs")
         {

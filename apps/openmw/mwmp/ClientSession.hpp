@@ -42,6 +42,9 @@ namespace mwmp
         bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors);
         const std::map<RemotePlayerId, NpcBatch>& npcSnapshots() const;
         bool isLocalPlayer(RemotePlayerId id) const;
+        bool isNpcSnapshotFresh(RemotePlayerId id) const;
+        void setNpcAppliedCount(unsigned count);
+        unsigned npcAppliedCount() const;
         void setNpcBindingSummary(const NpcBindingSummary& summary);
         const NpcBindingSummary& npcBindingSummary() const;
         bool sendChat(std::string_view text);

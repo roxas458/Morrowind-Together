@@ -51,6 +51,7 @@ try {
                     if ($logA -notmatch 'MT_INTERACTION_CODEC_OK' -or $logB -notmatch 'MT_INTERACTION_CODEC_OK' -or $logA -notmatch 'MT_INTERACTION_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_INTERACTION_ROUNDTRIP_OK B') { throw 'Missing interaction validation marker' }
                     if ($logA -notmatch 'MT_NPC_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_NPC_ROUNDTRIP_OK B') { throw 'Missing NPC roundtrip validation marker' }
                     if ($logA -notmatch 'MT_NPC_BINDING_OK' -or $logB -notmatch 'MT_NPC_BINDING_OK') { throw 'Missing NPC identity binding validation marker' }
+                    if ($logA -notmatch 'MT_NPC_TRANSFORM_OK' -or $logB -notmatch 'MT_NPC_TRANSFORM_OK') { throw 'Missing NPC transform validation marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }

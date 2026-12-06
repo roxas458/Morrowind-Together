@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows native NPC integration validation
+name: Morrowind Together - Windows NPC position and rotation validation
 on:
   workflow_dispatch:
   push:
-    branches: [native-npc-integration-0.5.1]
+    branches: [npc-position-rotation-0.5.2]
 permissions:
   contents: read
 concurrency:
