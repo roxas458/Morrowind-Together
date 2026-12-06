@@ -91,6 +91,7 @@ namespace  mwmp
         void expireNpcAuthority(std::chrono::steady_clock::time_point now);
         struct NpcEntry { NpcBatch value; std::chrono::steady_clock::time_point received; };
         std::map<std::pair<RakNet::RakNetGUID, PlayerCell>, NpcEntry> previewNpcs;
+        std::map<RakNet::RakNetGUID, std::uint32_t> previewNpcSequences;
         struct ChatEntry { std::uint32_t sequence = 0; std::chrono::steady_clock::time_point received; };
         std::map<RakNet::RakNetGUID, ChatEntry> previewChat;
         struct StatisticsEntry { PlayerStatistics value; std::chrono::steady_clock::time_point received; };

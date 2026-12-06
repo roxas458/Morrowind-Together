@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeNpcTransform.hpp"
+#include <components/openmw-mp/NpcStability.hpp>
 #include <map>
 
 namespace mwmp
@@ -24,40 +25,38 @@ namespace mwmp
     template<class SourceLookup>
     void migrateNativeNpcs(MWBase::World& world, const MWWorld::Ptr& player,
         const std::map<PlayerCell, MWWorld::CellStore*>& cells, const NpcBatch& destination,
-        SourceLookup&& sourceLookup)
+        const NpcCellClaims& claims, SourceLookup&& sourceLookup)
     {
         if (destination.cell.kind != CellKind::Exterior) return;
         const auto dst = cells.find(destination.cell);
         if (dst == cells.end()) return;
+        struct Candidate { MWWorld::Ptr ptr; PlayerCell cell; unsigned count = 0; };
+        std::map<StaticNpcKey, Candidate> index;
+        for (const auto& [cell, store] : cells)
+            store->forEach([&](const MWWorld::Ptr& ptr) {
+                if (ptr == player || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
+                    || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0) return true;
+                const auto ref = ptr.getCellRef().getRefNum();
+                if (ref.hasContentFile() && ref.mIndex)
+                {
+                    auto& candidate = index[{ref.mContentFile, ref.mIndex}];
+                    if (++candidate.count == 1) { candidate.ptr = ptr; candidate.cell = cell; }
+                }
+                return true;
+            });
         for (const auto& actor : destination.actors)
         {
-            if (actor.contentFile < 0 || !npcPositionInCell(destination.cell, actor.position)) continue;
-            MWWorld::Ptr match;
-            const NpcBatch* source = nullptr;
-            unsigned matches = 0;
-            for (const auto& [cell, store] : cells)
-            {
-                store->forEach([&](const MWWorld::Ptr& ptr) {
-                    if (ptr == player || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
-                        || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0) return true;
-                    const auto ref = ptr.getCellRef().getRefNum();
-                    const auto base = ptr.getCellRef().getRefId();
-                    if (ref.mContentFile != actor.contentFile || ref.mIndex != actor.reference) return true;
-                    ++matches;
-                    if (cell != destination.cell && base.is<ESM::StringRefId>()
-                        && canonicalCellId(base.getRefIdString()) == canonicalCellId(actor.baseId))
-                    {
-                        const auto* batch = sourceLookup(cell);
-                        if (batch && canMigrateNpc(*batch, destination, actor))
-                        {
-                            match = ptr;
-                            source = batch;
-                        }
-                    }
-                    return true;
-                });
-            }
-            if (matches != 1 || match.isEmpty() || !source) continue;
+            if (actor.contentFile < 0 || claims.ambiguous(actor)
+                || !npcPositionInCell(destination.cell, actor.position)) continue;
+            const auto found = index.find(staticNpcKey(actor));
+            if (found == index.end() || found->second.count != 1
+                || found->second.cell == destination.cell) continue;
+            const auto match = found->second.ptr;
+            const auto base = match.getCellRef().getRefId();
+            if (!base.is<ESM::StringRefId>()
+                || canonicalCellId(base.getRefIdString()) != canonicalCellId(actor.baseId)) continue;
+            const auto* source = sourceLookup(found->second.cell);
+            if (!source || !canMigrateNpc(*source, destination, actor)) continue;
             // Native move preserves the existing static reference. No new object or cell load.
             auto moved = world.moveObject(match, dst->second,
                 osg::Vec3f(actor.position[0], actor.position[1], actor.position[2]), true);

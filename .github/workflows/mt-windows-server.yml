@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows NPC cell synchronization validation
+name: Morrowind Together - Windows NPC synchronization stability validation
 on:
   workflow_dispatch:
   push:
-    branches: [npc-cell-0.5.8]
+    branches: [npc-stability-0.5.9]
 permissions:
   contents: read
 concurrency:

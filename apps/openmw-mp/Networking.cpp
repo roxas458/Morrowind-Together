@@ -503,12 +503,15 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
             LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_CONFLICT");
             return;
         }
+    const auto watermark = previewNpcSequences.find(packet->guid);
+    if (watermark != previewNpcSequences.end() && value.sequence <= watermark->second) return;
     const auto key = std::make_pair(packet->guid, value.cell);
     const auto old = previewNpcs.find(key);
     if (old != previewNpcs.end() && (value.sequence <= old->second.value.sequence
         || now - old->second.received < std::chrono::milliseconds(200))) return;
     const bool acquired = old == previewNpcs.end();
     previewNpcs.insert_or_assign(key, NpcEntry{value, now});
+    previewNpcSequences.insert_or_assign(packet->guid, value.sequence);
     if (acquired) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_ACQUIRED");
     RakNet::BitStream out;
     if (!writeNpcBatch(out, packet->guid, value)) return;
@@ -519,6 +522,7 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
 void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
 {
     std::erase_if(previewNpcs, [&](const auto& entry) { return entry.first.first == guid; });
+    previewNpcSequences.erase(guid);
     previewChat.erase(guid);
     previewStatistics.erase(guid);
     previewInventories.erase(guid);

@@ -1229,12 +1229,15 @@ void OMW::Engine::go()
                         std::chrono::duration<float>(now - mtPreviousNpcBinding).count(), 0.01f, 0.25f);
                     const auto player = mWorld->getPlayerPtr();
                     const auto npcCells = mwmp::activeNpcCells(player, mWorld->getWorldScene());
+                    mwmp::NpcCellClaims claims;
+                    for (const auto& [key, batch] : mMtSession->npcSnapshots())
+                        if (npcCells.contains(batch.cell) && mMtSession->isNpcSnapshotFresh(key)) claims.add(batch);
                     for (const auto& [owner, batch] : mMtSession->npcSnapshots())
                     {
                         const auto store = npcCells.find(batch.cell);
                         if (mMtSession->isLocalPlayer(owner.first) || store == npcCells.end()
                             || !mMtSession->isNpcSnapshotFresh(owner)) continue;
-                        mwmp::migrateNativeNpcs(*mWorld, player, npcCells, batch, [&](const mwmp::PlayerCell& source) -> const mwmp::NpcBatch* {
+                        mwmp::migrateNativeNpcs(*mWorld, player, npcCells, batch, claims, [&](const mwmp::PlayerCell& source) -> const mwmp::NpcBatch* {
                             const mwmp::NpcOwnerCell key{owner.first, source};
                             const auto it = mMtSession->npcSnapshots().find(key);
                             return it != mMtSession->npcSnapshots().end() && mMtSession->isNpcSnapshotFresh(key)
@@ -1252,7 +1255,10 @@ void OMW::Engine::go()
                         if (batch.cell == cell && cell.kind == mwmp::CellKind::Interior)
                             mtNpcLifecycle.update(*mWorld, player, owner.first, batch, apply);
                         auto staticBatch = batch;
-                        std::erase_if(staticBatch.actors, [](const auto& actor) { return actor.contentFile == -1; });
+                        std::erase_if(staticBatch.actors, [&](const auto& actor) {
+                            if (claims.ambiguous(actor)) { ++summary.ambiguous; return true; }
+                            return actor.contentFile == -1;
+                        });
                         const auto bound = mwmp::bindNativeNpcs(player, store->second, staticBatch, apply);
                         summary.matched += bound.matched; summary.missing += bound.missing;
                         summary.mismatched += bound.mismatched; summary.ambiguous += bound.ambiguous;

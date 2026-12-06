@@ -4,6 +4,7 @@
 #include "NativeNpcStatistics.hpp"
 #include "NativeNpcCombat.hpp"
 #include <components/openmw-mp/NpcSnapshot.hpp>
+#include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
 #include "../mwbase/world.hpp"
 #include "../mwworld/refdata.hpp"
 #include "../mwworld/class.hpp"
@@ -20,27 +21,34 @@ namespace mwmp
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         bool truncated = false;
         const bool interior = !store->isExterior();
+        const auto cell = captureCell(*store->getCell());
         const bool visited = store->forEach([&](const MWWorld::Ptr& ptr) {
             if (ptr == player || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
                 || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0) return true;
             const auto ref = ptr.getCellRef().getRefNum();
             const auto id = ptr.getCellRef().getRefId();
-            if (!ref.mIndex || !id.is<ESM::StringRefId>()) return true;
+            if (!ref.mIndex || !id.is<ESM::StringRefId>()) { truncated = true; return true; }
             if (!ref.hasContentFile() && (!interior || ref.mContentFile != -1
                 || !ptr.getClass().getScript(ptr).empty())) return true;
             const auto base = id.getRefIdString();
             if (base.empty() || base.size() > 128 || ref.mContentFile >= 1000
-                || !ids.emplace(ref.mContentFile, ref.mIndex).second) return true;
+                || !ids.emplace(ref.mContentFile, ref.mIndex).second) { truncated = true; return true; }
             const auto& pos = ptr.getRefData().getPosition();
             const auto motion = captureMotion(world.getAnimation(ptr));
             NpcState actor{ref.mContentFile, ref.mIndex, std::string(base),
                 {pos.pos[0], pos.pos[1], pos.pos[2]}, {pos.rot[0], pos.rot[1], pos.rot[2]},
                 motion.group, motion.speed, captureNpcStatistics(ptr), captureNpcCombat(ptr, world.getAnimation(ptr))};
-            for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return true;
-            for (float f : actor.rotation) if (!std::isfinite(f) || std::abs(f) > 1000.f) return true;
+            if (!validNpcState(actor) || !npcPositionInCell(cell, actor.position))
+            {
+                truncated = true;
+                return true;
+            }
             if (actors.size() < maxNpcStates) actors.push_back(std::move(actor));
             else truncated = true;
             return true;
+        });
+        std::sort(actors.begin(), actors.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.contentFile, a.reference) < std::tie(b.contentFile, b.reference);
         });
         complete = visited && !truncated;
         return actors;

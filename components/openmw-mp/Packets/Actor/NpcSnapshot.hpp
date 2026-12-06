@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/NpcSnapshot.hpp>
+#include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcStatistics.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcCombat.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
@@ -25,7 +26,8 @@ namespace mwmp
             || value.actors.size() > maxNpcStates) return false;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         for (const auto& actor : value.actors)
-            if (!validNpcState(actor) || (actor.contentFile == -1 && value.cell.kind != CellKind::Interior)
+            if (!validNpcState(actor) || !npcPositionInCell(value.cell, actor.position)
+                || (actor.contentFile == -1 && value.cell.kind != CellKind::Interior)
                 || !ids.emplace(actor.contentFile, actor.reference).second) return false;
         return true;
     }

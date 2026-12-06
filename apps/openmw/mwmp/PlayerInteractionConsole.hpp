@@ -34,7 +34,9 @@ namespace mwmp
                 + ", missing: " + std::to_string(status.missing)
                 + ", wrong base: " + std::to_string(status.mismatched)
                 + ", ambiguous: " + std::to_string(status.ambiguous)
-                + ", transforms applied: " + std::to_string(session.npcAppliedCount()));
+                + ", transforms applied: " + std::to_string(session.npcAppliedCount())
+                + ", expired batches: " + std::to_string(session.npcExpiredCount())
+                + ", unchanged sends skipped: " + std::to_string(session.npcSuppressedCount()));
         }
         else if (command == "/mt npcs")
         {

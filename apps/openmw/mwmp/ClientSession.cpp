@@ -6,6 +6,7 @@
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/NpcLifecycle.hpp>
+#include <components/openmw-mp/NpcStability.hpp>
 #include <set>
 #include <limits>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
@@ -76,7 +77,9 @@ struct mwmp::ClientSession::Impl
     PlayerCell publishedCell;
     std::map<NpcOwnerCell, NpcBatch> npcs;
     NpcBindingSummary npcBinding;
-    unsigned npcApplied = 0;
+    unsigned npcApplied = 0, npcExpired = 0, npcSuppressed = 0;
+    struct SentNpc { NpcBatch value; std::chrono::steady_clock::time_point sent; };
+    std::map<PlayerCell, SentNpc> npcSent;
     std::map<NpcOwnerCell, std::chrono::steady_clock::time_point> npcReceived;
     void pruneNpcOwner(RemotePlayerId owner, const PlayerCell& center)
     {
@@ -128,6 +131,8 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcs.clear();
     mImpl->npcBinding = {};
     mImpl->npcApplied = 0;
+    mImpl->npcExpired = mImpl->npcSuppressed = 0;
+    mImpl->npcSent.clear();
     mImpl->npcReceived.clear();
     mImpl->inventories.clear();
     mImpl->sentInventory = {};
@@ -278,6 +283,7 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
     if (cell != mImpl->publishedCell)
     {
         mImpl->pruneNpcOwner(mImpl->peer->GetMyGUID().g, cell);
+        std::erase_if(mImpl->npcSent, [&](const auto& entry) { return !npcCellInScope(cell, entry.first); });
         mImpl->publishedCell = cell;
     }
     return true;
@@ -288,10 +294,22 @@ bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<
     if (!isConnected() || !mImpl->sequence || !npcCellInScope(mImpl->publishedCell, cell)
         || mImpl->npcSequence == std::numeric_limits<std::uint32_t>::max()) return false;
     NpcBatch value{mImpl->npcSequence + 1, cell, actors, complete};
+    if (!validNpcBatch(value)) return false;
+    const auto now = std::chrono::steady_clock::now();
+    const auto last = mImpl->npcSent.find(cell);
+    // Only skip unchanged updates while the server has echoed our current lease.
+    const NpcOwnerCell key{mImpl->peer->GetMyGUID().g, cell};
+    if (last != mImpl->npcSent.end() && isNpcSnapshotFresh(key)
+        && !npcBatchDue(last->second.value, value, last->second.sent, now))
+    {
+        ++mImpl->npcSuppressed;
+        return true;
+    }
     RakNet::BitStream out;
     if (!writeNpcBatch(out, mImpl->peer->GetMyGUID(), value)
         || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
     mImpl->npcSequence = value.sequence;
+    mImpl->npcSent.insert_or_assign(cell, Impl::SentNpc{std::move(value), now});
     return true;
 }
 
@@ -328,6 +346,9 @@ unsigned mwmp::ClientSession::npcAppliedCount() const
 {
     return mImpl->npcApplied;
 }
+
+unsigned mwmp::ClientSession::npcExpiredCount() const { return mImpl->npcExpired; }
+unsigned mwmp::ClientSession::npcSuppressedCount() const { return mImpl->npcSuppressed; }
 
 void mwmp::ClientSession::setNpcBindingSummary(const NpcBindingSummary& summary)
 {
@@ -583,6 +604,7 @@ bool mwmp::ClientSession::poll()
             mImpl->remote.insert_or_assign(guid.g, std::move(value));
         }
     }
+    mImpl->npcExpired += expireNpcCache(mImpl->npcs, mImpl->npcReceived, std::chrono::steady_clock::now());
     if (mImpl->peer->GetConnectionState(mImpl->server) != RakNet::IS_CONNECTED)
     {
         mImpl->connected = false;
@@ -1018,8 +1040,41 @@ namespace
         return !canMigrateNpc(source, destination, actor);
     }
 
+    bool npcStabilityTest()
+    {
+        using namespace mwmp;
+        using namespace std::chrono;
+        const auto now = steady_clock::time_point{} + seconds(10);
+        const auto a = PlayerCell::exterior("sys::default", 0, 0);
+        const auto b = PlayerCell::exterior("sys::default", 1, 0);
+        NpcState actor{0, 42, "fixture", {10.f, 20.f, 30.f}};
+        NpcBatch first{1, a, {actor}, true};
+        auto next = first; next.sequence = 2;
+        if (npcBatchDue(first, next, now, now + milliseconds(500))
+            || !npcBatchDue(first, next, now, now + milliseconds(1000))) return false;
+        next.complete = false;
+        if (!npcBatchDue(first, next, now, now + milliseconds(100))) return false;
+        next = first; next.actors[0].position[0] += 1.f;
+        if (!npcBatchDue(first, next, now, now + milliseconds(100))) return false;
+        NpcCellClaims claims; claims.add(first);
+        if (claims.ambiguous(actor)) return false;
+        actor.position[0] = 8200.f;
+        NpcBatch other{3, b, {actor}, true};
+        claims.add(other);
+        if (!claims.ambiguous(actor)) return false;
+        if (!validNpcBatch(other)) return false;
+        other.actors[0].position[0] = 0.f;
+        if (validNpcBatch(other)) return false;
+        std::map<int, NpcBatch> values{{1, first}, {2, first}, {3, first}};
+        std::map<int, steady_clock::time_point> times{{1, now}, {2, now - seconds(2)}};
+        return expireNpcCache(values, times, now) == 2 && values.size() == 1
+            && values.contains(1) && times.size() == 1;
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!npcStabilityTest()) return 54;
+        std::cout << "MT_NPC_STABILITY_OK" << std::endl;
         if (!npcCellScopeTest()) return 53;
         std::cout << "MT_NPC_CELL_SCOPE_OK" << std::endl;
         if (!npcCombatTest()) return 52;
@@ -1054,7 +1109,7 @@ namespace
         bool chatSent = false, ownChat = false, peerChat = false;
         bool npcSent = false, npcSeen = false, npcRunSent = false, npcRunSeen = false;
         bool conflictSent = false, handoffSeen = false, reclaimSeen = false;
-        bool neighborSent = false, multiCellSeen = false;
+        bool neighborSent = false, multiCellSeen = false, suppressionSeen = false;
         const auto npcExterior = mwmp::PlayerCell::exterior("sys::default", -2, 5);
         const auto npcNeighbor = mwmp::PlayerCell::exterior("sys::default", -1, 5);
         auto handoffAt = deadline;
@@ -1136,6 +1191,11 @@ namespace
                 {
                     neighborSent = session.publishNpcs(npcExterior, {}, true)
                         && session.publishNpcs(npcNeighbor, {}, true);
+                }
+                if (first && stage == 1 && neighborSent && !suppressionSeen)
+                {
+                    session.publishNpcs(npcExterior, {}, true);
+                    suppressionSeen = session.npcSuppressedCount() > 0;
                 }
                 if (first && stage == 2 && !npcSent)
                     npcSent = session.publishNpcs(cell, {npc});
@@ -1263,10 +1323,12 @@ namespace
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
             if (!first && seen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
+                && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_NPC_CACHE_EXPIRY_OK B" << std::endl;
                 std::cout << "MT_NPC_MULTICELL_OK B" << std::endl;
                 std::cout << "MT_NPC_AUTHORITY_HANDOFF_OK B" << std::endl;
                 std::cout << "MT_NPC_ROUNDTRIP_OK B" << std::endl;
@@ -1277,10 +1339,11 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && multiCellSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (first && seen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_NPC_TRAFFIC_SUPPRESSION_OK A" << std::endl;
                 std::cout << "MT_NPC_MULTICELL_OK A" << std::endl;
                 std::cout << "MT_NPC_AUTHORITY_RECLAIM_OK A" << std::endl;
                 std::cout << "MT_NPC_ROUNDTRIP_OK A" << std::endl;

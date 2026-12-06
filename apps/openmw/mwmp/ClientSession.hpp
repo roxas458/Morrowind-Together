@@ -47,6 +47,8 @@ namespace mwmp
         bool hasRemoteNpcAuthority(const PlayerCell& cell) const;
         void setNpcAppliedCount(unsigned count);
         unsigned npcAppliedCount() const;
+        unsigned npcExpiredCount() const;
+        unsigned npcSuppressedCount() const;
         void setNpcBindingSummary(const NpcBindingSummary& summary);
         const NpcBindingSummary& npcBindingSummary() const;
         bool sendChat(std::string_view text);

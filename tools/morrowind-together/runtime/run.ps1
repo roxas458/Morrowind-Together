@@ -58,6 +58,7 @@ try {
                     if ($logA -notmatch 'MT_NPC_STATISTICS_OK' -or $logB -notmatch 'MT_NPC_STATISTICS_OK') { throw 'Missing NPC statistics validation marker' }
                     if ($logA -notmatch 'MT_NPC_COMBAT_OK' -or $logB -notmatch 'MT_NPC_COMBAT_OK') { throw 'Missing NPC combat validation marker' }
                     if ($logA -notmatch 'MT_NPC_CELL_SCOPE_OK' -or $logB -notmatch 'MT_NPC_CELL_SCOPE_OK' -or $logA -notmatch 'MT_NPC_MULTICELL_OK A' -or $logB -notmatch 'MT_NPC_MULTICELL_OK B') { throw 'Missing NPC multicell validation marker' }
+                    if ($logA -notmatch 'MT_NPC_STABILITY_OK' -or $logB -notmatch 'MT_NPC_STABILITY_OK' -or $logA -notmatch 'MT_NPC_TRAFFIC_SUPPRESSION_OK A' -or $logB -notmatch 'MT_NPC_CACHE_EXPIRY_OK B') { throw 'Missing NPC stability marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
