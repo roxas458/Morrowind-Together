@@ -1100,7 +1100,19 @@ void OMW::Engine::go()
     auto mtPreviousFrame = mtNextSnapshot;
     bool mtSawSpawn = false, mtSawMove = false, mtSawRemove = false, mtSawNative = false, mtSawAnimation = false, mtSawEquipmentAdd = false, mtSawEquipmentRemove = false;
     mwmp::PlayerAppearance mtEquipmentFixture;
-    if (mMtRemoteValidation) mtEquipmentFixture = mwmp::captureEquipmentFixture(mWorld->getPlayerPtr());
+    if (mMtRemoteValidation)
+    {
+        try
+        {
+            mtEquipmentFixture = mwmp::captureEquipmentFixture(mWorld->getPlayerPtr());
+            Log(Debug::Info) << "MT_EQUIPMENT_FIXTURE_READY";
+        }
+        catch (const std::exception& ex)
+        {
+            Log(Debug::Error) << "MT_EQUIPMENT_FIXTURE_ERROR: " << ex.what();
+            throw;
+        }
+    }
     unsigned int mtFixtureSequence = 0;
  #endif
     while (!mViewer->done() && !mStateManager->hasQuitRequest())

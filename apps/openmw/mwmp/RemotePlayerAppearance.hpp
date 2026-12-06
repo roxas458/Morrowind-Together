@@ -53,33 +53,20 @@ namespace mwmp
         return result;
     }
 
-    // CI only: choose a real body-slot record from the loaded fixture rather than inventing an ID.
+    // CI-only deterministic plugin record, loaded through the normal ESM reader.
     inline PlayerAppearance captureEquipmentFixture(const MWWorld::Ptr& player)
     {
         auto result = captureAppearance(player);
         result.equipment.fill({});
         const auto& store = *MWBase::Environment::get().getESMStore();
-        const auto choose = [&](const auto& records) {
-            for (const auto& record : records)
-            {
-                if (record.mId.empty() || record.mId.toString().size() > 128) continue;
-                try
-                {
-                    MWWorld::ManualRef item(store, record.mId);
-                    const auto slots = item.getPtr().getClass().getEquipmentSlots(item.getPtr());
-                    for (int slot : slots.first)
-                    {
-                        if (slot < 0 || slot > MWWorld::InventoryStore::Slot_Belt) continue;
-                        result.equipment[slot] = record.mId.toString();
-                        return true;
-                    }
-                }
-                catch (const std::exception&) {}
-            }
-            return false;
-        };
-        if (!choose(store.get<ESM::Clothing>()) && !choose(store.get<ESM::Armor>()))
-            throw std::runtime_error("No clothing or armor record in graphical equipment fixture");
+        const auto id = ESM::RefId::stringRefId("mt_ci_equipment_shirt");
+        if (result.race.empty() || !store.get<ESM::Clothing>().search(id))
+            throw std::runtime_error("Missing player race or mt_equipment_fixture.esp shirt");
+        MWWorld::ManualRef item(store, id);
+        const auto slots = item.getPtr().getClass().getEquipmentSlots(item.getPtr());
+        if (std::find(slots.first.begin(), slots.first.end(), MWWorld::InventoryStore::Slot_Shirt) == slots.first.end())
+            throw std::runtime_error("Generated clothing record cannot occupy shirt slot");
+        result.equipment[MWWorld::InventoryStore::Slot_Shirt] = id.toString();
         return result;
     }
 

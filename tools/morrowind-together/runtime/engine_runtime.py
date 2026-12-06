@@ -9,8 +9,27 @@ import re
 from pathlib import Path
 import shutil
 import subprocess
+import struct
 import time
 import zlib
+
+def write_equipment_fixture(path):
+    # Standard TES3 v1.3 plugin: one script-free shirt record with no external assets.
+    # This tests the real equipped-slot and model lifecycle, not mesh appearance.
+    def sub(tag, payload):
+        return struct.pack("<4sI", tag, len(payload)) + payload
+
+    def record(tag, payload):
+        return struct.pack("<4sIII", tag, len(payload), 0, 0) + payload
+
+    header = struct.pack("<fi32s256si", 1.3, 0, b"Morrowind Together CI",
+                         b"Generated cosmetic slot test; no commercial assets", 1)
+    shirt = (sub(b"NAME", b"mt_ci_equipment_shirt\x00")
+             + sub(b"MODL", b"\x00")
+             + sub(b"FNAM", b"MT CI test shirt\x00")
+             + sub(b"CTDT", struct.pack("<ifHH", 2, 1.0, 1, 0)))
+    path.write_bytes(record(b"TES3", sub(b"HEDR", header)) + record(b"CLOT", shirt))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -40,7 +59,10 @@ def main():
         "the_hub/data/the_hub.omwaddon",
         "integration_tests/data/mwscript.omwaddon",
     )]
-    data_dirs = [p.parent for p in content] + [suite / "example_static_props/data"]
+    fixture = userdata / "data" / "mt_equipment_fixture.esp"
+    write_equipment_fixture(fixture)
+    content.append(fixture)
+    data_dirs = [p.parent for p in content[:-1]] + [suite / "example_static_props/data"]
     for p in content:
         if not p.is_file():
             raise RuntimeError(f"Missing example-suite content: {p}")
@@ -135,6 +157,8 @@ end
                         if peer.poll() is not None and peer.returncode != 0:
                             raise RuntimeError(f"Render peer failed: {peer.returncode}")
                         logs = read(client_log) + "\n" + read(config / "openmw.log")
+                        if "MT_EQUIPMENT_FIXTURE_ERROR" in logs:
+                            raise RuntimeError("Engine failed preparing the required equipment fixture")
                         if re.search(r"OpenGL Renderer:\s*GDI Generic", logs, re.I):
                             raise RuntimeError("Graphics environment is using Microsoft GDI Generic instead of a suitable OpenGL implementation")
                         if re.search(r"OpenGL Version:\s*1\.", logs):
@@ -172,7 +196,7 @@ end
                            "MT_ENGINE_FRAMES_OK ", "MT_ENGINE_SESSION_CLOSED",
                            "MT_REMOTE_AVATAR_SPAWN", "MT_REMOTE_AVATAR_MOVE", "MT_REMOTE_AVATAR_REMOVE",
                            "MT_REMOTE_NATIVE_APPEARANCE", "MT_REMOTE_ANIMATION_ADVANCED",
-                           "MT_REMOTE_EQUIPMENT_ADDED", "MT_REMOTE_EQUIPMENT_REMOVED"):
+                           "MT_EQUIPMENT_FIXTURE_READY", "MT_REMOTE_EQUIPMENT_ADDED", "MT_REMOTE_EQUIPMENT_REMOVED"):
                 if marker not in logs:
                     raise RuntimeError(f"Missing engine marker: {marker}")
             if not any(int(n) >= 60 for n in re.findall(r"MT_ENGINE_FRAMES_OK (\d+)", logs)):
