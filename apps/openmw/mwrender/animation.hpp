@@ -118,6 +118,7 @@ namespace MWRender
         };
 
         void setTextKeyListener(TextKeyListener* listener);
+        void setRemoteRenderOnly(bool value) { mRemoteRenderOnly = value; }
 
         virtual bool updateCarriedLeftVisible(const int weaptype) const { return false; }
 
@@ -219,6 +220,7 @@ namespace MWRender
 
         osg::Vec3f mAccumulate;
 
+        bool mRemoteRenderOnly = false;
         TextKeyListener* mTextKeyListener;
 
         osg::ref_ptr<RotateController> mHeadController;

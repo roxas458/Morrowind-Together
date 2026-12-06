@@ -19,7 +19,7 @@ namespace mwmp
     class RemotePlayerView
     {
     public:
-        struct Changes { unsigned spawned = 0, moved = 0, removed = 0, nativeAppearance = 0; };
+        struct Changes { unsigned spawned = 0, moved = 0, removed = 0, nativeAppearance = 0, animated = 0; };
 
         explicit RemotePlayerView(osg::Group& scene, Resource::ResourceSystem& resources)
             : mScene(&scene), mRoot(new osg::Group), mResources(resources)
@@ -73,6 +73,7 @@ namespace mwmp
                 auto& entry = it->second;
                 if (entry.appearance != state.appearance && applyAppearance(entry, state.appearance))
                     ++changes.nativeAppearance;
+                if (entry.native && entry.native->updateMotion(state.motion, dt)) ++changes.animated;
                 const auto before = entry.node->getPosition();
                 const auto delta = target - before;
                 if (delta.length2() > 1024.0 * 1024.0)

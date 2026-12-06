@@ -171,10 +171,10 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
 }
 
 bool mwmp::ClientSession::publishSnapshot(const std::string& cell, const std::array<float, 3>& position,
-                                          const std::array<float, 3>& rotation, const PlayerAppearance& appearance)
+                                          const std::array<float, 3>& rotation, const PlayerAppearance& appearance, const PlayerMotion& motion)
 {
     if (!mImpl->connected || !mImpl->peer || mImpl->sequence == std::numeric_limits<std::uint32_t>::max()) return false;
-    PlayerSnapshot value{mImpl->sequence + 1, cell, position, rotation, appearance};
+    PlayerSnapshot value{mImpl->sequence + 1, cell, position, rotation, appearance, motion};
     RakNet::BitStream out;
     if (!writeSnapshot(out, mImpl->peer->GetMyGUID(), value)) return false;
     if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
@@ -254,6 +254,7 @@ namespace
         bool seen = false;
         unsigned sent = 0;
         mwmp::PlayerAppearance appearance;
+        mwmp::PlayerMotion motion;
         while (std::chrono::steady_clock::now() < deadline)
         {
             if (!session.poll()) return 32;
@@ -261,8 +262,11 @@ namespace
             if (now >= next)
             {
                 ++sent;
+                if (seen)
+                    motion.group = now - seenAt < std::chrono::seconds(2) ? mwmp::MotionGroup::Idle : mwmp::MotionGroup::WalkForward;
+                motion.headYaw = 0.15f;
                 if (!session.publishSnapshot("MT-render-validation", {100.f + static_cast<float>(sent), 20.f, 0.f},
-                                             {0.f, 0.f, 1.f}, appearance)) return 33;
+                                             {0.f, 0.f, 1.f}, appearance, motion)) return 33;
                 next = now + std::chrono::milliseconds(100);
             }
             for (const auto& [id, state] : session.remoteSnapshots())
@@ -303,6 +307,14 @@ namespace
         appearance.hair = first ? "MT-hair-a" : "MT-hair-b";
         appearance.male = first;
         appearance.equipment[8] = first ? "MT-shirt-a" : "MT-shirt-b";
+        mwmp::PlayerMotion motion;
+        motion.group = first ? mwmp::MotionGroup::RunForward : mwmp::MotionGroup::SneakLeft;
+        motion.speed = first ? 1.25f : 0.75f;
+        motion.headYaw = first ? 0.25f : -0.5f;
+        motion.headPitch = 0.125f;
+        motion.upperBodyYaw = 0.25f;
+        motion.legsYaw = -0.25f;
+        motion.bodyPitch = 0.125f;
         while (std::chrono::steady_clock::now() < deadline)
         {
             if (!session.poll()) return 21;
@@ -311,7 +323,7 @@ namespace
             {
                 ++sent;
                 if (!session.publishSnapshot("MT-probe-cell", {local + static_cast<float>(sent), 20.f, 30.f},
-                                             {0.f, 0.f, 1.f}, appearance)) return 22;
+                                             {0.f, 0.f, 1.f}, appearance, motion)) return 22;
                 next = now + std::chrono::milliseconds(100);
             }
             const auto& remote = session.remoteSnapshots();
@@ -324,7 +336,12 @@ namespace
                     && value.appearance.head == (first ? "MT-head-b" : "MT-head-a")
                     && value.appearance.hair == (first ? "MT-hair-b" : "MT-hair-a")
                     && value.appearance.male != first
-                    && value.appearance.equipment[8] == (first ? "MT-shirt-b" : "MT-shirt-a") && !seen)
+                    && value.appearance.equipment[8] == (first ? "MT-shirt-b" : "MT-shirt-a")
+                    && value.motion.group == (first ? mwmp::MotionGroup::SneakLeft : mwmp::MotionGroup::RunForward)
+                    && value.motion.speed == (first ? 0.75f : 1.25f)
+                    && value.motion.headYaw == (first ? -0.5f : 0.25f)
+                    && value.motion.headPitch == 0.125f && value.motion.upperBodyYaw == 0.25f
+                    && value.motion.legsYaw == -0.25f && value.motion.bodyPitch == 0.125f && !seen)
                 {
                     seen = true;
                     seenAt = now;

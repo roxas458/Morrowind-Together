@@ -2000,6 +2000,7 @@ namespace MWRender
 
     void Animation::animationEnded(AnimState& state) const
     {
+        if (mRemoteRenderOnly) return;
         MWBase::Environment::get().getLuaManager()->animationEnded(
             mPtr, state.mGroupname, state.getTime(), state.getCompletion(), state.mStartKey, state.mStopKey);
     }

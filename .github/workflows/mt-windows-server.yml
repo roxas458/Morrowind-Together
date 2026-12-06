@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows player appearance validation
+name: Morrowind Together - Windows player animation validation
 on:
   workflow_dispatch:
   push:
-    branches: [player-appearance-0.4.2]
+    branches: [player-animations-0.4.3]
 permissions:
   contents: read
 concurrency:

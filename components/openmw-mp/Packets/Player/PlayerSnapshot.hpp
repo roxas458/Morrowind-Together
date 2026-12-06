@@ -46,6 +46,16 @@ namespace mwmp
         return true;
     }
 
+    inline bool validMotion(const PlayerMotion& value)
+    {
+        if (static_cast<unsigned>(value.group) >= motionNames.size()
+            || !std::isfinite(value.speed) || value.speed < 0.1f || value.speed > 4.f)
+            return false;
+        for (float angle : {value.headYaw, value.headPitch, value.upperBodyYaw, value.legsYaw, value.bodyPitch})
+            if (!std::isfinite(angle) || std::abs(angle) > 3.142f) return false;
+        return true;
+    }
+
     inline bool validSnapshot(const PlayerSnapshot& value)
     {
         if (!value.sequence || value.cell.empty() || value.cell.size() > 256
@@ -54,7 +64,7 @@ namespace mwmp
             if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;
         for (float f : value.rotation)
             if (!std::isfinite(f) || std::abs(f) > 1000.f) return false;
-        return validAppearance(value.appearance);
+        return validAppearance(value.appearance) && validMotion(value.motion);
     }
 
     inline bool writeSnapshot(RakNet::BitStream& out, RakNet::RakNetGUID guid, const PlayerSnapshot& value)
@@ -73,6 +83,11 @@ namespace mwmp
         writeAppearanceId(out, appearance.head);
         writeAppearanceId(out, appearance.hair);
         for (const auto& id : appearance.equipment) writeAppearanceId(out, id);
+        const auto& motion = value.motion;
+        out.Write(static_cast<std::uint8_t>(motion.group));
+        out.Write(motion.speed);
+        out.Write(motion.headYaw); out.Write(motion.headPitch);
+        out.Write(motion.upperBodyYaw); out.Write(motion.legsYaw); out.Write(motion.bodyPitch);
         return true;
     }
 
@@ -96,6 +111,11 @@ namespace mwmp
             || !readAppearanceId(in, appearance.head) || !readAppearanceId(in, appearance.hair)) return false;
         appearance.male = male != 0;
         for (auto& id : appearance.equipment) if (!readAppearanceId(in, id)) return false;
+        auto& motion = value.motion;
+        std::uint8_t group{};
+        if (!in.Read(group) || !in.Read(motion.speed) || !in.Read(motion.headYaw) || !in.Read(motion.headPitch)
+            || !in.Read(motion.upperBodyYaw) || !in.Read(motion.legsYaw) || !in.Read(motion.bodyPitch)) return false;
+        motion.group = static_cast<MotionGroup>(group);
         if (in.GetNumberOfUnreadBits() != 0 || !validSnapshot(value)) return false;
         result = std::move(value);
         return true;

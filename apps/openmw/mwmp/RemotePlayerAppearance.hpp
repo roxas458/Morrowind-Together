@@ -14,6 +14,9 @@
 #include "../mwrender/npcanimation.hpp"
 #include <osg/PositionAttitudeTransform>
 #include <memory>
+#include <limits>
+#include <algorithm>
+#include <cmath>
 
 namespace mwmp
 {
@@ -43,6 +46,8 @@ namespace mwmp
         ESM::NPC mBase;
         MWWorld::LiveCellRef<ESM::NPC> mRef;
         osg::ref_ptr<MWRender::NpcAnimation> mAnimation;
+        std::string mMotionGroup;
+        MotionGroup mRequestedMotion = MotionGroup::Count;
 
         static ESM::NPC resolve(const PlayerAppearance& appearance)
         {
@@ -99,11 +104,60 @@ namespace mwmp
             mAnimation = new MWRender::NpcAnimation(ptr, &node, &resources, true);
             if (!mAnimation->getObjectRoot() || mAnimation->getObjectRoot()->getNumChildren() == 0)
                 throw std::runtime_error("Remote NPC has no model");
+            mAnimation->setRemoteRenderOnly(true);
+            mAnimation->setAccumulation(osg::Vec3f(1.f, 1.f, 1.f));
             mAnimation->runAnimation(0.f);
             const auto& race = store.get<ESM::Race>().find(mBase.mRace)->mData;
             const float height = appearance.male ? race.mMaleHeight : race.mFemaleHeight;
             const float weight = appearance.male ? race.mMaleWeight : race.mFemaleWeight;
             node.setScale(osg::Vec3d(weight, weight, height));
+        }
+
+        // Returns whether a real animation clock advanced, not merely a requested group.
+        bool updateMotion(const PlayerMotion& motion, float dt)
+        {
+            const auto index = static_cast<unsigned>(motion.group);
+            if (index >= motionNames.size()) return false;
+            if (motion.group != mRequestedMotion)
+            {
+                mRequestedMotion = motion.group;
+                const auto desired = motionNames[index];
+                std::string next;
+                if (mAnimation->hasAnimation(desired)) next = desired;
+                else if (desired.starts_with("run"))
+                {
+                    const auto walk = std::string("walk") + std::string(desired.substr(3));
+                    if (mAnimation->hasAnimation(walk)) next = walk;
+                }
+                else if (desired.starts_with("swimrun"))
+                {
+                    const auto walk = std::string("swimwalk") + std::string(desired.substr(7));
+                    if (mAnimation->hasAnimation(walk)) next = walk;
+                }
+                if (next.empty() && mAnimation->hasAnimation("idle")) next = "idle";
+                if (next != mMotionGroup)
+                {
+                    if (!mMotionGroup.empty()) mAnimation->disable(mMotionGroup);
+                    mMotionGroup = std::move(next);
+                    if (!mMotionGroup.empty())
+                        mAnimation->play(mMotionGroup, 1, MWRender::BlendMask_All, false, motion.speed,
+                                         "start", "stop", 0.f, std::numeric_limits<std::uint32_t>::max(), true);
+                }
+            }
+            if (!mMotionGroup.empty())
+                mAnimation->adjustSpeedMult(mMotionGroup, motion.speed);
+            const float alpha = 1.f - std::exp(-12.f * std::clamp(dt, 0.f, 0.2f));
+            const auto smooth = [alpha](float previous, float target) { return previous + (target - previous) * alpha; };
+            mAnimation->setHeadYaw(smooth(mAnimation->getHeadYaw(), motion.headYaw));
+            mAnimation->setHeadPitch(smooth(mAnimation->getHeadPitch(), motion.headPitch));
+            mAnimation->setUpperBodyYawRadians(smooth(mAnimation->getUpperBodyYawRadians(), motion.upperBodyYaw));
+            mAnimation->setLegsYawRadians(smooth(mAnimation->getLegsYawRadians(), motion.legsYaw));
+            mAnimation->setBodyPitchRadians(smooth(mAnimation->getBodyPitchRadians(), motion.bodyPitch));
+            float before = 0.f, after = 0.f;
+            const bool active = !mMotionGroup.empty() && mAnimation->getInfo(mMotionGroup, &before);
+            // The returned root movement is deliberately ignored; network transforms own translation.
+            mAnimation->runAnimation(std::clamp(dt, 0.f, 0.2f));
+            return active && mAnimation->getInfo(mMotionGroup, &after) && std::abs(after - before) > 0.00001f;
         }
     };
 }
