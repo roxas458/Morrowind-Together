@@ -25,7 +25,7 @@ namespace mwmp
         ClientSession& operator=(const ClientSession&) = delete;
         int connect(unsigned short port, const ClientManifest& manifest, const std::string& name);
         bool poll();
-        bool publishSnapshot(const std::string& cell, const std::array<float, 3>& position,
+        bool publishSnapshot(const PlayerCell& cell, const std::array<float, 3>& position,
                              const std::array<float, 3>& rotation, const PlayerAppearance& appearance = {}, const PlayerMotion& motion = {});
         bool publishStatistics(const StatisticsValues& values);
         const PlayerStatistics& acknowledgedStatistics() const;

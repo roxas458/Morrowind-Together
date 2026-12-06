@@ -4,6 +4,7 @@
 #include "mwmp/PlayerMotionCapture.hpp"
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
+#include "mwmp/PlayerCellCapture.hpp"
 #endif
 #include "engine.hpp"
 
@@ -1104,6 +1105,11 @@ void OMW::Engine::go()
     bool mtInventoryWarning = false;
     auto mtNextStatistics = mtNextSnapshot;
     bool mtStatisticsWarning = false;
+    bool mtPublishedLocation = false;
+    mwmp::PlayerCell mtLastPublishedCell;
+    bool mtFixtureExterior = false;
+    bool mtSawInteriorHide = false, mtSawInteriorReturn = false, mtSawExterior = false,
+         mtSawExteriorHide = false, mtSawExteriorReturn = false;
     bool mtSawSpawn = false, mtSawMove = false, mtSawRemove = false, mtSawNative = false, mtSawAnimation = false, mtSawEquipmentAdd = false, mtSawEquipmentRemove = false;
     mwmp::PlayerAppearance mtEquipmentFixture;
     if (mMtRemoteValidation)
@@ -1136,14 +1142,21 @@ void OMW::Engine::go()
             const auto now = std::chrono::steady_clock::now();
             const auto elapsed = std::chrono::duration<float>(now - mtPreviousFrame).count();
             mtPreviousFrame = now;
-            std::string cell;
+            mwmp::CellVisibility visibility;
             std::array<float, 3> position{}, rotation{};
             bool haveLocal = false;
             mwmp::PlayerAppearance appearance;
             mwmp::PlayerMotion motion;
             if (mMtRemoteValidation)
             {
-                cell = "MT-render-validation";
+                for (const auto& [id, remote] : mMtSession->remoteSnapshots())
+                    if (remote.cell.kind == mwmp::CellKind::Exterior) mtFixtureExterior = true;
+                if (mtFixtureExterior)
+                {
+                    visibility.local = mwmp::PlayerCell::exterior("sys::default", 0, 0);
+                    visibility.activeExteriors.push_back(mwmp::PlayerCell::exterior("sys::default", 1, 0));
+                }
+                else visibility.local = mwmp::PlayerCell::interior("MT-render-validation");
                 position = {static_cast<float>(mtFixtureSequence), 0.f, 0.f};
                 appearance = mtEquipmentFixture;
                 haveLocal = true;
@@ -1154,20 +1167,27 @@ void OMW::Engine::go()
                 if (!player.isEmpty() && player.isInCell())
                 {
                     const auto& pos = player.getRefData().getPosition();
-                    cell = player.getCell()->getCell()->getId().toString();
+                    visibility = mwmp::captureVisibility(player, mWorld->getWorldScene());
                     position = {pos.pos[0], pos.pos[1], pos.pos[2]};
                     rotation = {pos.rot[0], pos.rot[1], pos.rot[2]};
                     const auto* animation = mWorld->getAnimation(player);
                     appearance = mwmp::captureAppearance(player, animation);
                     motion = mwmp::captureMotion(animation);
-                    haveLocal = true;
+                    haveLocal = visibility.local.kind != mwmp::CellKind::Unavailable;
                 }
             }
-            if (haveLocal && now >= mtNextSnapshot)
+            const auto& cell = visibility.local;
+            if ((haveLocal || (mtPublishedLocation && mtLastPublishedCell.kind != mwmp::CellKind::Unavailable))
+                && (now >= mtNextSnapshot || cell != mtLastPublishedCell))
             {
                 if (!mMtSession->publishSnapshot(cell, position, rotation, appearance, motion))
                     Log(Debug::Warning) << "Morrowind Together: player snapshot not sent";
-                if (!mMtRemoteValidation && now >= mtNextInventory)
+                else
+                {
+                    mtPublishedLocation = true;
+                    mtLastPublishedCell = cell;
+                }
+                if (haveLocal && !mMtRemoteValidation && now >= mtNextInventory)
                 {
                     const auto inventory = mwmp::captureInventory(mWorld->getPlayerPtr());
                     const bool ok = inventory && mMtSession->publishInventory(*inventory);
@@ -1176,7 +1196,7 @@ void OMW::Engine::go()
                     mtInventoryWarning = !ok;
                     mtNextInventory = now + std::chrono::milliseconds(500);
                 }
-                if (!mMtRemoteValidation && now >= mtNextStatistics)
+                if (haveLocal && !mMtRemoteValidation && now >= mtNextStatistics)
                 {
                     const auto stats = mwmp::captureStatistics(mWorld->getPlayerPtr());
                     const bool ok = stats && mMtSession->publishStatistics(*stats);
@@ -1188,7 +1208,43 @@ void OMW::Engine::go()
                 ++mtFixtureSequence;
                 mtNextSnapshot = now + std::chrono::milliseconds(100);
             }
-            const auto changes = mMtRemoteView->update(cell, mMtSession->remoteSnapshots(), elapsed);
+            const auto changes = mMtRemoteView->update(visibility, mMtSession->remoteSnapshots(), elapsed);
+            if (mMtRemoteValidation && !mMtSession->remoteSnapshots().empty())
+            {
+                const auto& remote = mMtSession->remoteSnapshots().begin()->second.cell;
+                const bool present = mMtRemoteView->count() == 1 && mMtRemoteView->sceneChildCount() == 1;
+                const bool absent = mMtRemoteView->count() == 0 && mMtRemoteView->sceneChildCount() == 0;
+                if (!mtSawInteriorHide && remote == mwmp::PlayerCell::interior("MT-render-other") && absent && changes.removed)
+                {
+                    mtSawInteriorHide = true;
+                    Log(Debug::Info) << "MT_CELL_INTERIOR_HIDE";
+                }
+                if (mtSawInteriorHide && !mtSawInteriorReturn && remote == mwmp::PlayerCell::interior("MT-render-validation")
+                    && present && changes.spawned)
+                {
+                    mtSawInteriorReturn = true;
+                    Log(Debug::Info) << "MT_CELL_INTERIOR_RETURN";
+                }
+                if (remote == mwmp::PlayerCell::exterior("sys::default", 1, 0) && present && changes.spawned)
+                {
+                    if (!mtSawExterior)
+                    {
+                        mtSawExterior = true;
+                        Log(Debug::Info) << "MT_CELL_NEIGHBOR_VISIBLE";
+                    }
+                    else if (mtSawExteriorHide && !mtSawExteriorReturn)
+                    {
+                        mtSawExteriorReturn = true;
+                        Log(Debug::Info) << "MT_CELL_EXTERIOR_RETURN";
+                    }
+                }
+                if (mtSawExterior && !mtSawExteriorHide && remote == mwmp::PlayerCell::exterior("sys::default", 5, 0)
+                    && absent && changes.removed)
+                {
+                    mtSawExteriorHide = true;
+                    Log(Debug::Info) << "MT_CELL_UNLOADED_HIDE";
+                }
+            }
             if (changes.spawned && mMtRemoteView->sceneChildCount() > 0)
             {
                 mtSawSpawn = true;
@@ -1219,7 +1275,8 @@ void OMW::Engine::go()
                 mtSawMove = true;
                 Log(Debug::Info) << "MT_REMOTE_AVATAR_MOVE";
             }
-            if (changes.removed && mMtRemoteView->count() == 0 && mMtRemoteView->sceneChildCount() == 0)
+            if (changes.removed && mMtSession->remoteSnapshots().empty()
+                && mMtRemoteView->count() == 0 && mMtRemoteView->sceneChildCount() == 0)
             {
                 mtSawRemove = true;
                 Log(Debug::Info) << "MT_REMOTE_AVATAR_REMOVE";
@@ -1245,7 +1302,8 @@ void OMW::Engine::go()
         {
             ++mtRenderedFrames;
             if (mtRenderedFrames >= mMtRuntimeFrames
-                && (!mMtRemoteValidation || (mtSawSpawn && mtSawMove && mtSawRemove && mtSawNative && mtSawAnimation && mtSawEquipmentAdd && mtSawEquipmentRemove)))
+                && (!mMtRemoteValidation || (mtSawSpawn && mtSawMove && mtSawRemove && mtSawNative && mtSawAnimation && mtSawEquipmentAdd && mtSawEquipmentRemove
+                    && mtSawInteriorHide && mtSawInteriorReturn && mtSawExterior && mtSawExteriorHide && mtSawExteriorReturn)))
             {
                 Log(Debug::Info) << "MT_ENGINE_FRAMES_OK " << mtRenderedFrames;
                 break;
@@ -1284,7 +1342,8 @@ void OMW::Engine::go()
     mMtSession.reset();
     if (mMtRuntimeFrames != 0)
     {
-        if (mtRenderedFrames < mMtRuntimeFrames || (mMtRemoteValidation && !(mtSawSpawn && mtSawMove && mtSawRemove && mtSawNative && mtSawAnimation && mtSawEquipmentAdd && mtSawEquipmentRemove)))
+        if (mtRenderedFrames < mMtRuntimeFrames || (mMtRemoteValidation && !(mtSawSpawn && mtSawMove && mtSawRemove && mtSawNative && mtSawAnimation && mtSawEquipmentAdd && mtSawEquipmentRemove
+                    && mtSawInteriorHide && mtSawInteriorReturn && mtSawExterior && mtSawExteriorHide && mtSawExteriorReturn)))
             throw std::runtime_error("Morrowind Together runtime validation ended before rendering requested frames");
         Log(Debug::Info) << "MT_ENGINE_SESSION_CLOSED";
         return; // Runtime fixture must not persist changes to settings or Lua storage.

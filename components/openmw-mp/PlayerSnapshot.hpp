@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <components/openmw-mp/PlayerCell.hpp>
 
 namespace mwmp
 {
@@ -49,7 +50,7 @@ namespace mwmp
     struct PlayerSnapshot
     {
         std::uint32_t sequence = 0;
-        std::string cell;
+        PlayerCell cell;
         std::array<float, 3> position{};
         std::array<float, 3> rotation{};
         PlayerAppearance appearance;

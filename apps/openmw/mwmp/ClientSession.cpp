@@ -186,7 +186,7 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
     return 8;
 }
 
-bool mwmp::ClientSession::publishSnapshot(const std::string& cell, const std::array<float, 3>& position,
+bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::array<float, 3>& position,
                                           const std::array<float, 3>& rotation, const PlayerAppearance& appearance, const PlayerMotion& motion)
 {
     if (!mImpl->connected || !mImpl->peer || mImpl->sequence == std::numeric_limits<std::uint32_t>::max()) return false;
@@ -393,13 +393,23 @@ namespace
                         ? fixtureEquipment : std::array<std::string, 19>{};
                 }
                 motion.headYaw = 0.15f;
-                if (!session.publishSnapshot("MT-render-validation", {100.f + static_cast<float>(sent), 20.f, 0.f},
+                auto cell = mwmp::PlayerCell::interior("MT-render-validation");
+                if (seen)
+                {
+                    const auto age = now - seenAt;
+                    if (age >= std::chrono::seconds(6) && age < std::chrono::seconds(8))
+                        cell = mwmp::PlayerCell::interior("MT-render-other");
+                    else if (age >= std::chrono::seconds(10))
+                        cell = mwmp::PlayerCell::exterior("sys::default",
+                            age >= std::chrono::seconds(12) && age < std::chrono::seconds(14) ? 5 : 1, 0);
+                }
+                if (!session.publishSnapshot(cell, {100.f + static_cast<float>(sent), 20.f, 0.f},
                                              {0.f, 0.f, 1.f}, appearance, motion)) return 33;
                 next = now + std::chrono::milliseconds(100);
             }
             for (const auto& [id, state] : session.remoteSnapshots())
             {
-                if (!seen && state.cell == "MT-render-validation" && state.sequence >= 2 && !state.appearance.race.empty())
+                if (!seen && state.cell == mwmp::PlayerCell::interior("MT-render-validation") && state.sequence >= 2 && !state.appearance.race.empty())
                 {
                     seen = true;
                     seenAt = now;
@@ -409,7 +419,7 @@ namespace
                     std::cout << "MT_RENDER_PEER_SAW_ENGINE" << std::endl;
                 }
             }
-            if (seen && now - seenAt > std::chrono::seconds(6))
+            if (seen && now - seenAt > std::chrono::seconds(16))
             {
                 session.disconnect();
                 return 0;
@@ -458,8 +468,40 @@ namespace
         return decoded.revision == 1 && decoded.values == source.values;
     }
 
+    bool cellCodecTest()
+    {
+        const auto room = mwmp::PlayerCell::interior("MT-Room");
+        const auto outside = mwmp::PlayerCell::exterior("SYS::DEFAULT", -1, 2);
+        for (const auto& cell : {room, outside, mwmp::PlayerCell{}})
+        {
+            RakNet::BitStream bits;
+            mwmp::writeCell(bits, cell);
+            mwmp::PlayerCell decoded;
+            if (!mwmp::readCell(bits, decoded) || decoded != cell || bits.GetNumberOfUnreadBits() != 0)
+                return false;
+        }
+        auto invalid = room;
+        invalid.x = 1;
+        RakNet::BitStream malformed;
+        mwmp::writeCell(malformed, invalid);
+        auto unchanged = outside;
+        if (mwmp::readCell(malformed, unchanged) || unchanged != outside) return false;
+        invalid = room;
+        invalid.kind = static_cast<mwmp::CellKind>(255);
+        RakNet::BitStream unknown;
+        mwmp::writeCell(unknown, invalid);
+        if (mwmp::readCell(unknown, unchanged)) return false;
+        const mwmp::CellVisibility context{outside, {mwmp::PlayerCell::exterior("sys::default", 0, 2)}};
+        return context.visible(outside) && context.visible(mwmp::PlayerCell::exterior("sys::default", 0, 2))
+            && !context.visible(room) && !context.visible(mwmp::PlayerCell::exterior("other", 0, 2))
+            && !context.visible(mwmp::PlayerCell::exterior("sys::default", 5, 2))
+            && mwmp::CellVisibility{room, {}}.visible(mwmp::PlayerCell::interior("mt-room"));
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!cellCodecTest()) return 27;
+        std::cout << "MT_CELL_CODEC_OK" << std::endl;
         if (!statisticsCodecTest()) return 25;
         std::cout << "MT_STATISTICS_CODEC_OK" << std::endl;
         mwmp::ClientSession session;
@@ -471,6 +513,7 @@ namespace
         bool seen = false;
         unsigned sent = 0;
         bool statisticsInitial = false, statisticsChanged = false, statisticsFinal = false, statisticsAck = false;
+        bool sawExterior = false, sawInteriorReturn = false;
         bool inventoryInitial = false, inventoryChanged = false;
         bool inventoryRemoved = false, inventoryAck = false;
         auto inventoryStarted = deadline;
@@ -506,7 +549,12 @@ namespace
             if (now >= next)
             {
                 ++sent;
-                if (!session.publishSnapshot("MT-probe-cell", {local + static_cast<float>(sent), 20.f, 30.f},
+                if (inventoryStarted == deadline) inventoryStarted = now;
+                const auto cellAge = now - inventoryStarted;
+                const auto cell = cellAge >= std::chrono::milliseconds(1800) && cellAge < std::chrono::milliseconds(3600)
+                    ? mwmp::PlayerCell::exterior("sys::default", first ? -2 : 3, 5)
+                    : mwmp::PlayerCell::interior("MT-probe-cell");
+                if (!session.publishSnapshot(cell, {local + static_cast<float>(sent), 20.f, 30.f},
                                              {0.f, 0.f, 1.f}, appearance, motion)) return 22;
                 if (inventoryStarted == deadline) inventoryStarted = now;
                 const auto age = now - inventoryStarted;
@@ -526,7 +574,11 @@ namespace
             const auto& remote = session.remoteSnapshots();
             for (const auto& [guid, value] : remote)
             {
-                if (value.sequence >= 2 && value.cell == "MT-probe-cell"
+                if (seen && value.cell == mwmp::PlayerCell::exterior("sys::default", first ? 3 : -2, 5))
+                    sawExterior = true;
+                if (sawExterior && value.cell == mwmp::PlayerCell::interior("MT-probe-cell"))
+                    sawInteriorReturn = true;
+                if (value.sequence >= 2 && value.cell == mwmp::PlayerCell::interior("MT-probe-cell")
                     && value.position[0] == expected + static_cast<float>(value.sequence)
                     && value.position[1] == 20.f && value.position[2] == 30.f
                     && value.rotation[2] == 1.f && value.appearance.race == (first ? "MT-race-b" : "MT-race-a")
@@ -566,17 +618,19 @@ namespace
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+            if (!first && seen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_CELL_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_STATISTICS_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+            if (first && seen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_CELL_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_STATISTICS_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;

@@ -321,6 +321,8 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
     const bool joined = existing == previewPlayers.end();
     if (!joined && (value.sequence <= existing->second.value.sequence
         || now - existing->second.received < std::chrono::milliseconds(40))) return;
+    if (!joined && value.cell != existing->second.value.cell)
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_CELL_CHANGE");
     // Only send preview state to other authenticated snapshot participants.
     if (joined)
     {

@@ -56,10 +56,37 @@ namespace mwmp
         return true;
     }
 
+    inline void writeCell(RakNet::BitStream& out, const PlayerCell& cell)
+    {
+        out.Write(static_cast<std::uint8_t>(cell.kind));
+        out.Write(static_cast<std::uint16_t>(cell.id.size()));
+        for (unsigned char c : cell.id) out.Write(c);
+        out.Write(cell.x); out.Write(cell.y);
+    }
+
+    inline bool readCell(RakNet::BitStream& in, PlayerCell& result)
+    {
+        PlayerCell next;
+        std::uint8_t kind{};
+        std::uint16_t size{};
+        if (!in.Read(kind) || kind > static_cast<unsigned>(CellKind::Exterior)
+            || !in.Read(size) || size > 256) return false;
+        next.kind = static_cast<CellKind>(kind);
+        next.id.reserve(size);
+        for (unsigned i = 0; i < size; ++i)
+        {
+            unsigned char c{};
+            if (!in.Read(c) || c == 0) return false;
+            next.id.push_back(static_cast<char>(c));
+        }
+        if (!in.Read(next.x) || !in.Read(next.y) || !validCell(next)) return false;
+        result = std::move(next);
+        return true;
+    }
+
     inline bool validSnapshot(const PlayerSnapshot& value)
     {
-        if (!value.sequence || value.cell.empty() || value.cell.size() > 256
-            || value.cell.find('\0') != std::string::npos) return false;
+        if (!value.sequence || !validCell(value.cell)) return false;
         for (float f : value.position)
             if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;
         for (float f : value.rotation)
@@ -73,8 +100,7 @@ namespace mwmp
         out.Write(static_cast<unsigned char>(ID_MT_PLAYER_SNAPSHOT));
         out.Write(guid);
         out.Write(value.sequence);
-        out.Write(static_cast<std::uint16_t>(value.cell.size()));
-        for (unsigned char c : value.cell) out.Write(c);
+        writeCell(out, value.cell);
         for (float f : value.position) out.Write(f);
         for (float f : value.rotation) out.Write(f);
         const auto& appearance = value.appearance;
@@ -95,15 +121,7 @@ namespace mwmp
     inline bool readSnapshot(RakNet::BitStream& in, PlayerSnapshot& result)
     {
         PlayerSnapshot value;
-        std::uint16_t length = 0;
-        if (!in.Read(value.sequence) || !in.Read(length) || length == 0 || length > 256) return false;
-        value.cell.reserve(length);
-        for (unsigned i = 0; i < length; ++i)
-        {
-            unsigned char c{};
-            if (!in.Read(c)) return false;
-            value.cell.push_back(static_cast<char>(c));
-        }
+        if (!in.Read(value.sequence) || !readCell(in, value.cell)) return false;
         for (float& f : value.position) if (!in.Read(f)) return false;
         for (float& f : value.rotation) if (!in.Read(f)) return false;
         std::uint8_t male{};

@@ -196,7 +196,9 @@ end
                            "MT_ENGINE_FRAMES_OK ", "MT_ENGINE_SESSION_CLOSED",
                            "MT_REMOTE_AVATAR_SPAWN", "MT_REMOTE_AVATAR_MOVE", "MT_REMOTE_AVATAR_REMOVE",
                            "MT_REMOTE_NATIVE_APPEARANCE", "MT_REMOTE_ANIMATION_ADVANCED",
-                           "MT_EQUIPMENT_FIXTURE_READY", "MT_REMOTE_EQUIPMENT_ADDED", "MT_REMOTE_EQUIPMENT_REMOVED"):
+                           "MT_EQUIPMENT_FIXTURE_READY", "MT_REMOTE_EQUIPMENT_ADDED", "MT_REMOTE_EQUIPMENT_REMOVED",
+                           "MT_CELL_INTERIOR_HIDE", "MT_CELL_INTERIOR_RETURN", "MT_CELL_NEIGHBOR_VISIBLE",
+                           "MT_CELL_UNLOADED_HIDE", "MT_CELL_EXTERIOR_RETURN"):
                 if marker not in logs:
                     raise RuntimeError(f"Missing engine marker: {marker}")
             if not any(int(n) >= 60 for n in re.findall(r"MT_ENGINE_FRAMES_OK (\d+)", logs)):

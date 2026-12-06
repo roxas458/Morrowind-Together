@@ -37,13 +37,14 @@ namespace mwmp
         RemotePlayerView(const RemotePlayerView&) = delete;
         RemotePlayerView& operator=(const RemotePlayerView&) = delete;
 
-        Changes update(std::string_view localCell, const std::map<RemotePlayerId, PlayerSnapshot>& states, float dt)
+        Changes update(const CellVisibility& visibility, const std::map<RemotePlayerId, PlayerSnapshot>& states, float dt)
         {
             Changes changes;
             for (auto it = mPlayers.begin(); it != mPlayers.end();)
             {
                 const auto state = states.find(it->first);
-                if (localCell.empty() || state == states.end() || state->second.cell != localCell)
+                if (state == states.end() || !visibility.visible(state->second.cell)
+                    || !sameCoordinateSpace(it->second.cell, state->second.cell))
                 {
                     mRoot->removeChild(it->second.node);
                     it = mPlayers.erase(it);
@@ -51,11 +52,11 @@ namespace mwmp
                 }
                 else ++it;
             }
-            if (localCell.empty()) return changes;
+            if (visibility.local.kind == CellKind::Unavailable) return changes;
             const double alpha = 1.0 - std::exp(-12.0 * std::clamp(static_cast<double>(dt), 0.0, 0.2));
             for (const auto& [id, state] : states)
             {
-                if (state.cell != localCell) continue;
+                if (!visibility.visible(state.cell)) continue;
                 const osg::Vec3d target(state.position[0], state.position[1], state.position[2]);
                 const osg::Quat rotation(state.rotation[2], osg::Vec3d(0, 0, -1));
                 auto it = mPlayers.find(id);
@@ -65,7 +66,7 @@ namespace mwmp
                     node->setPosition(target);
                     node->setAttitude(rotation);
                     mRoot->addChild(node);
-                    auto [inserted, ok] = mPlayers.emplace(id, Entry{node, state.sequence, {}, {}});
+                    auto [inserted, ok] = mPlayers.emplace(id, Entry{node, state.sequence, state.cell, {}, {}});
                     if (applyAppearance(inserted->second, state.appearance)) ++changes.nativeAppearance;
                     ++changes.spawned;
                     continue;
@@ -103,6 +104,7 @@ namespace mwmp
                 if (state.sequence != entry.sequence && (entry.node->getPosition() - before).length2() > 0.0001)
                     ++changes.moved;
                 entry.sequence = state.sequence;
+                entry.cell = state.cell;
             }
             return changes;
         }
@@ -115,6 +117,7 @@ namespace mwmp
         {
             osg::ref_ptr<osg::PositionAttitudeTransform> node;
             std::uint32_t sequence;
+            PlayerCell cell;
             PlayerAppearance appearance;
             std::unique_ptr<RemotePlayerAppearance> native;
         };

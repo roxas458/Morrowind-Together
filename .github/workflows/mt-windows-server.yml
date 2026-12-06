@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows player statistics validation
+name: Morrowind Together - Windows player cell validation
 on:
   workflow_dispatch:
   push:
-    branches: [player-statistics-0.4.6]
+    branches: [player-cell-sync-0.4.7]
 permissions:
   contents: read
 concurrency:
