@@ -75,7 +75,7 @@ namespace MWMechanics
         ///< Deregister all actors (except for \a ignore) in the given cell.
 
         void update(float duration, bool paused);
-        bool setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed);
+        bool setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat);
         ///< Update actor stats and store desired velocity vectors in \a movement
 
         void updateActor(const MWWorld::Ptr& ptr, float duration) const;

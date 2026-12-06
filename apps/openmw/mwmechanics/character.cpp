@@ -1010,6 +1010,7 @@ namespace MWMechanics
     {
         if (!mAnimation)
             return;
+        if (mMtCombatVisual) return; // A remote visual must not execute gameplay text keys.
         std::string_view evt = key->second;
 
         MWBase::Environment::get().getLuaManager()->animationTextKey(mPtr, key->second);
@@ -1967,16 +1968,59 @@ namespace MWMechanics
         return std::chrono::steady_clock::now() < mMtMotionExpires;
     }
 
-    bool CharacterController::setMtNpcMotion(mwmp::MotionGroup group, float speed)
+    bool CharacterController::setMtNpcMotion(mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat)
     {
         if (!mAnimation || mPtr.isEmpty() || !mPtr.getClass().isActor() || mPtr == MWMechanics::getPlayer()
             || mPtr.getClass().getCreatureStats(mPtr).isDead()
             || static_cast<unsigned>(group) >= mwmp::motionNames.size()
             || !std::isfinite(speed) || speed < 0.1f || speed > 4.f) return false;
+        if (!mwmp::validNpcCombat(combat)) return false;
+        mMtCombat = combat;
         mMtMotion = group;
         mMtMotionSpeed = speed;
         mMtMotionExpires = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
         return true;
+    }
+
+    void CharacterController::updateMtCombatVisual(bool active)
+    {
+        if (!mAnimation) return;
+        if (!active)
+        {
+            if (mMtCombatVisual)
+            {
+                if (!mMtLastCombat.group.empty()) mAnimation->disable(mMtLastCombat.group);
+                mAnimation->setRemoteRenderOnly(false);
+                mMtLastCombat = {};
+                mMtCombatVisual = false;
+                mWeaponType = ESM::Weapon::None;
+            }
+            return;
+        }
+        if (!mMtCombatVisual)
+        {
+            mAnimation->setRemoteRenderOnly(true);
+            resetCurrentWeaponState();
+            mReadyToHit = false;
+            mCanCast = false;
+            setAttackingOrSpell(false);
+            mMtCombatVisual = true;
+        }
+        const bool changed = mwmp::newCombatSegment(mMtLastCombat, mMtCombat);
+        if (changed)
+        {
+            if (!mMtLastCombat.group.empty()) mAnimation->disable(mMtLastCombat.group);
+            if (!mMtCombat.group.empty() && mAnimation->hasAnimation(mMtCombat.group))
+            {
+                mAnimation->disable(mMtCombat.group);
+                mAnimation->play(mMtCombat.group, Priority_Weapon,
+                    mPtr.getClass().isBipedal(mPtr) ? MWRender::BlendMask_UpperBody : MWRender::BlendMask_All,
+                    false, mMtCombat.speed, mMtCombat.start, mMtCombat.stop, mMtCombat.phase, 0);
+            }
+        }
+        else if (!mMtCombat.group.empty())
+            mAnimation->adjustSpeedMult(mMtCombat.group, mMtCombat.speed);
+        mMtLastCombat = mMtCombat;
     }
 
     void CharacterController::update(float duration)
@@ -1989,6 +2033,9 @@ namespace MWMechanics
         osg::Vec3f movement(0.f, 0.f, 0.f);
         float speed = 0.f;
         bool mtMotionActive = false;
+        const bool mtCombatActive = cls.isActor() && mPtr != MWMechanics::getPlayer()
+            && isMtNpcRemote() && !cls.getCreatureStats(mPtr).isDead() && !isScriptedAnimPlaying();
+        updateMtCombatVisual(mtCombatActive);
 
         updateMagicEffects();
 
@@ -2453,7 +2500,7 @@ namespace MWMechanics
             {
                 // Restore native speed/state once the short-lived network request expires.
                 refreshCurrentAnims(idlestate, movestate, jumpstate,
-                    updateWeaponState() || (mMtMotionWasActive && !mtMotionActive));
+                    (!mtCombatActive && updateWeaponState()) || (mMtMotionWasActive && !mtMotionActive));
                 updateIdleStormState(inwater);
             }
 

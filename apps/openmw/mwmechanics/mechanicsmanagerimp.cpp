@@ -294,9 +294,9 @@ namespace MWMechanics
         mObjects.dropObjects(cellStore);
     }
 
-    bool MechanicsManager::setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed)
+    bool MechanicsManager::setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat)
     {
-        return !ptr.isEmpty() && ptr.getClass().isActor() && mActors.setMtNpcMotion(ptr, group, speed);
+        return !ptr.isEmpty() && ptr.getClass().isActor() && mActors.setMtNpcMotion(ptr, group, speed, combat);
     }
 
     void MechanicsManager::update(float duration, bool paused)

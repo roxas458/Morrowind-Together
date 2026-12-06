@@ -56,6 +56,7 @@ try {
                     if ($logA -notmatch 'MT_NPC_AUTHORITY_RECLAIM_OK A' -or $logB -notmatch 'MT_NPC_AUTHORITY_HANDOFF_OK B') { throw 'Missing NPC authority handoff marker' }
                     if ($logA -notmatch 'MT_NPC_LIFECYCLE_OK' -or $logB -notmatch 'MT_NPC_LIFECYCLE_OK') { throw 'Missing NPC lifecycle validation marker' }
                     if ($logA -notmatch 'MT_NPC_STATISTICS_OK' -or $logB -notmatch 'MT_NPC_STATISTICS_OK') { throw 'Missing NPC statistics validation marker' }
+                    if ($logA -notmatch 'MT_NPC_COMBAT_OK' -or $logB -notmatch 'MT_NPC_COMBAT_OK') { throw 'Missing NPC combat validation marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }

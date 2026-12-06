@@ -1236,7 +1236,7 @@ void OMW::Engine::go()
                             if (mwmp::applyNativeNpcTransform(*mWorld, ptr, cell, target, npcElapsed))
                             {
                                 ++applied;
-                                mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed);
+                                mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed, target.combat);
                             }
                         };
                         mtNpcLifecycle.update(*mWorld, mWorld->getPlayerPtr(), owner, batch, apply);

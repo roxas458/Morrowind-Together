@@ -4,6 +4,7 @@
 #include <deque>
 #include <chrono>
 #include <components/openmw-mp/PlayerSnapshot.hpp>
+#include <components/openmw-mp/NpcCombat.hpp>
 
 #include <components/esm3/loadweap.hpp>
 
@@ -185,6 +186,9 @@ namespace MWMechanics
         float mMtMotionSpeed = 1.f;
         std::chrono::steady_clock::time_point mMtMotionExpires{};
         bool mMtMotionWasActive = false;
+        mwmp::NpcCombat mMtCombat, mMtLastCombat;
+        bool mMtCombatVisual = false;
+        void updateMtCombatVisual(bool active);
 
         // counted for skill increase
         float mSecondsOfSwimming{ 0.f };
@@ -285,7 +289,7 @@ namespace MWMechanics
         void updatePtr(const MWWorld::Ptr& ptr);
 
         void update(float duration);
-        bool setMtNpcMotion(mwmp::MotionGroup group, float speed);
+        bool setMtNpcMotion(mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat);
         bool isMtNpcRemote() const;
 
         bool onOpen() const;

@@ -1,13 +1,14 @@
 #pragma once
 #include <components/openmw-mp/NpcSnapshot.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcStatistics.hpp>
+#include <components/openmw-mp/Packets/Actor/NpcCombat.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <set>
 
 namespace mwmp
 {
     static_assert(ID_MT_NPC_SNAPSHOT <= 255);
-    constexpr unsigned maxNpcPacketBytes = 16384;
+    constexpr unsigned maxNpcPacketBytes = 24576;
     inline bool validNpcState(const NpcState& actor)
     {
         if (actor.contentFile < -1 || actor.contentFile >= 1000 || !actor.reference
@@ -16,7 +17,7 @@ namespace mwmp
             || !std::isfinite(actor.motionSpeed) || actor.motionSpeed < 0.1f || actor.motionSpeed > 4.f) return false;
         for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;
         for (float f : actor.rotation) if (!std::isfinite(f) || std::abs(f) > 1000.f) return false;
-        return validNpcStatistics(actor.statistics);
+        return validNpcStatistics(actor.statistics) && validNpcCombat(actor.combat);
     }
     inline bool validNpcBatch(const NpcBatch& value)
     {
@@ -46,6 +47,7 @@ namespace mwmp
             out.Write(static_cast<std::uint8_t>(actor.motion));
             out.Write(actor.motionSpeed);
             writeNpcStatistics(out, actor.statistics);
+            writeNpcCombat(out, actor.combat);
         }
         return true;
     }
@@ -63,7 +65,8 @@ namespace mwmp
             if (!in.Read(actor.contentFile) || !in.Read(actor.reference) || !readAppearanceId(in, actor.baseId)) return false;
             for (float& f : actor.position) if (!in.Read(f)) return false;
             for (float& f : actor.rotation) if (!in.Read(f)) return false;
-            if (!in.Read(motion) || !in.Read(actor.motionSpeed) || !readNpcStatistics(in, actor.statistics)) return false;
+            if (!in.Read(motion) || !in.Read(actor.motionSpeed) || !readNpcStatistics(in, actor.statistics)
+                || !readNpcCombat(in, actor.combat)) return false;
             actor.motion = static_cast<MotionGroup>(motion);
             value.actors.push_back(std::move(actor));
         }

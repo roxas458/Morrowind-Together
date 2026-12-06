@@ -421,6 +421,8 @@ namespace MWRender
 
         /// Returns the group name of the animation currently active on that bone group.
         std::string_view getActiveGroup(BoneGroup boneGroup) const;
+        bool getMtVisualSegment(std::string_view group, std::string& start, std::string& stop,
+            float& phase, float& speed) const;
 
         /// Get the absolute position in the animation track of the first text key with the given group.
         float getStartTime(const std::string& groupname) const;

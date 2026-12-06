@@ -58,7 +58,7 @@ namespace MWMechanics
         ///< Deregister all objects in the given cell.
 
         void update(float duration, bool paused);
-        bool setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed);
+        bool setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat);
         ///< Update objects
         ///
         /// \param paused In game type does not currently advance (this usually means some GUI

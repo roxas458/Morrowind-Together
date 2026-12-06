@@ -1240,6 +1240,18 @@ namespace MWRender
         return true;
     }
 
+    bool Animation::getMtVisualSegment(std::string_view group, std::string& start, std::string& stop,
+        float& phase, float& speed) const
+    {
+        const auto it = mStates.find(group);
+        if (it == mStates.end() || !it->second.mPlaying) return false;
+        start = it->second.mStartKey;
+        stop = it->second.mStopKey;
+        phase = it->second.getCompletion();
+        speed = it->second.mSpeedMult;
+        return true;
+    }
+
     std::string_view Animation::getActiveGroup(BoneGroup boneGroup) const
     {
         if (auto timePtr = mAnimationTimePtr[boneGroup]->getTimePtr())

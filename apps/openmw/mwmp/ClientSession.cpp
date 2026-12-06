@@ -970,8 +970,34 @@ namespace
             && full.GetNumberOfBytesUsed() <= maxNpcPacketBytes;
     }
 
+    bool npcCombatTest()
+    {
+        using namespace mwmp;
+        NpcCombat visual{true, "spellcast", "self start", "self stop", 0.25f, 1.5f};
+        NpcBatch batch{1, PlayerCell::interior("test"), {{0, 42, "fixture", {}, {}, MotionGroup::Idle, 1.f, {}, visual}}};
+        RakNet::BitStream packet;
+        if (!writeNpcBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{};
+        RakNet::RakNetGUID guid;
+        NpcBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_NPC_SNAPSHOT || !packet.Read(guid)
+            || !readNpcBatch(packet, decoded) || decoded.actors != batch.actors) return false;
+        if (newCombatSegment(visual, visual)) return false;
+        auto next = visual;
+        next.phase = 0.75f;
+        if (newCombatSegment(visual, next) || !newCombatSegment(next, visual)) return false;
+        next.group = "arbitraryscript";
+        if (validNpcCombat(next)) return false;
+        next = visual; next.start = "arbitrary key";
+        if (validNpcCombat(next)) return false;
+        next = visual; next.phase = std::numeric_limits<float>::quiet_NaN();
+        return !validNpcCombat(next);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!npcCombatTest()) return 52;
+        std::cout << "MT_NPC_COMBAT_OK" << std::endl;
         if (!npcStatisticsTest()) return 51;
         std::cout << "MT_NPC_STATISTICS_OK" << std::endl;
         if (!npcLifecycleTest()) return 50;
@@ -1004,7 +1030,7 @@ namespace
         bool conflictSent = false, handoffSeen = false, reclaimSeen = false;
         auto handoffAt = deadline;
         auto nextClaim = std::chrono::steady_clock::now();
-        const mwmp::NpcState npc{0, 42, "mt-npc-fixture", {10.f, 20.f, 30.f}, {0.f, 0.f, 1.f}, mwmp::MotionGroup::WalkForward, 0.75f, npcStatisticsFixture()};
+        const mwmp::NpcState npc{0, 42, "mt-npc-fixture", {10.f, 20.f, 30.f}, {0.f, 0.f, 1.f}, mwmp::MotionGroup::WalkForward, 0.75f, npcStatisticsFixture(), {true, "spellcast", "self start", "self stop", 0.25f, 1.f}};
         auto npcRun = npc;
         npcRun.motion = mwmp::MotionGroup::RunForward;
         npcRun.motionSpeed = 1.5f;
@@ -1012,6 +1038,7 @@ namespace
         npcRun.statistics.dynamics[1].current = 30.f;
         npcRun.statistics.dynamics[2].current = 100.f;
         npcRun.statistics.attributes[0].damage = 3.f;
+        npcRun.combat.phase = 0.75f;
         auto npcHandoff = npcRun;
         npcHandoff.motion = mwmp::MotionGroup::Idle;
         npcHandoff.motionSpeed = 1.f;
