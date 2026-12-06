@@ -855,8 +855,34 @@ namespace
             && !correctNpcTransform(room, current, target, 0.f);
     }
 
+    bool npcAnimationCodecTest()
+    {
+        using namespace mwmp;
+        const auto room = PlayerCell::interior("test");
+        NpcBatch batch{1, room, {{0, 42, "fixture", {}, {}, MotionGroup::SwimRunForward, 1.75f}}};
+        RakNet::BitStream packet;
+        if (!writeNpcBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{};
+        RakNet::RakNetGUID guid;
+        NpcBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_NPC_SNAPSHOT || !packet.Read(guid)
+            || !readNpcBatch(packet, decoded) || decoded.actors != batch.actors) return false;
+        RakNet::BitStream rejected;
+        batch.actors.front().motionSpeed = std::numeric_limits<float>::quiet_NaN();
+        if (writeNpcBatch(rejected, RakNet::RakNetGUID{}, batch)) return false;
+        batch.actors.front().motionSpeed = 4.1f;
+        if (writeNpcBatch(rejected, RakNet::RakNetGUID{}, batch)) return false;
+        batch.actors.front().motionSpeed = 0.0f;
+        if (writeNpcBatch(rejected, RakNet::RakNetGUID{}, batch)) return false;
+        batch.actors.front().motionSpeed = 1.f;
+        batch.actors.front().motion = MotionGroup::Count;
+        return !writeNpcBatch(rejected, RakNet::RakNetGUID{}, batch);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!npcAnimationCodecTest()) return 48;
+        std::cout << "MT_NPC_ANIMATION_CODEC_OK" << std::endl;
         if (!npcTransformTest()) return 47;
         std::cout << "MT_NPC_TRANSFORM_OK" << std::endl;
         if (!npcBindingTest()) return 29;
@@ -879,8 +905,11 @@ namespace
         bool sawExterior = false, sawInteriorReturn = false;
         bool sawRoster = false, sawPeerJoin = false, sawPeerLeave = false;
         bool chatSent = false, ownChat = false, peerChat = false;
-        bool npcSent = false, npcSeen = false;
-        const mwmp::NpcState npc{0, 42, "mt-npc-fixture", {10.f, 20.f, 30.f}, {0.f, 0.f, 1.f}, mwmp::MotionGroup::WalkForward};
+        bool npcSent = false, npcSeen = false, npcRunSent = false, npcRunSeen = false;
+        const mwmp::NpcState npc{0, 42, "mt-npc-fixture", {10.f, 20.f, 30.f}, {0.f, 0.f, 1.f}, mwmp::MotionGroup::WalkForward, 0.75f};
+        auto npcRun = npc;
+        npcRun.motion = mwmp::MotionGroup::RunForward;
+        npcRun.motionSpeed = 1.5f;
         const std::string ownName = first ? "SnapshotA" : "SnapshotB";
         const std::string peerName = first ? "SnapshotB" : "SnapshotA";
         const std::string ownText = first ? "Hello from A" : "Hello from B";
@@ -942,6 +971,8 @@ namespace
                 if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
                 if (first && stage == 2 && !npcSent)
                     npcSent = session.publishNpcs(cell, {npc});
+                else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
+                    npcRunSent = session.publishNpcs(cell, {npcRun});
                 next = now + std::chrono::milliseconds(100);
             }
             if (session.roster().size() == 2)
@@ -964,7 +995,9 @@ namespace
                 if (event.kind == Kind::Chat && event.identity.name == peerName && event.text == peerText) peerChat = true;
             }
             for (const auto& [owner, batch] : session.npcSnapshots())
-                if (batch.cell == mwmp::PlayerCell::interior("MT-probe-cell") && batch.actors == std::vector<mwmp::NpcState>{npc})
+                if (batch.cell == mwmp::PlayerCell::interior("MT-probe-cell")
+                    && (batch.actors == std::vector<mwmp::NpcState>{npc}
+                        || batch.actors == std::vector<mwmp::NpcState>{npcRun}))
                 {
                     mwmp::NpcBindingIndex<int> index;
                     index.add(0, 42, "mt-npc-fixture", 17);
@@ -972,10 +1005,11 @@ namespace
                     const auto summary = mwmp::bindNpcBatch(batch.cell, batch, index,
                         [&](int handle, const mwmp::NpcState& value) {
                             const auto corrected = mwmp::correctNpcTransform(batch.cell, {}, value, 0.1f);
-                            matched = handle == 17 && value == npc && corrected
+                            matched = handle == 17 && (value == npc || value == npcRun) && corrected
                                 && corrected->position[0] > 0.f && corrected->position[0] < value.position[0];
                         });
-                    npcSeen |= matched && summary.matched == 1;
+                    npcSeen |= matched && summary.matched == 1 && batch.actors.front() == npc;
+                    npcRunSeen |= matched && summary.matched == 1 && batch.actors.front() == npcRun;
                 }
             const auto& remote = session.remoteSnapshots();
             for (const auto& [guid, value] : remote)
@@ -1024,7 +1058,7 @@ namespace
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && npcSeen && sawRoster && sawPeerJoin && ownChat && peerChat
+            if (!first && seen && npcSeen && npcRunSeen && sawRoster && sawPeerJoin && ownChat && peerChat
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
@@ -1036,7 +1070,7 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && npcSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (first && seen && npcSeen && npcRunSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {

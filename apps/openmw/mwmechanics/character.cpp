@@ -1962,6 +1962,18 @@ namespace MWMechanics
         }
     }
 
+    bool CharacterController::setMtNpcMotion(mwmp::MotionGroup group, float speed)
+    {
+        if (!mAnimation || mPtr.isEmpty() || !mPtr.getClass().isActor() || mPtr == MWMechanics::getPlayer()
+            || mPtr.getClass().getCreatureStats(mPtr).isDead()
+            || static_cast<unsigned>(group) >= mwmp::motionNames.size()
+            || !std::isfinite(speed) || speed < 0.1f || speed > 4.f) return false;
+        mMtMotion = group;
+        mMtMotionSpeed = speed;
+        mMtMotionExpires = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+        return true;
+    }
+
     void CharacterController::update(float duration)
     {
         if (!mAnimation)
@@ -1971,6 +1983,7 @@ namespace MWMechanics
         const MWWorld::Class& cls = mPtr.getClass();
         osg::Vec3f movement(0.f, 0.f, 0.f);
         float speed = 0.f;
+        bool mtMotionActive = false;
 
         updateMagicEffects();
 
@@ -2382,13 +2395,64 @@ namespace MWMechanics
             if (inwater)
                 idlestate = CharState_IdleSwim;
 
+            mtMotionActive = !isPlayer && !mSkipAnim && !isScriptedAnimPlaying() && !isKnockedDown()
+                && !isKnockedOut() && !isRecovery()
+                && std::chrono::steady_clock::now() < mMtMotionExpires;
+            if (mtMotionActive)
+            {
+                // Use the native locomotion state machine, including weapon/creature fallbacks.
+                movestate = CharState_None;
+                idlestate = CharState_Idle;
+                jumpstate = JumpState_None;
+                using Group = mwmp::MotionGroup;
+                switch (mMtMotion)
+                {
+                    case Group::Idle: break;
+                    case Group::SneakIdle: idlestate = CharState_IdleSneak; break;
+                    case Group::SwimIdle: idlestate = CharState_IdleSwim; break;
+                    case Group::Jump: jumpstate = JumpState_InAir; break;
+                    case Group::WalkForward: movestate = CharState_WalkForward; break;
+                    case Group::WalkBack: movestate = CharState_WalkBack; break;
+                    case Group::WalkLeft: movestate = CharState_WalkLeft; break;
+                    case Group::WalkRight: movestate = CharState_WalkRight; break;
+                    case Group::RunForward: movestate = CharState_RunForward; break;
+                    case Group::RunBack: movestate = CharState_RunBack; break;
+                    case Group::RunLeft: movestate = CharState_RunLeft; break;
+                    case Group::RunRight: movestate = CharState_RunRight; break;
+                    case Group::SneakForward: movestate = CharState_SneakForward; break;
+                    case Group::SneakBack: movestate = CharState_SneakBack; break;
+                    case Group::SneakLeft: movestate = CharState_SneakLeft; break;
+                    case Group::SneakRight: movestate = CharState_SneakRight; break;
+                    case Group::SwimWalkForward: movestate = CharState_SwimWalkForward; break;
+                    case Group::SwimWalkBack: movestate = CharState_SwimWalkBack; break;
+                    case Group::SwimWalkLeft: movestate = CharState_SwimWalkLeft; break;
+                    case Group::SwimWalkRight: movestate = CharState_SwimWalkRight; break;
+                    case Group::SwimRunForward: movestate = CharState_SwimRunForward; break;
+                    case Group::SwimRunBack: movestate = CharState_SwimRunBack; break;
+                    case Group::SwimRunLeft: movestate = CharState_SwimRunLeft; break;
+                    case Group::SwimRunRight: movestate = CharState_SwimRunRight; break;
+                    case Group::TurnLeft: movestate = CharState_TurnLeft; break;
+                    case Group::TurnRight: movestate = CharState_TurnRight; break;
+                    case Group::SwimTurnLeft: movestate = CharState_SwimTurnLeft; break;
+                    case Group::SwimTurnRight: movestate = CharState_SwimTurnRight; break;
+                    case Group::Count: break;
+                }
+            }
             if (!mSkipAnim)
             {
-                refreshCurrentAnims(idlestate, movestate, jumpstate, updateWeaponState());
+                // Restore native speed/state once the short-lived network request expires.
+                refreshCurrentAnims(idlestate, movestate, jumpstate,
+                    updateWeaponState() || (mMtMotionWasActive && !mtMotionActive));
                 updateIdleStormState(inwater);
             }
 
-            if (isTurning())
+            if (mtMotionActive)
+            {
+                const auto& group = !mCurrentMovement.empty() ? mCurrentMovement
+                    : !mCurrentJump.empty() ? mCurrentJump : mCurrentIdle;
+                if (!group.empty()) mAnimation->adjustSpeedMult(group, mMtMotionSpeed);
+            }
+            else if (isTurning())
             {
                 if (duration > 0)
                 {
@@ -2500,11 +2564,16 @@ namespace MWMechanics
                 }
             }
 
+            // Position snapshots drive horizontal translation while the remote animation is active.
+            // Keep vertical physics; full NPC AI authority is a later stage.
+            if (mtMotionActive)
+                movement.x() = movement.y() = 0.f;
             movement.x() *= scale;
             movement.y() *= scale;
             world->queueMovement(mPtr, movement);
         }
 
+        mMtMotionWasActive = mtMotionActive;
         mSkipAnim = false;
 
         mAnimation->enableHeadAnimation(cls.isActor() && !cls.getCreatureStats(mPtr).isDead());

@@ -294,6 +294,11 @@ namespace MWMechanics
         mObjects.dropObjects(cellStore);
     }
 
+    bool MechanicsManager::setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed)
+    {
+        return !ptr.isEmpty() && ptr.getClass().isActor() && mActors.setMtNpcMotion(ptr, group, speed);
+    }
+
     void MechanicsManager::update(float duration, bool paused)
     {
         // Note: we should do it here since game mechanics and world updates use these values

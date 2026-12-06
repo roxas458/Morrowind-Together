@@ -12,6 +12,7 @@ namespace mwmp
         std::string baseId;
         std::array<float, 3> position{}, rotation{};
         MotionGroup motion = MotionGroup::Idle;
+        float motionSpeed = 1.f;
         bool operator==(const NpcState&) const = default;
     };
     constexpr unsigned maxNpcStates = 32;

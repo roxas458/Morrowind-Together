@@ -11,7 +11,8 @@ namespace mwmp
     {
         if (actor.contentFile < 0 || actor.contentFile >= 1000 || !actor.reference
             || actor.baseId.empty() || actor.baseId.size() > 128 || actor.baseId.find('\0') != std::string::npos
-            || static_cast<unsigned>(actor.motion) >= motionNames.size()) return false;
+            || static_cast<unsigned>(actor.motion) >= motionNames.size()
+            || !std::isfinite(actor.motionSpeed) || actor.motionSpeed < 0.1f || actor.motionSpeed > 4.f) return false;
         for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;
         for (float f : actor.rotation) if (!std::isfinite(f) || std::abs(f) > 1000.f) return false;
         return true;
@@ -40,6 +41,7 @@ namespace mwmp
             for (float f : actor.position) out.Write(f);
             for (float f : actor.rotation) out.Write(f);
             out.Write(static_cast<std::uint8_t>(actor.motion));
+            out.Write(actor.motionSpeed);
         }
         return true;
     }
@@ -55,7 +57,7 @@ namespace mwmp
             if (!in.Read(actor.contentFile) || !in.Read(actor.reference) || !readAppearanceId(in, actor.baseId)) return false;
             for (float& f : actor.position) if (!in.Read(f)) return false;
             for (float& f : actor.rotation) if (!in.Read(f)) return false;
-            if (!in.Read(motion)) return false;
+            if (!in.Read(motion) || !in.Read(actor.motionSpeed)) return false;
             actor.motion = static_cast<MotionGroup>(motion);
             value.actors.push_back(std::move(actor));
         }

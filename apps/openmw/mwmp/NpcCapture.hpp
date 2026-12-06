@@ -24,9 +24,10 @@ namespace mwmp
             if (base.empty() || base.size() > 128 || ref.mContentFile >= 1000
                 || !ids.emplace(ref.mContentFile, ref.mIndex).second) return true;
             const auto& pos = ptr.getRefData().getPosition();
+            const auto motion = captureMotion(world.getAnimation(ptr));
             NpcState actor{ref.mContentFile, ref.mIndex, std::string(base),
                 {pos.pos[0], pos.pos[1], pos.pos[2]}, {pos.rot[0], pos.rot[1], pos.rot[2]},
-                captureMotion(world.getAnimation(ptr)).group};
+                motion.group, motion.speed};
             for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return true;
             for (float f : actor.rotation) if (!std::isfinite(f) || std::abs(f) > 1000.f) return true;
             actors.push_back(std::move(actor));

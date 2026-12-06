@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows NPC position and rotation validation
+name: Morrowind Together - Windows NPC animation synchronization validation
 on:
   workflow_dispatch:
   push:
-    branches: [npc-position-rotation-0.5.2]
+    branches: [npc-animation-0.5.3]
 permissions:
   contents: read
 concurrency:

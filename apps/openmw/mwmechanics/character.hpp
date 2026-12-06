@@ -2,6 +2,8 @@
 #define GAME_MWMECHANICS_CHARACTER_HPP
 
 #include <deque>
+#include <chrono>
+#include <components/openmw-mp/PlayerSnapshot.hpp>
 
 #include <components/esm3/loadweap.hpp>
 
@@ -179,6 +181,10 @@ namespace MWMechanics
         bool mAttackSuccess{ false };
 
         bool mSkipAnim{ false };
+        mwmp::MotionGroup mMtMotion = mwmp::MotionGroup::Idle;
+        float mMtMotionSpeed = 1.f;
+        std::chrono::steady_clock::time_point mMtMotionExpires{};
+        bool mMtMotionWasActive = false;
 
         // counted for skill increase
         float mSecondsOfSwimming{ 0.f };
@@ -279,6 +285,7 @@ namespace MWMechanics
         void updatePtr(const MWWorld::Ptr& ptr);
 
         void update(float duration);
+        bool setMtNpcMotion(mwmp::MotionGroup group, float speed);
 
         bool onOpen() const;
         void onClose() const;

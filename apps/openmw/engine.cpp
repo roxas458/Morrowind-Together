@@ -1229,7 +1229,11 @@ void OMW::Engine::go()
                             || !mMtSession->isNpcSnapshotFresh(owner)) continue;
                         summary = mwmp::bindNativeNpcs(mWorld->getPlayerPtr(), batch,
                             [&](const MWWorld::Ptr& ptr, const mwmp::NpcState& target) {
-                                if (mwmp::applyNativeNpcTransform(*mWorld, ptr, cell, target, npcElapsed)) ++applied;
+                                if (mwmp::applyNativeNpcTransform(*mWorld, ptr, cell, target, npcElapsed))
+                                {
+                                    ++applied;
+                                    mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed);
+                                }
                             });
                         break; // Server admits only one publisher for the current cell.
                     }

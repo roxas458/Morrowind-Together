@@ -1493,6 +1493,12 @@ namespace MWMechanics
         }
     }
 
+    bool Actors::setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed)
+    {
+        const auto it = mIndex.find(ptr.mRef);
+        return it != mIndex.end() && it->second->getCharacterController().setMtNpcMotion(group, speed);
+    }
+
     void Actors::update(float duration, bool paused)
     {
         if (!paused)
