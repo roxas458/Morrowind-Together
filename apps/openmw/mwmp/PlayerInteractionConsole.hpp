@@ -46,6 +46,15 @@ namespace mwmp
                     + ": " + std::to_string(batch.actors.size()) + " NPC records");
             if (session.npcSnapshots().empty()) print("No NPC snapshots received.");
         }
+        else if (command == "/mt objectstatus")
+        {
+            const auto& status = session.objectBindingSummary();
+            print("Local object bindings: " + std::to_string(status.matched)
+                + ", missing: " + std::to_string(status.missing)
+                + ", wrong base/type: " + std::to_string(status.mismatched)
+                + ", ambiguous: " + std::to_string(status.ambiguous)
+                + ", different state: " + std::to_string(status.different));
+        }
         else if (command == "/mt objects")
         {
             for (const auto& [owner, batch] : session.objectSnapshots())
@@ -76,7 +85,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)

@@ -8,7 +8,7 @@
 #include "mwmp/NpcCapture.hpp"
 #include "mwmp/NativeNpcLifecycle.hpp"
 #include "mwmp/NativeNpcCells.hpp"
-#include "mwmp/ObjectCapture.hpp"
+#include "mwmp/NativeObjectBinding.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1114,6 +1114,8 @@ void OMW::Engine::go()
     auto mtNextStatistics = mtNextSnapshot;
     auto mtNextNpc = mtNextSnapshot;
     auto mtNextObject = mtNextSnapshot;
+    auto mtNextObjectBinding = mtNextSnapshot;
+    mwmp::PlayerCell mtObjectBindingCell;
     auto mtNextNpcBinding = mtNextSnapshot;
     auto mtPreviousNpcBinding = mtNextSnapshot;
     mwmp::PlayerCell mtBindingCell;
@@ -1161,7 +1163,8 @@ void OMW::Engine::go()
                 mtBindingCell = {};
                 mMtSession->setNpcBindingSummary({});
                 mMtSession->setNpcAppliedCount(0);
-                mtNextNpcBinding = mtPreviousNpcBinding = std::chrono::steady_clock::now();
+                mtNextNpcBinding = mtPreviousNpcBinding = mtNextObjectBinding = std::chrono::steady_clock::now();
+                mtObjectBindingCell = {};
                 mtLastPublishedCell = {};
                 mtNextSnapshot = mtNextInventory = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
                 mtPreviousFrame = mtNextSnapshot;
@@ -1212,6 +1215,36 @@ void OMW::Engine::go()
                 }
             }
             const auto& cell = visibility.local;
+            if (!mMtRemoteValidation)
+            {
+                if (!haveLocal || !mMtSession->isConnected() || mMtSession->objectSnapshots().empty())
+                {
+                    mMtSession->setObjectBindingSummary({});
+                    mtObjectBindingCell = {};
+                }
+                else if (cell != mtObjectBindingCell || now >= mtNextObjectBinding)
+                {
+                    mwmp::ObjectBindingSummary summary;
+                    const auto cells = mwmp::activeNpcCells(mWorld->getPlayerPtr(), mWorld->getWorldScene());
+                    mwmp::ObjectCellClaims claims;
+                    for (const auto& [key, batch] : mMtSession->objectSnapshots())
+                        if (cells.contains(batch.cell) && mMtSession->isObjectSnapshotFresh(key)) claims.add(batch);
+                    for (const auto& [key, batch] : mMtSession->objectSnapshots())
+                    {
+                        const auto store = cells.find(batch.cell);
+                        if (store == cells.end() || mMtSession->isLocalPlayer(key.first)
+                            || !mMtSession->isObjectSnapshotFresh(key)) continue;
+                        summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
+                            [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
+                                const auto local = mwmp::captureObjectState(ptr, batch.cell);
+                                return !local || !mwmp::sameObjectState(*local, remote);
+                            }));
+                    }
+                    mMtSession->setObjectBindingSummary(summary);
+                    mtObjectBindingCell = cell;
+                    mtNextObjectBinding = now + std::chrono::milliseconds(250);
+                }
+            }
             if (!mMtRemoteValidation)
             {
                 if (!haveLocal || !mMtSession->isConnected() || !mMtSession->hasRemoteNpcAuthority(cell))

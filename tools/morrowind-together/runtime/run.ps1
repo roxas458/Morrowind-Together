@@ -60,6 +60,7 @@ try {
                     if ($logA -notmatch 'MT_NPC_CELL_SCOPE_OK' -or $logB -notmatch 'MT_NPC_CELL_SCOPE_OK' -or $logA -notmatch 'MT_NPC_MULTICELL_OK A' -or $logB -notmatch 'MT_NPC_MULTICELL_OK B') { throw 'Missing NPC multicell validation marker' }
                     if ($logA -notmatch 'MT_NPC_STABILITY_OK' -or $logB -notmatch 'MT_NPC_STABILITY_OK' -or $logA -notmatch 'MT_NPC_TRAFFIC_SUPPRESSION_OK A' -or $logB -notmatch 'MT_NPC_CACHE_EXPIRY_OK B') { throw 'Missing NPC stability marker' }
                     if ($logA -notmatch 'MT_OBJECT_CODEC_OK' -or $logB -notmatch 'MT_OBJECT_CODEC_OK' -or $logA -notmatch 'MT_OBJECT_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_OBJECT_ROUNDTRIP_OK B') { throw 'Missing object synchronization marker' }
+                    if ($logA -notmatch 'MT_OBJECT_BINDING_OK' -or $logB -notmatch 'MT_OBJECT_BINDING_OK') { throw 'Missing object identity validation marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }

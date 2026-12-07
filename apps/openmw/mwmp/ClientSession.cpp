@@ -76,6 +76,7 @@ struct mwmp::ClientSession::Impl
     std::uint32_t sequence = 0;
     std::uint32_t npcSequence = 0, objectSequence = 0;
     std::map<NpcOwnerCell, ObjectBatch> objects;
+    ObjectBindingSummary objectBinding;
     std::map<NpcOwnerCell, std::chrono::steady_clock::time_point> objectReceived;
     void pruneObjectOwner(RemotePlayerId owner, const PlayerCell& center)
     {
@@ -139,6 +140,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcSequence = 0;
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
+    mImpl->objectBinding = {};
     mImpl->publishedCell = {};
     mImpl->npcs.clear();
     mImpl->npcBinding = {};
@@ -316,6 +318,19 @@ bool mwmp::ClientSession::publishObjects(const PlayerCell& cell, const std::vect
 
 const std::map<mwmp::NpcOwnerCell, mwmp::ObjectBatch>& mwmp::ClientSession::objectSnapshots() const
 { return mImpl->objects; }
+
+bool mwmp::ClientSession::isObjectSnapshotFresh(const NpcOwnerCell& key) const
+{
+    const auto it = mImpl->objectReceived.find(key);
+    return isConnected() && mImpl->objects.contains(key) && it != mImpl->objectReceived.end()
+        && objectLeaseFresh(it->second, std::chrono::steady_clock::now());
+}
+
+void mwmp::ClientSession::setObjectBindingSummary(const ObjectBindingSummary& summary)
+{ mImpl->objectBinding = summary; }
+
+const mwmp::ObjectBindingSummary& mwmp::ClientSession::objectBindingSummary() const
+{ return mImpl->objectBinding; }
 
 bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
 {
@@ -856,6 +871,7 @@ namespace
         const mwmp::ClientManifest manifest{{"MT-test.esm", 3421780262u}};
         const auto clean = [&] {
             return !session.isConnected() && !session.poll() && session.roster().empty() && session.npcSnapshots().empty() && session.objectSnapshots().empty()
+                && session.objectBindingSummary() == mwmp::ObjectBindingSummary{}
                 && session.remoteSnapshots().empty() && session.remoteInventories().empty()
                 && session.remoteStatistics().empty() && session.acknowledgedInventory().revision == 0
                 && session.acknowledgedStatistics().revision == 0 && session.takeInteractionEvents().empty()
@@ -1168,8 +1184,46 @@ namespace
         return writeObjectBatch(full, RakNet::RakNetGUID{}, batch) && full.GetNumberOfBytesUsed() <= maxObjectPacketBytes;
     }
 
+    bool objectBindingTest()
+    {
+        using namespace mwmp;
+        const auto room = PlayerCell::interior("test");
+        ObjectBindingIndex<int> index;
+        index.add(0, 77, "FIXTURE", ObjectKind::Door, 1);
+        index.add(1, 77, "fixture", ObjectKind::Door, 2);
+        index.add(0, 78, "fixture", ObjectKind::Container, 3);
+        index.add(0, 79, "fixture", ObjectKind::Activator, 4);
+        index.add(0, 79, "fixture", ObjectKind::Activator, 5);
+        ObjectState door{0, 77, "fixture", ObjectKind::Door};
+        ObjectBatch batch{1, room, {door,
+            {1, 77, "fixture", ObjectKind::Door}, {0, 78, "fixture", ObjectKind::Door},
+            {0, 79, "fixture", ObjectKind::Activator}, {0, 80, "fixture", ObjectKind::Container}}, true};
+        ObjectCellClaims claims; claims.add(batch);
+        unsigned visits = 0;
+        const auto visit = [&](int handle, const ObjectState& value) {
+            ++visits;
+            return handle == 2 && value.contentFile == 1;
+        };
+        const auto summary = bindObjectBatch(room, batch, index, claims, visit);
+        if (summary != ObjectBindingSummary{2, 1, 1, 1, 1} || visits != 2) return false;
+        if (bindObjectBatch(PlayerCell::interior("other"), batch, index, claims, visit) != ObjectBindingSummary{}
+            || visits != 2) return false;
+        auto wrong = door; wrong.baseId = "different";
+        if (index.find(wrong).first != ObjectBindingResult::Mismatched) return false;
+        auto same = door; same.baseId = "FIXTURE"; same.position[0] = 0.1f;
+        if (!sameObjectState(door, same)) return false;
+        same.enabled = false;
+        if (sameObjectState(door, same)) return false;
+        ObjectBatch duplicate{2, PlayerCell::interior("other"), {door}, true};
+        claims.add(duplicate);
+        const auto conflicted = bindObjectBatch(room, batch, index, claims, visit);
+        return conflicted.matched == 1 && conflicted.ambiguous == 2;
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!objectBindingTest()) return 56;
+        std::cout << "MT_OBJECT_BINDING_OK" << std::endl;
         if (!objectCodecTest()) return 55;
         std::cout << "MT_OBJECT_CODEC_OK" << std::endl;
         if (!npcStabilityTest()) return 54;
@@ -1350,8 +1404,19 @@ namespace
                 if (batch.cell == mwmp::PlayerCell::interior("MT-probe-cell") && batch.complete
                     && session.isLocalPlayer(key.first) == first)
                 {
-                    objectSeen |= batch.objects == std::vector<mwmp::ObjectState>{object};
-                    objectChangedSeen |= batch.objects == std::vector<mwmp::ObjectState>{objectChanged};
+                    mwmp::ObjectBindingIndex<int> index;
+                    index.add(object.contentFile, object.reference, object.baseId, object.kind, 17);
+                    mwmp::ObjectCellClaims claims; claims.add(batch);
+                    bool matched = false;
+                    const auto summary = mwmp::bindObjectBatch(batch.cell, batch, index, claims,
+                        [&](int handle, const mwmp::ObjectState& value) {
+                            matched = handle == 17 && (value == object || value == objectChanged);
+                            return !mwmp::sameObjectState(object, value);
+                        });
+                    objectSeen |= matched && summary.matched == 1 && summary.different == 0
+                        && batch.objects == std::vector<mwmp::ObjectState>{object};
+                    objectChangedSeen |= matched && summary.matched == 1 && summary.different == 1
+                        && batch.objects == std::vector<mwmp::ObjectState>{objectChanged};
                 }
             for (const auto& [key, batch] : session.npcSnapshots())
                 if (batch.cell == npcExterior && session.npcSnapshots().contains({key.first, npcNeighbor}))
