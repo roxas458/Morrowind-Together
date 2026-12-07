@@ -10,16 +10,6 @@ namespace mwmp
 {
     static_assert(ID_MT_NPC_SNAPSHOT <= 255);
     constexpr unsigned maxNpcPacketBytes = 24576;
-    inline bool validNpcState(const NpcState& actor)
-    {
-        if (actor.contentFile < -1 || actor.contentFile >= 1000 || !actor.reference
-            || actor.baseId.empty() || actor.baseId.size() > 128 || actor.baseId.find('\0') != std::string::npos
-            || static_cast<unsigned>(actor.motion) >= motionNames.size()
-            || !std::isfinite(actor.motionSpeed) || actor.motionSpeed < 0.1f || actor.motionSpeed > 4.f) return false;
-        for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;
-        for (float f : actor.rotation) if (!std::isfinite(f) || std::abs(f) > 1000.f) return false;
-        return validNpcStatistics(actor.statistics) && validNpcCombat(actor.combat);
-    }
     inline bool validNpcBatch(const NpcBatch& value)
     {
         if (!value.sequence || !validCell(value.cell) || value.cell.kind == CellKind::Unavailable

@@ -4,7 +4,7 @@
 #include "NativeNpcStatistics.hpp"
 #include "NativeNpcCombat.hpp"
 #include <components/openmw-mp/NpcSnapshot.hpp>
-#include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
+#include <components/openmw-mp/NpcTransform.hpp>
 #include "../mwbase/world.hpp"
 #include "../mwworld/refdata.hpp"
 #include "../mwworld/class.hpp"

@@ -4,6 +4,7 @@
 #include <components/openmw-mp/NpcCombat.hpp>
 #include <vector>
 #include <chrono>
+#include <cmath>
 
 namespace mwmp
 {
@@ -20,6 +21,16 @@ namespace mwmp
         NpcCombat combat;
         bool operator==(const NpcState&) const = default;
     };
+    inline bool validNpcState(const NpcState& actor)
+    {
+        if (actor.contentFile < -1 || actor.contentFile >= 1000 || !actor.reference
+            || actor.baseId.empty() || actor.baseId.size() > 128 || actor.baseId.find('\0') != std::string::npos
+            || static_cast<unsigned>(actor.motion) >= motionNames.size()
+            || !std::isfinite(actor.motionSpeed) || actor.motionSpeed < 0.1f || actor.motionSpeed > 4.f) return false;
+        for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;
+        for (float f : actor.rotation) if (!std::isfinite(f) || std::abs(f) > 1000.f) return false;
+        return validNpcStatistics(actor.statistics) && validNpcCombat(actor.combat);
+    }
     constexpr unsigned maxNpcStates = 32;
     inline bool npcCellInScope(const PlayerCell& center, const PlayerCell& cell)
     {
