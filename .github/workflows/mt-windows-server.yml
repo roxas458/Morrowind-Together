@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows NPC synchronization stability validation
+name: Morrowind Together - Windows object synchronization foundation validation
 on:
   workflow_dispatch:
   push:
-    branches: [npc-stability-0.5.9]
+    branches: [object-foundation-0.6.0]
 permissions:
   contents: read
 concurrency:

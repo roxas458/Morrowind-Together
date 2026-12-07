@@ -327,6 +327,9 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         std::erase_if(previewNpcs, [&](const auto& entry) {
             return entry.first.first == packet->guid && !npcCellInScope(value.cell, entry.first.second);
         });
+        std::erase_if(previewObjects, [&](const auto& entry) {
+            return entry.first.first == packet->guid && !npcCellInScope(value.cell, entry.first.second);
+        });
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_CELL_CHANGE");
     }
     // Only send preview state to other authenticated snapshot participants.
@@ -336,6 +339,12 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         {
             RakNet::BitStream out;
             if (writeSnapshot(out, guid, entry.value))
+                peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+        }
+        for (const auto& [key, entry] : previewObjects)
+        {
+            RakNet::BitStream out;
+            if (objectLeaseFresh(entry.received, now) && writeObjectBatch(out, key.first, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
         for (const auto& [key, entry] : previewNpcs)
@@ -519,10 +528,52 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
 }
 
+void Networking::expireObjectAuthority(std::chrono::steady_clock::time_point now)
+{
+    std::erase_if(previewObjects, [&](const auto& entry) { return !objectLeaseFresh(entry.second.received, now); });
+}
+
+void Networking::processObjectSnapshot(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    const auto participant = previewPlayers.find(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || packet->length > maxObjectPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char type{};
+    RakNet::RakNetGUID claimed;
+    ObjectBatch value;
+    if (!input.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !input.Read(claimed)
+        || claimed != packet->guid || !readObjectBatch(input, value)
+        || !npcCellInScope(participant->second.value.cell, value.cell)) return;
+    const auto now = std::chrono::steady_clock::now();
+    expireObjectAuthority(now);
+    for (const auto& [key, entry] : previewObjects)
+        if (key.first != packet->guid && key.second == value.cell)
+        {
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_CONFLICT");
+            return;
+        }
+    const auto watermark = previewObjectSequences.find(packet->guid);
+    if (watermark != previewObjectSequences.end() && value.sequence <= watermark->second) return;
+    const auto key = std::make_pair(packet->guid, value.cell);
+    const auto old = previewObjects.find(key);
+    if (old != previewObjects.end() && now - old->second.received < std::chrono::milliseconds(400)) return;
+    RakNet::BitStream out;
+    if (!writeObjectBatch(out, packet->guid, value)) return;
+    previewObjects.insert_or_assign(key, ObjectEntry{value, now});
+    previewObjectSequences.insert_or_assign(packet->guid, value.sequence);
+    for (const auto& [guid, entry] : previewPlayers)
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_SNAPSHOT_ACCEPTED");
+}
+
 void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
 {
     std::erase_if(previewNpcs, [&](const auto& entry) { return entry.first.first == guid; });
     previewNpcSequences.erase(guid);
+    std::erase_if(previewObjects, [&](const auto& entry) { return entry.first.first == guid; });
+    previewObjectSequences.erase(guid);
     previewChat.erase(guid);
     previewStatistics.erase(guid);
     previewInventories.erase(guid);
@@ -549,6 +600,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processPreviewChat(packet);
     else if (packet->data[0] == ID_MT_NPC_SNAPSHOT)
         processNpcSnapshot(packet);
+    else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
+        processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
@@ -758,6 +811,7 @@ int Networking::mainLoop(bool headless)
     while (running && !killLoop)
     {
         expireNpcAuthority(std::chrono::steady_clock::now());
+        expireObjectAuthority(std::chrono::steady_clock::now());
 #ifndef _WIN32
         sigaction(SIGTERM, &sigIntHandler, NULL);
         sigaction(SIGINT, &sigIntHandler, NULL);

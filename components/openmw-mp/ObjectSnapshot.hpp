@@ -1,0 +1,52 @@
+#pragma once
+#include <components/openmw-mp/NpcTransform.hpp>
+#include <set>
+#include <tuple>
+
+namespace mwmp
+{
+    enum class ObjectKind : std::uint8_t { Door, Container, Activator };
+    struct ObjectState
+    {
+        std::int32_t contentFile = -1;
+        std::uint32_t reference = 0;
+        std::string baseId;
+        ObjectKind kind = ObjectKind::Door;
+        bool enabled = true;
+        std::uint32_t count = 1;
+        std::array<float, 3> position{}, rotation{};
+        float scale = 1.f;
+        bool operator==(const ObjectState&) const = default;
+    };
+    constexpr unsigned maxObjectStates = 64;
+    struct ObjectBatch
+    {
+        std::uint32_t sequence = 0;
+        PlayerCell cell;
+        std::vector<ObjectState> objects;
+        bool complete = false;
+    };
+    inline bool validObjectState(const PlayerCell& cell, const ObjectState& value)
+    {
+        if (value.contentFile < 0 || value.contentFile >= 1000 || !value.reference
+            || value.baseId.empty() || value.baseId.size() > 128 || value.baseId.find('\0') != std::string::npos
+            || static_cast<unsigned>(value.kind) > static_cast<unsigned>(ObjectKind::Activator)
+            || value.count > 1000000 || !std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f
+            || !npcPositionInCell(cell, value.position)) return false;
+        for (auto v : value.rotation) if (!std::isfinite(v) || std::abs(v) > 1000.f) return false;
+        return true;
+    }
+    inline bool validObjectBatch(const ObjectBatch& batch)
+    {
+        if (!batch.sequence || !validCell(batch.cell) || batch.cell.kind == CellKind::Unavailable
+            || batch.objects.size() > maxObjectStates) return false;
+        std::set<std::pair<std::int32_t, std::uint32_t>> ids;
+        for (const auto& value : batch.objects)
+            if (!validObjectState(batch.cell, value) || !ids.emplace(value.contentFile, value.reference).second)
+                return false;
+        return true;
+    }
+    inline constexpr auto objectLeaseTimeout = std::chrono::seconds(3);
+    inline bool objectLeaseFresh(std::chrono::steady_clock::time_point stamp, std::chrono::steady_clock::time_point now)
+    { return now >= stamp && now - stamp < objectLeaseTimeout; }
+}

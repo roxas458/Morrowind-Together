@@ -46,6 +46,15 @@ namespace mwmp
                     + ": " + std::to_string(batch.actors.size()) + " NPC records");
             if (session.npcSnapshots().empty()) print("No NPC snapshots received.");
         }
+        else if (command == "/mt objects")
+        {
+            for (const auto& [owner, batch] : session.objectSnapshots())
+                print("Cell " + batch.cell.id + (batch.cell.kind == CellKind::Exterior
+                    ? " [" + std::to_string(batch.cell.x) + "," + std::to_string(batch.cell.y) + "]" : "")
+                    + ": " + std::to_string(batch.objects.size()) + " object records"
+                    + (batch.complete ? " (complete)" : " (partial)"));
+            if (session.objectSnapshots().empty()) print("No object snapshots received.");
+        }
         else if (command == "/mt players")
         {
             print("Players: " + std::to_string(session.roster().size()));
@@ -67,7 +76,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)

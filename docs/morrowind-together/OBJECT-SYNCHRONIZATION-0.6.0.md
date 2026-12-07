@@ -1,0 +1,5 @@
+# 0.6.0 Object Synchronization Foundation
+
+Protocol 27 adds bounded ObjectBatch messages with content file index, reference index, base ID, kind, enabled flag, count, position, rotation and scale. Read-only ESM3 capture covers static doors, containers and activators in the loaded current interior or nearby active exterior cells. Maximum 64 records per cell, 16 KiB packet. Partial batches explicitly marked. Object authority is separate from NPC authority: one publisher per cell, three-second lease, sequence watermark and 400 ms server admission interval. Engine samples once per second; client caches server relays, prunes on expiry, cell change and disconnect. Late join replays fresh batches. /mt objects lists cached cells.
+
+No native remote mutations, door open/lock, container contents, object activation, pickups, dynamic references, cross-cell moves or persistence yet. No game world is modified by object packet receipt. Automated A/B probes check codec, malformed values, duplicate IDs, size cap and two exact state round trips; retain all previous tests. Native capture needs actual gameplay testing. Windows validation pending.

@@ -8,6 +8,7 @@
 #include "mwmp/NpcCapture.hpp"
 #include "mwmp/NativeNpcLifecycle.hpp"
 #include "mwmp/NativeNpcCells.hpp"
+#include "mwmp/ObjectCapture.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1112,6 +1113,7 @@ void OMW::Engine::go()
     bool mtInventoryWarning = false;
     auto mtNextStatistics = mtNextSnapshot;
     auto mtNextNpc = mtNextSnapshot;
+    auto mtNextObject = mtNextSnapshot;
     auto mtNextNpcBinding = mtNextSnapshot;
     auto mtPreviousNpcBinding = mtNextSnapshot;
     mwmp::PlayerCell mtBindingCell;
@@ -1161,7 +1163,7 @@ void OMW::Engine::go()
                 mMtSession->setNpcAppliedCount(0);
                 mtNextNpcBinding = mtPreviousNpcBinding = std::chrono::steady_clock::now();
                 mtLastPublishedCell = {};
-                mtNextSnapshot = mtNextInventory = mtNextStatistics = mtNextNpc = std::chrono::steady_clock::now();
+                mtNextSnapshot = mtNextInventory = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
                 mtPreviousFrame = mtNextSnapshot;
                 mtInventoryWarning = mtStatisticsWarning = false;
                 mtWasConnected = connected;
@@ -1310,6 +1312,18 @@ void OMW::Engine::go()
                         mMtSession->publishNpcs(npcCell, actors, complete);
                     }
                     mtNextNpc = now + std::chrono::milliseconds(500);
+                }
+                if (haveLocal && !mMtRemoteValidation && now >= mtNextObject)
+                {
+                    const auto player = mWorld->getPlayerPtr();
+                    for (const auto& [objectCell, store] : mwmp::activeNpcCells(player, mWorld->getWorldScene()))
+                    {
+                        if (mMtSession->hasRemoteObjectAuthority(objectCell)) continue;
+                        bool complete = false;
+                        const auto objects = mwmp::captureObjects(store, complete);
+                        mMtSession->publishObjects(objectCell, objects, complete);
+                    }
+                    mtNextObject = now + std::chrono::seconds(1);
                 }
                 ++mtFixtureSequence;
                 mtNextSnapshot = now + std::chrono::milliseconds(100);

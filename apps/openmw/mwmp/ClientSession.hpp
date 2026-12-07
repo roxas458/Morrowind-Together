@@ -11,6 +11,7 @@
 #include <components/openmw-mp/PlayerInteraction.hpp>
 #include <map>
 #include <components/openmw-mp/NpcBinding.hpp>
+#include <components/openmw-mp/ObjectSnapshot.hpp>
 
 namespace mwmp
 {
@@ -40,6 +41,9 @@ namespace mwmp
             PlayerIdentity identity;
             std::string text;
         };
+        bool publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete = false);
+        const std::map<NpcOwnerCell, ObjectBatch>& objectSnapshots() const;
+        bool hasRemoteObjectAuthority(const PlayerCell& cell) const;
         bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete = false);
         const std::map<NpcOwnerCell, NpcBatch>& npcSnapshots() const;
         bool isLocalPlayer(RemotePlayerId id) const;

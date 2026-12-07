@@ -59,6 +59,7 @@ try {
                     if ($logA -notmatch 'MT_NPC_COMBAT_OK' -or $logB -notmatch 'MT_NPC_COMBAT_OK') { throw 'Missing NPC combat validation marker' }
                     if ($logA -notmatch 'MT_NPC_CELL_SCOPE_OK' -or $logB -notmatch 'MT_NPC_CELL_SCOPE_OK' -or $logA -notmatch 'MT_NPC_MULTICELL_OK A' -or $logB -notmatch 'MT_NPC_MULTICELL_OK B') { throw 'Missing NPC multicell validation marker' }
                     if ($logA -notmatch 'MT_NPC_STABILITY_OK' -or $logB -notmatch 'MT_NPC_STABILITY_OK' -or $logA -notmatch 'MT_NPC_TRAFFIC_SUPPRESSION_OK A' -or $logB -notmatch 'MT_NPC_CACHE_EXPIRY_OK B') { throw 'Missing NPC stability marker' }
+                    if ($logA -notmatch 'MT_OBJECT_CODEC_OK' -or $logB -notmatch 'MT_OBJECT_CODEC_OK' -or $logA -notmatch 'MT_OBJECT_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_OBJECT_ROUNDTRIP_OK B') { throw 'Missing object synchronization marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
@@ -94,6 +95,7 @@ try {
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_STATISTICS_ACCEPTED revision=').Count -lt (6 + $sessionRounds))) { throw 'Missing accepted statistics revisions' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_CELL_CHANGE').Count -lt 4)) { throw 'Missing server-side cell changes' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne $expectedParticipants)) { throw 'Unexpected accepted chat count' }
+    if ($PlayerSync -and [regex]::Matches($output, 'MT_OBJECT_SNAPSHOT_ACCEPTED').Count -lt 2) { throw 'Missing accepted object snapshots' }
     if ($PlayerSync -and ($output -notmatch 'MT_NPC_AUTHORITY_CONFLICT' -or $output -notmatch 'MT_NPC_AUTHORITY_EXPIRED' -or [regex]::Matches($output, 'MT_NPC_AUTHORITY_ACQUIRED').Count -lt 3)) { throw 'NPC authority lifecycle mismatch' }
     Write-Host 'Local server runtime validation passed'
 } finally {

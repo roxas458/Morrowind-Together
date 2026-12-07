@@ -4,6 +4,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
+#include <components/openmw-mp/Packets/Object/ObjectSnapshot.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/NpcLifecycle.hpp>
 #include <components/openmw-mp/NpcStability.hpp>
@@ -73,7 +74,16 @@ struct mwmp::ClientSession::Impl
     RakNet::SystemAddress server;
     bool connected = false;
     std::uint32_t sequence = 0;
-    std::uint32_t npcSequence = 0;
+    std::uint32_t npcSequence = 0, objectSequence = 0;
+    std::map<NpcOwnerCell, ObjectBatch> objects;
+    std::map<NpcOwnerCell, std::chrono::steady_clock::time_point> objectReceived;
+    void pruneObjectOwner(RemotePlayerId owner, const PlayerCell& center)
+    {
+        std::erase_if(objects, [&](const auto& entry) {
+            if (entry.first.first != owner || npcCellInScope(center, entry.first.second)) return false;
+            objectReceived.erase(entry.first); return true;
+        });
+    }
     PlayerCell publishedCell;
     std::map<NpcOwnerCell, NpcBatch> npcs;
     NpcBindingSummary npcBinding;
@@ -127,6 +137,8 @@ void mwmp::ClientSession::disconnect()
     mImpl->remote.clear();
     mImpl->sequence = 0;
     mImpl->npcSequence = 0;
+    mImpl->objectSequence = 0;
+    mImpl->objects.clear(); mImpl->objectReceived.clear();
     mImpl->publishedCell = {};
     mImpl->npcs.clear();
     mImpl->npcBinding = {};
@@ -283,10 +295,34 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
     if (cell != mImpl->publishedCell)
     {
         mImpl->pruneNpcOwner(mImpl->peer->GetMyGUID().g, cell);
+        mImpl->pruneObjectOwner(mImpl->peer->GetMyGUID().g, cell);
         std::erase_if(mImpl->npcSent, [&](const auto& entry) { return !npcCellInScope(cell, entry.first); });
         mImpl->publishedCell = cell;
     }
     return true;
+}
+
+bool mwmp::ClientSession::publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete)
+{
+    if (!isConnected() || !mImpl->sequence || !npcCellInScope(mImpl->publishedCell, cell)
+        || mImpl->objectSequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    ObjectBatch batch{mImpl->objectSequence + 1, cell, objects, complete};
+    RakNet::BitStream out;
+    if (!writeObjectBatch(out, mImpl->peer->GetMyGUID(), batch)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->objectSequence = batch.sequence;
+    return true;
+}
+
+const std::map<mwmp::NpcOwnerCell, mwmp::ObjectBatch>& mwmp::ClientSession::objectSnapshots() const
+{ return mImpl->objects; }
+
+bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
+{
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& [key, stamp] : mImpl->objectReceived)
+        if (!isLocalPlayer(key.first) && key.second == cell && objectLeaseFresh(stamp, now)) return true;
+    return false;
 }
 
 bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete)
@@ -481,18 +517,37 @@ bool mwmp::ClientSession::poll()
             return false;
         }
         const auto id = packet->data[0];
-        const unsigned cap = id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
+        const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
+            : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_PLAYER_INVENTORY ? maxInventoryPacketBytes
             : id == ID_MT_PLAYER_STATISTICS ? maxStatisticsPacketBytes
             : (id == ID_MT_PLAYER_PRESENCE || id == ID_MT_PLAYER_CHAT) ? maxInteractionPacketBytes : maxSnapshotBytes;
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT) continue;
+            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_OBJECT_SNAPSHOT)
+        {
+            ObjectBatch value;
+            if (!readObjectBatch(input, value)) continue;
+            const auto remote = mImpl->remote.find(guid.g);
+            if (guid == mImpl->peer->GetMyGUID() ? !npcCellInScope(mImpl->publishedCell, value.cell)
+                : remote == mImpl->remote.end() || !npcCellInScope(remote->second.cell, value.cell)) continue;
+            const NpcOwnerCell key{guid.g, value.cell};
+            const auto old = mImpl->objects.find(key);
+            if (old != mImpl->objects.end() && old->second.sequence >= value.sequence) continue;
+            std::erase_if(mImpl->objects, [&](const auto& entry) {
+                if (entry.first.first == guid.g || entry.first.second != value.cell) return false;
+                mImpl->objectReceived.erase(entry.first); return true;
+            });
+            mImpl->objects.insert_or_assign(key, std::move(value));
+            mImpl->objectReceived.insert_or_assign(key, std::chrono::steady_clock::now());
+            continue;
+        }
         if (type == ID_MT_NPC_SNAPSHOT)
         {
             NpcBatch value;
@@ -581,6 +636,7 @@ bool mwmp::ClientSession::poll()
             {
                 mImpl->remote.erase(guid.g);
                 mImpl->pruneNpcOwner(guid.g, {});
+                mImpl->pruneObjectOwner(guid.g, {});
                 mImpl->inventories.erase(guid.g);
                 mImpl->statistics.erase(guid.g);
                 const auto person = mImpl->roster.find(guid.g);
@@ -600,11 +656,20 @@ bool mwmp::ClientSession::poll()
         if (old == mImpl->remote.end() || old->second.sequence < value.sequence)
         {
             if (old != mImpl->remote.end() && old->second.cell != value.cell)
+            {
                 mImpl->pruneNpcOwner(guid.g, value.cell);
+                mImpl->pruneObjectOwner(guid.g, value.cell);
+            }
             mImpl->remote.insert_or_assign(guid.g, std::move(value));
         }
     }
-    mImpl->npcExpired += expireNpcCache(mImpl->npcs, mImpl->npcReceived, std::chrono::steady_clock::now());
+    const auto now = std::chrono::steady_clock::now();
+    mImpl->npcExpired += expireNpcCache(mImpl->npcs, mImpl->npcReceived, now);
+    std::erase_if(mImpl->objects, [&](const auto& entry) {
+        const auto stamp = mImpl->objectReceived.find(entry.first);
+        if (stamp != mImpl->objectReceived.end() && objectLeaseFresh(stamp->second, now)) return false;
+        mImpl->objectReceived.erase(entry.first); return true;
+    });
     if (mImpl->peer->GetConnectionState(mImpl->server) != RakNet::IS_CONNECTED)
     {
         mImpl->connected = false;
@@ -790,7 +855,7 @@ namespace
         mwmp::ClientSession session;
         const mwmp::ClientManifest manifest{{"MT-test.esm", 3421780262u}};
         const auto clean = [&] {
-            return !session.isConnected() && !session.poll() && session.roster().empty() && session.npcSnapshots().empty()
+            return !session.isConnected() && !session.poll() && session.roster().empty() && session.npcSnapshots().empty() && session.objectSnapshots().empty()
                 && session.remoteSnapshots().empty() && session.remoteInventories().empty()
                 && session.remoteStatistics().empty() && session.acknowledgedInventory().revision == 0
                 && session.acknowledgedStatistics().revision == 0 && session.takeInteractionEvents().empty()
@@ -1071,8 +1136,42 @@ namespace
             && values.contains(1) && times.size() == 1;
     }
 
+    bool objectCodecTest()
+    {
+        using namespace mwmp;
+        ObjectState door{0, 77, "fixture-door", ObjectKind::Door, true, 1, {10.f, 20.f, 30.f}};
+        ObjectBatch batch{1, PlayerCell::interior("test"), {door}, true};
+        RakNet::BitStream packet;
+        if (!writeObjectBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; ObjectBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !packet.Read(guid)
+            || !readObjectBatch(packet, decoded) || decoded.objects != batch.objects
+            || decoded.cell != batch.cell || decoded.sequence != 1 || !decoded.complete) return false;
+        batch.objects.push_back(door);
+        if (validObjectBatch(batch)) return false;
+        batch.objects.pop_back();
+        batch.objects[0].scale = std::numeric_limits<float>::quiet_NaN();
+        if (validObjectBatch(batch)) return false;
+        batch.objects[0] = door; batch.objects[0].contentFile = -1;
+        if (validObjectBatch(batch)) return false;
+        batch.objects[0] = door; batch.objects[0].kind = static_cast<ObjectKind>(99);
+        if (validObjectBatch(batch)) return false;
+        batch.objects[0] = door; batch.cell = PlayerCell::exterior("sys::default", 1, 0);
+        if (validObjectBatch(batch)) return false;
+        batch.cell = PlayerCell::interior("test"); batch.objects.clear();
+        for (unsigned i = 1; i <= maxObjectStates; ++i)
+        {
+            auto object = door; object.reference = i; object.baseId = std::string(128, 'a');
+            batch.objects.push_back(std::move(object));
+        }
+        RakNet::BitStream full;
+        return writeObjectBatch(full, RakNet::RakNetGUID{}, batch) && full.GetNumberOfBytesUsed() <= maxObjectPacketBytes;
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!objectCodecTest()) return 55;
+        std::cout << "MT_OBJECT_CODEC_OK" << std::endl;
         if (!npcStabilityTest()) return 54;
         std::cout << "MT_NPC_STABILITY_OK" << std::endl;
         if (!npcCellScopeTest()) return 53;
@@ -1108,6 +1207,9 @@ namespace
         bool sawRoster = false, sawPeerJoin = false, sawPeerLeave = false;
         bool chatSent = false, ownChat = false, peerChat = false;
         bool npcSent = false, npcSeen = false, npcRunSent = false, npcRunSeen = false;
+        bool objectSent = false, objectChangedSent = false, objectSeen = false, objectChangedSeen = false;
+        const mwmp::ObjectState object{0, 77, "mt-object-fixture", mwmp::ObjectKind::Door, true, 1, {10.f,20.f,30.f}};
+        auto objectChanged = object; objectChanged.enabled = false; objectChanged.rotation[2] = 1.f;
         bool conflictSent = false, handoffSeen = false, reclaimSeen = false;
         bool neighborSent = false, multiCellSeen = false, suppressionSeen = false;
         const auto npcExterior = mwmp::PlayerCell::exterior("sys::default", -2, 5);
@@ -1197,6 +1299,10 @@ namespace
                     session.publishNpcs(npcExterior, {}, true);
                     suppressionSeen = session.npcSuppressedCount() > 0;
                 }
+                if (first && stage == 2 && !objectSent)
+                    objectSent = session.publishObjects(cell, {object}, true);
+                else if (first && objectSent && !objectChangedSent && age >= std::chrono::milliseconds(4300))
+                    objectChangedSent = session.publishObjects(cell, {objectChanged}, true);
                 if (first && stage == 2 && !npcSent)
                     npcSent = session.publishNpcs(cell, {npc});
                 else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
@@ -1240,6 +1346,13 @@ namespace
                 if (event.kind == Kind::Chat && event.identity.name == ownName && event.text == ownText) ownChat = true;
                 if (event.kind == Kind::Chat && event.identity.name == peerName && event.text == peerText) peerChat = true;
             }
+            for (const auto& [key, batch] : session.objectSnapshots())
+                if (batch.cell == mwmp::PlayerCell::interior("MT-probe-cell") && batch.complete
+                    && session.isLocalPlayer(key.first) == first)
+                {
+                    objectSeen |= batch.objects == std::vector<mwmp::ObjectState>{object};
+                    objectChangedSeen |= batch.objects == std::vector<mwmp::ObjectState>{objectChanged};
+                }
             for (const auto& [key, batch] : session.npcSnapshots())
                 if (batch.cell == npcExterior && session.npcSnapshots().contains({key.first, npcNeighbor}))
                     multiCellSeen = true;
@@ -1322,12 +1435,13 @@ namespace
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
+            if (!first && seen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_OBJECT_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_NPC_CACHE_EXPIRY_OK B" << std::endl;
                 std::cout << "MT_NPC_MULTICELL_OK B" << std::endl;
                 std::cout << "MT_NPC_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -1339,10 +1453,11 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (first && seen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_OBJECT_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_NPC_TRAFFIC_SUPPRESSION_OK A" << std::endl;
                 std::cout << "MT_NPC_MULTICELL_OK A" << std::endl;
                 std::cout << "MT_NPC_AUTHORITY_RECLAIM_OK A" << std::endl;
