@@ -1816,6 +1816,42 @@ namespace
         return !registry.snapshot.entries.at(id).rewardObserved && validQuestAuthority(registry.snapshot);
     }
 
+    bool worldFoundationTest()
+    {
+        using namespace mwmp;
+        using Clock = std::chrono::steady_clock;
+        const auto now = Clock::time_point{} + std::chrono::seconds(60);
+        WorldRegistry registry;
+        WorldProposal first{1, {12, 8.f, 30.f, 1, 2, 0.25f}};
+        if (!registry.accept(1, first, now) || registry.checkpoint.revision != 1) return false;
+        if (registry.accept(2, first, now + std::chrono::seconds(1))
+            || registry.accept(1, first, now + std::chrono::seconds(1))) return false;
+        auto next = first; next.sequence = 2; next.values.hour = 18.f;
+        if (!registry.accept(1, next, now + std::chrono::seconds(1))) return false;
+        auto heartbeat = next; ++heartbeat.sequence;
+        const auto revision = registry.checkpoint.revision;
+        if (!registry.accept(1, heartbeat, now + std::chrono::seconds(3))
+            || registry.checkpoint.revision != revision) return false;
+        if (registry.expire(now + std::chrono::seconds(10))
+            || !registry.expire(now + std::chrono::seconds(11)) || registry.checkpoint.owner
+            || registry.checkpoint.values != next.values) return false;
+        if (registry.accept(2, first, now + std::chrono::seconds(12))
+            || !registry.accept(2, next, now + std::chrono::seconds(12))) return false;
+        auto invalid = next; invalid.values.hour = 24.f;
+        if (validWorldProposal(invalid)) return false;
+        RakNet::BitStream out;
+        if (!writeWorldProposal(out, RakNet::RakNetGUID{}, next)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; WorldProposal decoded;
+        if (!out.Read(type) || type != ID_MT_WORLD_PROPOSAL || !out.Read(guid)
+            || !readWorldProposal(out, decoded) || decoded.sequence != next.sequence || decoded.values != next.values) return false;
+        RakNet::BitStream state;
+        SharedWorld shared;
+        if (!writeSharedWorld(state, RakNet::RakNetGUID{}, registry.checkpoint)
+            || !state.Read(type) || type != ID_MT_WORLD_STATE || !state.Read(guid)
+            || !readSharedWorld(state, shared) || shared != registry.checkpoint) return false;
+        return registry.release(2) && !registry.checkpoint.owner && registry.checkpoint.values == next.values;
+    }
+
     bool questStabilityTest()
     {
         using namespace mwmp;
@@ -2015,6 +2051,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!worldFoundationTest()) return 65;
+        std::cout << "MT_WORLD_FOUNDATION_OK" << std::endl;
         if (!questStabilityTest()) return 65;
         std::cout << "MT_QUEST_STABILITY_OK" << std::endl;
         if (!questAuthorityTest()) return 65;
@@ -2129,6 +2167,7 @@ namespace
         bool inventoryRemoved = false, inventoryAck = false;
         bool journalInitial = false, journalChanged = false, journalFinal = false, journalAck = false;
         bool authoritySeen = false;
+        bool worldSeen = false;
         bool dialogueOpened = false, dialogueTopicSeen = false, dialogueTopicChanged = false, dialogueClosed = false, dialogueAck = false;
         bool dialogueChoiceOffered = false, dialogueChoiceSelected = false, dialogueChoiceAck = false;
         auto inventoryStarted = deadline;
@@ -2185,6 +2224,7 @@ namespace
                     : age < std::chrono::milliseconds(3600) ? 1u : 2u;
                 if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
                 if (!session.publishJournal(journalFixture(first, stage))) return 65;
+                if (!session.publishWorld({12, 8.f + stage * 5.f, 30.f, 1, 2, 0.25f})) return 65;
                 mwmp::DialogueValues dialogue;
                 if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
                     age < std::chrono::milliseconds(1300) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b"), {}};
@@ -2443,6 +2483,8 @@ namespace
                         && session.authorizesQuestStage(guid, journal, stage, true);
                 }
             }
+            const auto& sharedWorld = session.sharedWorld();
+            worldSeen |= sharedWorld.revision && sharedWorld.owner && sharedWorld.values == mwmp::WorldValues{12, 18.f, 30.f, 1, 2, 0.25f};
             journalAck |= session.acknowledgedJournal().values == journalFixture(first, 2);
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
@@ -2450,7 +2492,7 @@ namespace
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -2472,12 +2514,13 @@ namespace
                 std::cout << "MT_JOURNAL_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_QUEST_REWARD_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_QUEST_AUTHORITY_ROUNDTRIP_OK B" << std::endl;
+                std::cout << "MT_WORLD_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
             if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
                 std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
@@ -2500,6 +2543,7 @@ namespace
                 std::cout << "MT_JOURNAL_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_QUEST_REWARD_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_QUEST_AUTHORITY_ROUNDTRIP_OK A" << std::endl;
+                std::cout << "MT_WORLD_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
                 session.disconnect();
