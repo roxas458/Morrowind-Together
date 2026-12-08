@@ -1133,6 +1133,7 @@ void OMW::Engine::go()
     auto mtNextInventory = mtNextSnapshot;
     auto mtNextJournal = mtNextSnapshot;
     auto mtNextWorld = mtNextSnapshot;
+    auto mtNextWeather = mtNextSnapshot;
     bool mtInventoryWarning = false;
     auto mtNextStatistics = mtNextSnapshot;
     auto mtNextNpc = mtNextSnapshot;
@@ -1196,7 +1197,7 @@ void OMW::Engine::go()
                 mtNextNpcBinding = mtPreviousNpcBinding = mtPreviousObjectBinding = mtNextObjectBinding = std::chrono::steady_clock::now();
                 mtObjectBindingCell = {};
                 mtLastPublishedCell = {};
-                mtNextSnapshot = mtNextInventory = mtNextJournal = mtNextWorld = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
+                mtNextSnapshot = mtNextInventory = mtNextJournal = mtNextWorld = mtNextWeather = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
                 mtPreviousFrame = mtNextSnapshot;
                 mtInventoryWarning = mtStatisticsWarning = false;
                 mtWasConnected = connected;
@@ -1422,6 +1423,28 @@ void OMW::Engine::go()
                         Log(Debug::Warning) << "MT inventory snapshot unavailable: unsupported ID, size or transport";
                     mtInventoryWarning = !ok;
                     mtNextInventory = now + std::chrono::milliseconds(500);
+                }
+                if (haveLocal && !mMtRemoteValidation && cell.kind == mwmp::CellKind::Exterior && now >= mtNextWeather)
+                {
+                    const auto player = mWorld->getPlayerPtr();
+                    const auto& region = player.getCell()->getCell()->getRegion();
+                    if (region.is<ESM::StringRefId>())
+                    {
+                        const auto id = mwmp::canonicalCellId(region.getRefIdString());
+                        if (mwmp::validJournalId(id))
+                        {
+                            const auto& states = mMtSession->regionalWeather();
+                            const auto known = states.find(id);
+                            const bool follow = known != states.end()
+                                && (!known->second.owner || !mMtSession->isLocalPlayer(known->second.owner));
+                            if (follow && !mWorld->getTimeManager()->isPaused())
+                                mWorld->mtApplyRegionWeather(region, static_cast<unsigned>(known->second.target));
+                            const auto target = mWorld->mtRegionWeatherTarget(region);
+                            if (mwmp::validRegionWeatherTarget(target))
+                                mMtSession->publishRegionWeather(cell, id, target);
+                        }
+                    }
+                    mtNextWeather = now + std::chrono::milliseconds(500);
                 }
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextWorld)
                 {
