@@ -6,6 +6,7 @@
 #include <components/openmw-mp/Packets/Worldstate/WorldSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
 #include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
+#include <components/openmw-mp/Packets/Worldstate/CellProgress.hpp>
 #include <components/openmw-mp/WorldTimeSync.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
@@ -92,6 +93,7 @@ struct mwmp::ClientSession::Impl
     QuestAuthoritySnapshot questAuthority;
     SharedWorld world;
     GlobalCheckpoint globals;
+    CellProgressMap progress;
     GlobalProposal sentGlobals;
     std::chrono::steady_clock::time_point lastGlobalsSend{};
     RegionalWeather weather;
@@ -196,6 +198,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->questAuthority = {};
     mImpl->world = {}; mImpl->sentWorld = {}; mImpl->lastWorldSend = {};
     mImpl->globals = {}; mImpl->sentGlobals = {}; mImpl->lastGlobalsSend = {};
+    mImpl->progress.clear();
     mImpl->weather.clear(); mImpl->sentWeather = {}; mImpl->lastWeatherSend = {};
     mImpl->journalReceived.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
@@ -644,6 +647,7 @@ bool mwmp::ClientSession::publishGlobals(const SharedGlobals& values)
     return true;
 }
 const mwmp::GlobalCheckpoint& mwmp::ClientSession::sharedGlobals() const { return mImpl->globals; }
+const mwmp::CellProgressMap& mwmp::ClientSession::cellProgress() const { return mImpl->progress; }
 
 bool mwmp::ClientSession::publishWorld(const WorldValues& values)
 {
@@ -752,6 +756,7 @@ bool mwmp::ClientSession::poll()
         const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
+            : id == ID_MT_CELL_PROGRESS ? maxCellProgressPacketBytes
             : id == ID_MT_GLOBAL_STATE ? maxGlobalPacketBytes
             : id == ID_MT_REGION_WEATHER_STATE ? maxRegionWeatherPacketBytes
             : id == ID_MT_WORLD_STATE ? maxWorldPacketBytes
@@ -763,11 +768,26 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE) continue;
+            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_CELL_PROGRESS)
+        {
+            CellProgress value;
+            if (guid == packet->guid && readCellProgress(input, guid, value))
+            {
+                const auto old = mImpl->progress.find(value.cell);
+                if ((old == mImpl->progress.end() && mImpl->progress.size() < maxProgressCells)
+                    || (old != mImpl->progress.end() && value.revision > old->second.revision))
+                {
+                    const auto cell = value.cell;
+                    mImpl->progress.insert_or_assign(cell, std::move(value));
+                }
+            }
+            continue;
+        }
         if (type == ID_MT_GLOBAL_STATE)
         {
             GlobalCheckpoint value;
