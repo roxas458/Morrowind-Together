@@ -11,7 +11,8 @@ namespace mwmp
     // Main-thread only, session-local; never serialized in save games.
     inline QuestRewardLedger rewardLedger;
     inline bool rewardCaptureEnabled = false;
-    inline void clearRewardObservations() { rewardLedger = {}; }
+    inline std::uint64_t rewardCaptureGeneration = 0;
+    inline void clearRewardObservations() { rewardLedger = {}; ++rewardCaptureGeneration; }
     inline void enableRewardCapture(bool enabled)
     {
         if (enabled != rewardCaptureEnabled) clearRewardObservations();
@@ -21,6 +22,7 @@ namespace mwmp
     {
         JournalValues journal;
         InventoryItems inventory;
+        std::uint64_t generation;
     };
     inline std::optional<RewardCaptureSample> sampleRewardState() noexcept
     {
@@ -31,17 +33,17 @@ namespace mwmp
             if (env.getStateManager()->getState() != MWBase::StateManager::State_Running) return std::nullopt;
             const auto items = captureInventory(env.getWorld()->getPlayerPtr());
             if (!items) { rewardLedger.complete = false; return std::nullopt; }
-            return RewardCaptureSample{captureJournal(*env.getJournal()), *items};
+            return RewardCaptureSample{captureJournal(*env.getJournal()), *items, rewardCaptureGeneration};
         }
         catch (...) { rewardLedger.complete = false; return std::nullopt; }
     }
     inline void finishRewardCapture(const std::optional<RewardCaptureSample>& before) noexcept
     {
-        if (!before || !rewardCaptureEnabled) return;
+        if (!before || !rewardCaptureEnabled || before->generation != rewardCaptureGeneration) return;
         try
         {
             const auto after = sampleRewardState();
-            if (!after) return;
+            if (!after || after->generation != before->generation) return;
             if (const auto reward = observeQuestReward(before->journal, after->journal, before->inventory, after->inventory))
                 rewardLedger.record(*reward);
         }
