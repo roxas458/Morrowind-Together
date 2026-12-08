@@ -333,6 +333,9 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             releaseObjectAuthority(entry.first.first, entry.first.second, entry.second.value.sequence);
             return true;
         });
+        const auto dialogue = previewDialogues.find(packet->guid);
+        if (dialogue != previewDialogues.end() && !npcCellInScope(value.cell, dialogue->second.value.values.cell))
+            dialogue->second.received = {};
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_CELL_CHANGE");
     }
     // Only send preview state to other authenticated snapshot participants.
