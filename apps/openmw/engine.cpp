@@ -4,6 +4,7 @@
 #include "mwmp/PlayerMotionCapture.hpp"
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerJournalCapture.hpp"
+#include "mwmp/QuestRewardCapture.hpp"
 #include "mwmp/DialogueCapture.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
@@ -1159,6 +1160,8 @@ void OMW::Engine::go()
         if (mMtSession)
         {
             const bool connected = mMtSession->poll();
+            mwmp::enableRewardCapture(connected && !mMtRemoteValidation
+                && mStateManager->getState() == MWBase::StateManager::State_Running);
             if (connected != mtWasConnected)
             {
                 mtGroundItems.clear(*mWorld);
@@ -1407,7 +1410,9 @@ void OMW::Engine::go()
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextJournal)
                 {
                     const auto journal = MWBase::Environment::get().getJournal();
-                    mMtSession->publishJournal(mwmp::captureJournal(*journal));
+                    auto journalValues = mwmp::captureJournal(*journal);
+                    mwmp::rewardLedger.attach(journalValues);
+                    mMtSession->publishJournal(journalValues);
                     mtNextJournal = now + std::chrono::seconds(1);
                 }
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextStatistics)
