@@ -147,6 +147,8 @@ boost::program_options::variables_map launchOptions(int argc, char *argv[])
             ("resources", bpo::value<std::string>()->default_value("resources"), "set resources directory")
             ("config", bpo::value<std::string>()->default_value(""), "use only the specified server configuration")
             ("headless", bpo::bool_switch()->default_value(false), "disable interactive console input")
+            ("world-save", bpo::value<std::string>()->default_value(""), "opt-in persistent world file")
+            ("world-save-id", bpo::value<std::string>()->default_value(""), "identity of the matching world and content profile")
             ("no-logs", bpo::value<bool>()->implicit_value(true)->default_value(false),
              "Do not write logs. Useful for daemonizing.");
 
@@ -164,7 +166,7 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 0.3.5"
+        std::cout << "Morrowind Together 0.8.5"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
@@ -361,6 +363,8 @@ int main(int argc, char *argv[])
 
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server controllers initialized; invoking post-init callbacks");
         networking.postInit();
+        networking.configureWorldStorage(std::filesystem::path(variables["world-save"].as<std::string>()),
+            variables["world-save-id"].as<std::string>());
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server initialization finished; entering network loop");
         code = networking.mainLoop(variables["headless"].as<bool>());
 
