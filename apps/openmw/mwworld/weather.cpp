@@ -699,6 +699,30 @@ namespace MWWorld
         return nullptr;
     }
 
+    int WeatherManager::mtRegionWeatherTarget(const ESM::RefId& regionID) const
+    {
+        if (regionID != mCurrentRegion) return -1;
+        const auto it = mRegions.find(regionID);
+        if (it == mRegions.end()) return -1;
+        const int target = it->second.peekWeather();
+        return target >= 0 && static_cast<size_t>(target) < mWeatherSettings.size() ? target : -1;
+    }
+
+    bool WeatherManager::mtApplyRegionWeather(const ESM::RefId& regionID, unsigned int target)
+    {
+        if (regionID != mCurrentRegion || target >= mWeatherSettings.size()) return false;
+        const auto it = mRegions.find(regionID);
+        if (it == mRegions.end()) return false;
+        it->second.setWeather(static_cast<int>(target));
+        // Preserve the current transition. Replace a contradictory queued destination,
+        // or clear it if the authoritative destination is already being approached.
+        if (inTransition() && mNextWeather == static_cast<int>(target))
+            mQueuedWeather = invalidWeatherID;
+        else
+            addWeatherTransition(static_cast<int>(target));
+        return true;
+    }
+
     void WeatherManager::changeWeather(const ESM::RefId& regionID, const ESM::RefId& weatherID)
     {
         auto wIt = std::find_if(mWeatherSettings.begin(), mWeatherSettings.end(),
