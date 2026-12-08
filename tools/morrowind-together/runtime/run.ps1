@@ -8,7 +8,13 @@ New-Item -ItemType Directory -Force runtime-server/scripts, runtime-server/data 
 Copy-Item tools/morrowind-together/runtime/runtime.lua runtime-server/scripts/runtime.lua -Force
 $stdout = Join-Path $root 'runtime-stdout.log'
 $stderr = Join-Path $root 'runtime-stderr.log'
-$p = Start-Process -FilePath $server.FullName -ArgumentList @('--no-logs','--headless','--config','tools/morrowind-together/runtime/runtime.cfg') -WorkingDirectory $root -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -NoNewWindow
+$storageFixture = 'runtime-server/storage-test-' + [guid]::NewGuid().ToString('N')
+& $server.FullName --world-storage-self-test (Join-Path $root $storageFixture)
+if ($LASTEXITCODE -ne 0) { throw 'World storage self-test failed' }
+$worldSave = 'runtime-server/world-' + [guid]::NewGuid().ToString('N') + '.mtw'
+$serverArgs = @('--no-logs','--headless','--config','tools/morrowind-together/runtime/runtime.cfg')
+if ($PlayerSync) { $serverArgs += @('--world-save',$worldSave,'--world-save-id','mt-runtime-probe') }
+$p = Start-Process -FilePath $server.FullName -ArgumentList $serverArgs -WorkingDirectory $root -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -NoNewWindow
 try {
     $ready = $false
     for ($i=0; $i -lt 300; $i++) {
@@ -102,6 +108,12 @@ try {
         if ($output -notmatch $marker) { throw "Missing marker $marker" }
     }
     if ($output -match 'MT_SCRIPT_CRASH') { throw 'Lua script crash' }
+    if ($PlayerSync) {
+        if ($output -notmatch 'MT_WORLD_STORAGE_READY' -or $output -notmatch 'MT_WORLD_STORAGE_SAVED' -or $output -match 'MT_WORLD_STORAGE_SAVE_FAILED') { throw 'Missing successful persistent world save' }
+        $saveCheck = & $server.FullName --check-world-save (Join-Path $root $worldSave) mt-runtime-probe
+        if ($LASTEXITCODE -ne 0 -or ($saveCheck -join ' ') -notmatch 'MT_WORLD_STORAGE_CHECK_OK world=1 globals=3 regions=2 cells=[3-9][0-9]*\b|MT_WORLD_STORAGE_CHECK_OK world=1 globals=3 regions=2 cells=[1-9][0-9]+\b') { throw "World save content verification failed: $saveCheck" }
+        Write-Host $saveCheck
+    }
     if ([regex]::Matches($output,'A connection is incoming').Count -lt 2) { throw 'Missing server-side incoming connections' }
     if ([regex]::Matches($output,'has disconnected').Count -lt 2) { throw 'Missing server-side disconnects' }
     # A/B each join once; C opens three fresh sessions and rejects one invalid manifest.
