@@ -169,7 +169,7 @@ namespace mwmp
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
         }
-        else if (command == "/mt dialogues" || command == "/mt dialoguetopics")
+        else if (command == "/mt dialogues" || command == "/mt dialoguetopics" || command == "/mt dialoguechoices")
         {
             unsigned active = 0;
             for (const auto& [owner, dialogue] : session.remoteDialogues())
@@ -183,6 +183,16 @@ namespace mwmp
                     + ", cell " + actor.cell.id + (actor.cell.kind == CellKind::Exterior
                     ? " [" + std::to_string(actor.cell.x) + "," + std::to_string(actor.cell.y) + "]" : "") + ")"
                     + " | Last topic: " + (actor.topicId.empty() ? std::string("(none)") : actor.topicId));
+                const auto& c = actor.choices;
+                if (c.awaiting)
+                {
+                    std::string offered = "  Awaiting answer; choice IDs:";
+                    for (auto id : c.offered) offered += " " + std::to_string(id);
+                    if (!c.complete) offered += " (partial)";
+                    print(offered);
+                }
+                if (c.selection) print("  Last selected choice: " + std::to_string(c.selected)
+                    + " (selection " + std::to_string(c.selection) + ")");
                 ++active;
             }
             if (!active) print("No active remote dialogue sessions.");
@@ -232,7 +242,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
