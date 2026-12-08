@@ -6,7 +6,7 @@
 
 namespace mwmp
 {
-    // Observation only: this foundation does not change native globals or run world scripts.
+    // Bounded observed world values; native clock application is separate.
     struct WorldValues
     {
         std::int32_t daysPassed = 0;
@@ -44,7 +44,7 @@ namespace mwmp
     inline constexpr auto worldMinInterval = std::chrono::milliseconds(400);
 
     // In-memory checkpoint survives lease loss and reconnect during this server process.
-    // Persistence to disk and native world application are separate later stages.
+    // Disk persistence and regional weather application are separate stages.
     struct WorldRegistry
     {
         SharedWorld checkpoint;
