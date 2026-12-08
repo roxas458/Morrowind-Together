@@ -374,6 +374,9 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         }
         for (const auto& [guid, entry] : previewJournals)
         {
+            const auto publisher = previewPlayers.find(guid);
+            if (publisher == previewPlayers.end() || publisher->second.value.cell.kind == CellKind::Unavailable
+                || !journalFresh(entry.received, now)) continue;
             RakNet::BitStream out;
             if (writeJournal(out, guid, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
@@ -412,6 +415,17 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
     }
     previewPlayers.insert_or_assign(packet->guid, SnapshotEntry{value, now});
+    if (value.cell.kind == CellKind::Unavailable)
+    {
+        const auto journal = previewJournals.find(packet->guid);
+        if (journal != previewJournals.end() && journal->second.received != std::chrono::steady_clock::time_point{})
+        {
+            journal->second.received = {};
+            refreshQuestAuthority();
+        }
+        const auto dialogue = previewDialogues.find(packet->guid);
+        if (dialogue != previewDialogues.end()) dialogue->second.received = {};
+    }
     for (const auto& [guid, entry] : previewPlayers)
     {
         if (guid == packet->guid) continue;
@@ -455,8 +469,14 @@ void Networking::sendQuestAuthority(RakNet::RakNetGUID target)
 void Networking::refreshQuestAuthority()
 {
     std::map<RemotePlayerId, const PlayerJournal*> journals;
-    for (const auto& [guid, entry] : previewJournals)
-        journals.emplace(guid.g, &entry.value);
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& [guid, participant] : previewPlayers)
+    {
+        const auto entry = previewJournals.find(guid);
+        const bool available = participant.value.cell.kind != CellKind::Unavailable && entry != previewJournals.end()
+            && journalFresh(entry->second.received, now);
+        journals.emplace(guid.g, available ? &entry->second.value : nullptr);
+    }
     if (questAuthority.refresh(journals))
         for (const auto& [guid, entry] : previewPlayers) sendQuestAuthority(guid);
 }
@@ -464,23 +484,26 @@ void Networking::refreshQuestAuthority()
 void Networking::processPreviewJournal(RakNet::Packet* packet)
 {
     auto* player = Players::getPlayer(packet->guid);
-    if (!player || !player->isHandshaked() || !previewPlayers.contains(packet->guid)
-        || packet->length > maxJournalPacketBytes) return;
+    const auto participant = previewPlayers.find(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || participant->second.value.cell.kind == CellKind::Unavailable || packet->length > maxJournalPacketBytes) return;
     RakNet::BitStream input(packet->data, packet->length, false);
     unsigned char id{}; RakNet::RakNetGUID claimed; PlayerJournal value;
     if (!input.Read(id) || id != ID_MT_PLAYER_JOURNAL || !input.Read(claimed)
         || claimed != packet->guid || !readJournal(input, value)) return;
     const auto now = std::chrono::steady_clock::now();
     const auto old = previewJournals.find(packet->guid);
-    if (old != previewJournals.end() && (value.revision <= old->second.value.revision
+    if (old != previewJournals.end() && (!journalRevisionAcceptable(old->second.value, value)
         || now - old->second.received < std::chrono::milliseconds(400))) return;
+    const bool changed = old == previewJournals.end() || value.revision != old->second.value.revision;
+    const bool renewed = old == previewJournals.end() || !journalFresh(old->second.received, now);
     RakNet::BitStream out;
     if (!writeJournal(out, packet->guid, value)) return;
     previewJournals.insert_or_assign(packet->guid, JournalEntry{value, now});
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
-    refreshQuestAuthority();
-    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_JOURNAL_ACCEPTED");
+    if (changed || renewed) refreshQuestAuthority();
+    if (changed) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_JOURNAL_ACCEPTED");
 }
 
 void Networking::processPreviewInventory(RakNet::Packet* packet)
@@ -927,6 +950,12 @@ int Networking::mainLoop(bool headless)
     {
         expireNpcAuthority(std::chrono::steady_clock::now());
         expireObjectAuthority(std::chrono::steady_clock::now());
+        const auto questNow = std::chrono::steady_clock::now();
+        if (questNow >= nextQuestAuthorityRefresh)
+        {
+            refreshQuestAuthority();
+            nextQuestAuthorityRefresh = questNow + std::chrono::seconds(1);
+        }
 #ifndef _WIN32
         sigaction(SIGTERM, &sigIntHandler, NULL);
         sigaction(SIGINT, &sigIntHandler, NULL);
