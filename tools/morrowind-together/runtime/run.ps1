@@ -46,8 +46,26 @@ try {
                 Start-Sleep -Milliseconds 500
                 $b = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-player-probe','35675','B') -RedirectStandardOutput player-b.log -RedirectStandardError player-b-error.log -PassThru -NoNewWindow
                 try {
-                    if (-not $b.WaitForExit(15000) -or $b.ExitCode -ne 0) { throw 'Player B snapshot test failed' }
-                    if (-not $a.WaitForExit(15000) -or $a.ExitCode -ne 0) { throw 'Player A snapshot or departure test failed' }
+                    $bExited = $b.WaitForExit(15000)
+                    if (-not $bExited -or $b.ExitCode -ne 0) {
+                        $reason = if ($bExited) { "exit code $($b.ExitCode)" } else { 'process timeout' }
+                        # Give A a chance to emit its own timeout evidence before cleanup.
+                        $null = $a.WaitForExit(2000)
+                        foreach ($file in @('player-a.log','player-a-error.log','player-b.log','player-b-error.log')) {
+                            Write-Host "=== $file ==="
+                            Get-Content $file -ErrorAction SilentlyContinue
+                        }
+                        throw "Player B snapshot test failed: $reason"
+                    }
+                    $aExited = $a.WaitForExit(15000)
+                    if (-not $aExited -or $a.ExitCode -ne 0) {
+                        $reason = if ($aExited) { "exit code $($a.ExitCode)" } else { 'process timeout' }
+                        foreach ($file in @('player-a.log','player-a-error.log','player-b.log','player-b-error.log')) {
+                            Write-Host "=== $file ==="
+                            Get-Content $file -ErrorAction SilentlyContinue
+                        }
+                        throw "Player A snapshot or departure test failed: $reason"
+                    }
                     $logA = Get-Content player-a.log -Raw
                     $logB = Get-Content player-b.log -Raw
                     if ($logA -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK A' -or $logA -notmatch 'MT_PLAYER_REMOTE_LEAVE_OK A' -or $logB -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK B') { throw 'Missing player sync marker' }
