@@ -1783,6 +1783,11 @@ namespace MWGui
         return mDialogueWindow && containsMode(GM_Dialogue) ? mDialogueWindow->mtDialogueActor() : MWWorld::Ptr{};
     }
 
+    std::string WindowManager::mtDialogueTopic() const
+    {
+        return mDialogueWindow && containsMode(GM_Dialogue) ? mDialogueWindow->mtDialogueTopic() : std::string{};
+    }
+
     bool WindowManager::containsMode(GuiMode mode) const
     {
         if (mGuiModes.empty())
