@@ -2,6 +2,7 @@
 #define MWGUI_DIALOGE_H
 
 #include <memory>
+#include <string>
 
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
@@ -148,6 +149,7 @@ namespace MWGui
 
         void setPtr(const MWWorld::Ptr& actor) override;
         MWWorld::Ptr mtDialogueActor() const { return mPtr; }
+        const std::string& mtDialogueTopic() const { return mMtDialogueTopic; }
 
         /// @return true if stale keywords were updated successfully
         bool setKeywords(const std::list<std::string>& keyWord);
@@ -157,7 +159,7 @@ namespace MWGui
         void addMessageBox(std::string_view text);
 
         void onFrame(float dt) override;
-        void clear() override { resetReference(); }
+        void clear() override { mMtDialogueTopic.clear(); resetReference(); }
 
         void updateTopics();
 
@@ -192,6 +194,7 @@ namespace MWGui
         void deleteLater();
         void redrawTopicsList();
 
+        std::string mMtDialogueTopic;
         bool mIsCompanion;
         std::list<std::string> mKeywords;
 
