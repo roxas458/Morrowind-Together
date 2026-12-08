@@ -14,6 +14,7 @@
 #include <components/openmw-mp/Packets/Player/QuestAuthority.hpp>
 #include <components/openmw-mp/Packets/Worldstate/WorldSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
+#include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
@@ -97,6 +98,10 @@ namespace  mwmp
         QuestAuthorityRegistry questAuthority;
         WorldRegistry sharedWorld;
         RegionalWeatherRegistry regionalWeather;
+        GlobalRegistry sharedGlobals;
+        void processGlobalProposal(RakNet::Packet* packet);
+        void sendGlobals(RakNet::RakNetGUID target);
+        void broadcastGlobals();
         void processRegionWeather(RakNet::Packet* packet);
         void sendRegionWeather(RakNet::RakNetGUID target, const RegionWeatherState& value);
         void broadcastRegionWeather(const RegionWeatherState& value);
