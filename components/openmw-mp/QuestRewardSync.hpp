@@ -20,10 +20,12 @@ namespace mwmp
             if (after.history.size() < 2) return std::nullopt;
             // Exactly one new record, allowing only old prefix eviction at the bounded history limit.
             const auto overlap = after.history.size() - 1;
-            if (overlap > before.history.size() || (overlap < before.history.size() && after.historyComplete)
+            if (overlap > before.history.size() || (overlap < before.history.size() && (after.historyComplete || before.history.size() != maxJournalHistory || after.history.size() != maxJournalHistory))
                 || !std::equal(after.history.begin(), after.history.end() - 1, before.history.end() - overlap))
                 return std::nullopt;
         }
+        if ((!before.historyComplete && before.history.size() != maxJournalHistory)
+            || (!after.historyComplete && after.history.size() != maxJournalHistory)) return std::nullopt;
         const auto& stage = after.history.back();
         if (std::any_of(before.history.begin(), before.history.end(), [&](const auto& entry) {
             return entry.quest == stage.quest && entry.info == stage.info;
