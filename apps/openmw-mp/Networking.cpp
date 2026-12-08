@@ -511,7 +511,10 @@ void Networking::refreshQuestAuthority()
         journals.emplace(guid.g, available ? &entry->second.value : nullptr);
     }
     if (questAuthority.refresh(journals))
+    {
+        worldStorageDirty = true;
         for (const auto& [guid, entry] : previewPlayers) sendQuestAuthority(guid);
+    }
 }
 
 void Networking::processPreviewJournal(RakNet::Packet* packet)
@@ -1120,6 +1123,7 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     recoveredClock = loaded.world.revision != 0;
     for (const auto& [cell, progress] : loaded.cells)
         if (progress.archive) recoveredCells.insert(cell);
+    if (!questAuthority.restore(loaded.quests)) throw std::runtime_error("Invalid persisted quest archive");
     sharedWorld.checkpoint = std::move(loaded.world);
     regionalWeather.states = std::move(loaded.weather);
     sharedGlobals.checkpoint = std::move(loaded.globals);
@@ -1137,7 +1141,8 @@ bool Networking::flushWorldStorage()
     if (worldStoragePath.empty() || !worldStorageDirty) return true;
     try
     {
-        const PersistentWorld state{sharedWorld.checkpoint, regionalWeather.states, sharedGlobals.checkpoint, cellProgress.cells};
+        const PersistentWorld state{sharedWorld.checkpoint, regionalWeather.states, sharedGlobals.checkpoint,
+            cellProgress.cells, questAuthority.persistentQuests()};
         savePersistentWorld(worldStoragePath, worldStorageIdentity, state);
         worldStorageDirty = false;
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_WORLD_STORAGE_SAVED");
