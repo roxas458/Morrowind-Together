@@ -124,6 +124,7 @@ struct mwmp::ClientSession::Impl
     std::map<RemotePlayerId, PlayerSnapshot> remote;
     std::map<RemotePlayerId, PlayerInventory> inventories;
     std::map<RemotePlayerId, PlayerJournal> journals;
+    std::map<RemotePlayerId, std::chrono::steady_clock::time_point> journalReceived;
     std::map<RemotePlayerId, DialogueSession> dialogues;
     std::map<RemotePlayerId, std::chrono::steady_clock::time_point> dialogueReceived;
     DialogueSession sentDialogue, acceptedDialogue;
@@ -180,6 +181,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcReceived.clear();
     mImpl->inventories.clear();
     mImpl->questAuthority = {};
+    mImpl->journalReceived.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
     mImpl->dialogues.clear(); mImpl->dialogueReceived.clear(); mImpl->sentDialogue = {}; mImpl->acceptedDialogue = {}; mImpl->lastDialogueSend = {};
     mImpl->sentInventory = {};
@@ -334,6 +336,8 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
         std::erase_if(mImpl->objectGrantedAt, [&](const auto& entry) { return !npcCellInScope(cell, entry.first); });
         std::erase_if(mImpl->objectSentAt, [&](const auto& entry) { return !npcCellInScope(cell, entry.second.first); });
         std::erase_if(mImpl->npcSent, [&](const auto& entry) { return !npcCellInScope(cell, entry.first); });
+        if (mImpl->publishedCell.kind == CellKind::Unavailable || cell.kind == CellKind::Unavailable)
+            mImpl->lastJournalSend = {};
         mImpl->publishedCell = cell;
     }
     return true;
@@ -580,13 +584,14 @@ bool mwmp::ClientSession::isDialogueFresh(RemotePlayerId owner) const
 
 bool mwmp::ClientSession::publishJournal(const JournalValues& values)
 {
-    if (!isConnected() || !mImpl->sequence) return false;
+    if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable) return false;
     const auto now = std::chrono::steady_clock::now();
-    if (mImpl->sentJournal.revision && mImpl->acceptedJournal.revision == mImpl->sentJournal.revision
-        && mImpl->acceptedJournal.values == values) return true;
+    const bool unchanged = mImpl->sentJournal.revision && mImpl->sentJournal.values == values;
+    const bool acknowledged = mImpl->acceptedJournal.revision == mImpl->sentJournal.revision;
+    if (unchanged && acknowledged && now - mImpl->lastJournalSend < journalHeartbeat) return true;
     if (now - mImpl->lastJournalSend < std::chrono::milliseconds(500)) return true;
-    if (mImpl->sentJournal.revision == std::numeric_limits<std::uint32_t>::max()) return false;
-    PlayerJournal value{mImpl->sentJournal.revision + 1, values};
+    if (!unchanged && mImpl->sentJournal.revision == std::numeric_limits<std::uint32_t>::max()) return false;
+    PlayerJournal value{unchanged ? mImpl->sentJournal.revision : mImpl->sentJournal.revision + 1, values};
     RakNet::BitStream out;
     if (!writeJournal(out, mImpl->peer->GetMyGUID(), value)
         || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
@@ -599,7 +604,13 @@ const std::map<mwmp::RemotePlayerId, mwmp::PlayerJournal>& mwmp::ClientSession::
 const mwmp::QuestAuthoritySnapshot& mwmp::ClientSession::questAuthority() const { return mImpl->questAuthority; }
 bool mwmp::ClientSession::authorizesQuestStage(RemotePlayerId owner, const PlayerJournal& journal, const JournalRecord& next, bool finished) const
 {
-    if (!isConnected() || !mImpl->remote.contains(owner)) return false;
+    if (!isConnected() || mImpl->publishedCell.kind == CellKind::Unavailable) return false;
+    const auto remote = mImpl->remote.find(owner);
+    const auto stamp = mImpl->journalReceived.find(owner);
+    const auto current = mImpl->journals.find(owner);
+    if (remote == mImpl->remote.end() || remote->second.cell.kind == CellKind::Unavailable
+        || stamp == mImpl->journalReceived.end() || !journalFresh(stamp->second, std::chrono::steady_clock::now())
+        || current == mImpl->journals.end() || current->second.revision != journal.revision || current->second.values != journal.values) return false;
     const auto found = mImpl->questAuthority.entries.find(next.quest);
     return found != mImpl->questAuthority.entries.end() && authorityMatches(found->second, owner, journal, next, finished);
 }
@@ -825,8 +836,12 @@ bool mwmp::ClientSession::poll()
             else if (mImpl->remote.contains(guid.g))
             {
                 const auto old = mImpl->journals.find(guid.g);
-                if (old == mImpl->journals.end() || old->second.revision < value.revision)
+                if (mImpl->remote.at(guid.g).cell.kind != CellKind::Unavailable
+                    && (old == mImpl->journals.end() || journalRevisionAcceptable(old->second, value)))
+                {
                     mImpl->journals.insert_or_assign(guid.g, std::move(value));
+                    mImpl->journalReceived.insert_or_assign(guid.g, std::chrono::steady_clock::now());
+                }
             }
             continue;
         }
@@ -857,7 +872,7 @@ bool mwmp::ClientSession::poll()
                 mImpl->pruneObjectOwner(guid.g, {});
                 mImpl->objectWatermarks.erase(guid.g);
                 mImpl->inventories.erase(guid.g);
-                mImpl->journals.erase(guid.g);
+                mImpl->journals.erase(guid.g); mImpl->journalReceived.erase(guid.g);
                 mImpl->dialogues.erase(guid.g); mImpl->dialogueReceived.erase(guid.g);
                 mImpl->statistics.erase(guid.g);
                 const auto person = mImpl->roster.find(guid.g);
@@ -884,6 +899,7 @@ bool mwmp::ClientSession::poll()
                 if (dialogue != mImpl->dialogues.end() && !npcCellInScope(value.cell, dialogue->second.values.cell))
                     mImpl->dialogueReceived.erase(guid.g);
             }
+            if (value.cell.kind == CellKind::Unavailable) mImpl->journalReceived.erase(guid.g);
             mImpl->remote.insert_or_assign(guid.g, std::move(value));
         }
     }
