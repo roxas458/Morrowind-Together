@@ -401,6 +401,7 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
         sendQuestAuthority(packet->guid);
+        sendSharedWorld(packet->guid);
         for (const auto& [guid, entry] : previewInventories)
         {
             RakNet::BitStream out;
@@ -436,6 +437,7 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
     previewPlayers.insert_or_assign(packet->guid, SnapshotEntry{value, now});
     if (value.cell.kind == CellKind::Unavailable)
     {
+        if (sharedWorld.release(packet->guid.g)) broadcastSharedWorld();
         const auto journal = previewJournals.find(packet->guid);
         if (journal != previewJournals.end() && journal->second.received != std::chrono::steady_clock::time_point{})
         {
@@ -523,6 +525,35 @@ void Networking::processPreviewJournal(RakNet::Packet* packet)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     if (changed || renewed) refreshQuestAuthority();
     if (changed) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_JOURNAL_ACCEPTED");
+}
+
+void Networking::sendSharedWorld(RakNet::RakNetGUID target)
+{
+    RakNet::BitStream out;
+    if (writeSharedWorld(out, peer->GetMyGUID(), sharedWorld.checkpoint))
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
+}
+
+void Networking::broadcastSharedWorld()
+{
+    for (const auto& [guid, entry] : previewPlayers) sendSharedWorld(guid);
+}
+
+void Networking::processWorldProposal(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    const auto participant = previewPlayers.find(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || participant->second.value.cell.kind == CellKind::Unavailable || packet->length > maxWorldPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{}; RakNet::RakNetGUID claimed; WorldProposal value;
+    if (!input.Read(id) || id != ID_MT_WORLD_PROPOSAL || !input.Read(claimed)
+        || claimed != packet->guid || !readWorldProposal(input, value)) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (sharedWorld.expire(now)) broadcastSharedWorld();
+    const auto revision = sharedWorld.checkpoint.revision;
+    if (sharedWorld.accept(packet->guid.g, value, now) && sharedWorld.checkpoint.revision != revision)
+        broadcastSharedWorld();
 }
 
 void Networking::processPreviewInventory(RakNet::Packet* packet)
@@ -737,6 +768,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
     }
     refreshQuestAuthority();
+    if (sharedWorld.release(guid.g)) broadcastSharedWorld();
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_LEAVE");
 }
 
@@ -746,6 +778,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processPreviewSnapshot(packet);
     else if (packet->data[0] == ID_MT_DIALOGUE_SESSION)
         processDialogueSession(packet);
+    else if (packet->data[0] == ID_MT_WORLD_PROPOSAL)
+        processWorldProposal(packet);
     else if (packet->data[0] == ID_MT_PLAYER_JOURNAL)
         processPreviewJournal(packet);
     else if (packet->data[0] == ID_MT_PLAYER_INVENTORY)
@@ -759,7 +793,7 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE
-        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY)
+        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
     {
@@ -970,6 +1004,7 @@ int Networking::mainLoop(bool headless)
         expireNpcAuthority(std::chrono::steady_clock::now());
         expireObjectAuthority(std::chrono::steady_clock::now());
         const auto questNow = std::chrono::steady_clock::now();
+        if (sharedWorld.expire(questNow)) broadcastSharedWorld();
         if (questNow >= nextQuestAuthorityRefresh)
         {
             refreshQuestAuthority();
