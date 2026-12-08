@@ -1788,6 +1788,11 @@ namespace MWGui
         return mDialogueWindow && containsMode(GM_Dialogue) ? mDialogueWindow->mtDialogueTopic() : std::string{};
     }
 
+    mwmp::DialogueChoiceState WindowManager::mtDialogueChoices() const
+    {
+        return mDialogueWindow && containsMode(GM_Dialogue) ? mDialogueWindow->mtDialogueChoices() : mwmp::DialogueChoiceState{};
+    }
+
     bool WindowManager::containsMode(GuiMode mode) const
     {
         if (mGuiModes.empty())
