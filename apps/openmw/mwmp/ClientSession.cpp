@@ -4,6 +4,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
 #include <components/openmw-mp/Packets/Player/QuestAuthority.hpp>
 #include <components/openmw-mp/Packets/Worldstate/WorldSync.hpp>
+#include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
 #include <components/openmw-mp/WorldTimeSync.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
@@ -89,6 +90,9 @@ struct mwmp::ClientSession::Impl
     bool connected = false;
     QuestAuthoritySnapshot questAuthority;
     SharedWorld world;
+    RegionalWeather weather;
+    RegionWeatherProposal sentWeather;
+    std::chrono::steady_clock::time_point lastWeatherSend{};
     WorldProposal sentWorld;
     std::chrono::steady_clock::time_point lastWorldSend{};
     std::uint32_t sequence = 0;
@@ -187,6 +191,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->inventories.clear();
     mImpl->questAuthority = {};
     mImpl->world = {}; mImpl->sentWorld = {}; mImpl->lastWorldSend = {};
+    mImpl->weather.clear(); mImpl->sentWeather = {}; mImpl->lastWeatherSend = {};
     mImpl->journalReceived.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
     mImpl->dialogues.clear(); mImpl->dialogueReceived.clear(); mImpl->sentDialogue = {}; mImpl->acceptedDialogue = {}; mImpl->lastDialogueSend = {};
@@ -588,6 +593,27 @@ bool mwmp::ClientSession::isDialogueFresh(RemotePlayerId owner) const
         && player != mImpl->remote.end() && npcCellInScope(player->second.cell, value->second.values.cell);
 }
 
+bool mwmp::ClientSession::publishRegionWeather(const PlayerCell& cell, const std::string& region, std::int32_t target)
+{
+    if (!isConnected() || !mImpl->sequence || cell != mImpl->publishedCell) return false;
+    const auto known = mImpl->weather.find(region);
+    if (known != mImpl->weather.end() && known->second.owner && !isLocalPlayer(known->second.owner)) return true;
+    if (known != mImpl->weather.end() && !known->second.owner && target != known->second.target) return true;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - mImpl->lastWeatherSend < std::chrono::milliseconds(500)) return true;
+    const auto& previous = mImpl->sentWeather;
+    if (previous.sequence && previous.cell == cell && previous.region == region && previous.target == target
+        && now - mImpl->lastWeatherSend < regionWeatherHeartbeat) return true;
+    if (previous.sequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    RegionWeatherProposal value{previous.sequence + 1, cell, region, target};
+    RakNet::BitStream out;
+    if (!writeRegionWeather(out, mImpl->peer->GetMyGUID(), value)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->sentWeather = std::move(value); mImpl->lastWeatherSend = now;
+    return true;
+}
+const mwmp::RegionalWeather& mwmp::ClientSession::regionalWeather() const { return mImpl->weather; }
+
 bool mwmp::ClientSession::publishWorld(const WorldValues& values)
 {
     if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable || !validWorldValues(values)) return false;
@@ -695,6 +721,7 @@ bool mwmp::ClientSession::poll()
         const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
+            : id == ID_MT_REGION_WEATHER_STATE ? maxRegionWeatherPacketBytes
             : id == ID_MT_WORLD_STATE ? maxWorldPacketBytes
             : id == ID_MT_QUEST_AUTHORITY ? maxQuestAuthorityPacketBytes
             : id == ID_MT_PLAYER_JOURNAL ? maxJournalPacketBytes
@@ -704,11 +731,26 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE) continue;
+            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_REGION_WEATHER_STATE)
+        {
+            RegionWeatherState value;
+            if (guid == packet->guid && readRegionWeather(input, value))
+            {
+                const auto old = mImpl->weather.find(value.region);
+                if ((old == mImpl->weather.end() && mImpl->weather.size() < maxWeatherRegions)
+                    || (old != mImpl->weather.end() && value.revision > old->second.revision))
+                {
+                    const auto id = value.region;
+                    mImpl->weather.insert_or_assign(id, std::move(value));
+                }
+            }
+            continue;
+        }
         if (type == ID_MT_WORLD_STATE)
         {
             SharedWorld value;
