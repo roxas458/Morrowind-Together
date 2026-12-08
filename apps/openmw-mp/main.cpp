@@ -167,7 +167,7 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 0.8.6"
+        std::cout << "Morrowind Together 0.8.7"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
@@ -195,7 +195,10 @@ int main(int argc, char *argv[])
                 throw std::runtime_error("Invalid or incompatible world save");
             std::cout << "MT_WORLD_STORAGE_CHECK_OK world=" << (state.world.revision != 0)
                 << " globals=" << state.globals.values.size() << " regions=" << state.weather.size()
-                << " cells=" << state.cells.size() << '\n';
+                << " cells=" << state.cells.size() << " quests=" << state.quests.size();
+            std::size_t rewards = 0;
+            for (const auto& [id, values] : state.quests) rewards += values.rewards.size();
+            std::cout << " rewards=" << rewards << '\n';
             return 0;
         }
         catch (const std::exception& e)
