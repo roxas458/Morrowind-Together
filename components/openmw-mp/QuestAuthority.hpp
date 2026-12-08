@@ -118,7 +118,7 @@ namespace mwmp
                     const auto& journal = *journals.at(track.owner);
                     entry.status = QuestAuthorityStatus::Active;
                     entry.journalRevision = journal.revision;
-                    entry.rewardObserved = std::any_of(journal.values.rewards.begin(), journal.values.rewards.end(),
+                    entry.rewardObserved = journal.values.rewardHistoryComplete && std::any_of(journal.values.rewards.begin(), journal.values.rewards.end(),
                         [&](const auto& reward) { return reward.stage == entry.stage; });
                 }
                 next.emplace(id, std::move(entry));
