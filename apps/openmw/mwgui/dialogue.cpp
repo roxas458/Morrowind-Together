@@ -476,6 +476,7 @@ namespace MWGui
             return;
         }
 
+        mMtDialogueTopic.clear();
         bool sameActor = (mPtr == actor);
         if (!sameActor)
         {
@@ -549,6 +550,7 @@ namespace MWGui
     {
         if (MWBase::Environment::get().getWindowManager()->containsMode(GM_Dialogue))
             return;
+        mMtDialogueTopic.clear();
         // Reset history
         mHistoryContents.clear();
     }
@@ -747,6 +749,9 @@ namespace MWGui
         if (mGoodbye)
             return;
 
+        // Observe the native topic activation before the callback can change the GUI state.
+        if (!mPtr.isEmpty() && !MWBase::Environment::get().getDialogueManager()->isInChoice())
+            mMtDialogueTopic = topicId;
         MWBase::Environment::get().getDialogueManager()->keywordSelected(topicId, mCallback.get());
         updateTopics();
     }
