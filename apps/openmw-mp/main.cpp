@@ -30,6 +30,7 @@
 
 #include "Player.hpp"
 #include "Networking.hpp"
+#include "WorldStorageTest.hpp"
 #include "MasterClient.hpp"
 #include "Utils.hpp"
 
@@ -170,6 +171,38 @@ int main(int argc, char *argv[])
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
+    }
+    if (argc == 3 && std::string_view(argv[1]) == "--world-storage-self-test")
+    {
+        try
+        {
+            testWorldStorage(std::filesystem::path(argv[2]));
+            std::cout << "MT_WORLD_STORAGE_SELF_TEST_OK\n";
+            return 0;
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "World storage self-test failed: " << e.what() << '\n';
+            return 1;
+        }
+    }
+    if (argc == 4 && std::string_view(argv[1]) == "--check-world-save")
+    {
+        try
+        {
+            PersistentWorld state;
+            if (readPersistentWorld(std::filesystem::path(argv[2]), argv[3], state) != WorldStorageStatus::Valid)
+                throw std::runtime_error("Invalid or incompatible world save");
+            std::cout << "MT_WORLD_STORAGE_CHECK_OK world=" << (state.world.revision != 0)
+                << " globals=" << state.globals.values.size() << " regions=" << state.weather.size()
+                << " cells=" << state.cells.size() << '\n';
+            return 0;
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "World storage check failed: " << e.what() << '\n';
+            return 1;
+        }
     }
     if (argc == 3 && std::string_view(argv[1]) == "--check-config")
     {
