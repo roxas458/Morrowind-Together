@@ -290,7 +290,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
  #ifdef MT_CLIENT_INTEGRATION
                     if (mMtSession && mMtSession->isConnected() && !mMtRemoteValidation
                         && mStateManager->getState() == MWBase::StateManager::State_Running
-                        && mMtSession->sharedWorld().revision)
+                        && mMtSession->worldReplayReady() && mMtSession->sharedWorld().revision)
                     {
                         const auto stamp = mWorld->getTimeStamp();
                         const auto& shared = mMtSession->sharedWorld();
@@ -1426,7 +1426,7 @@ void OMW::Engine::go()
                     mtInventoryWarning = !ok;
                     mtNextInventory = now + std::chrono::milliseconds(500);
                 }
-                if (haveLocal && !mMtRemoteValidation && cell.kind == mwmp::CellKind::Exterior && now >= mtNextWeather)
+                if (haveLocal && !mMtRemoteValidation && mMtSession->worldReplayReady() && cell.kind == mwmp::CellKind::Exterior && now >= mtNextWeather)
                 {
                     const auto player = mWorld->getPlayerPtr();
                     const auto& region = player.getCell()->getCell()->getRegion();
@@ -1453,7 +1453,7 @@ void OMW::Engine::go()
                     if (const auto world = mwmp::captureWorld(*mWorld)) mMtSession->publishWorld(*world);
                     mtNextWorld = now + std::chrono::milliseconds(500);
                 }
-                if (haveLocal && !mMtRemoteValidation && now >= mtNextGlobals
+                if (haveLocal && !mMtRemoteValidation && mMtSession->worldReplayReady() && now >= mtNextGlobals
                     && !mWorld->getTimeManager()->isPaused())
                 {
                     const auto& shared = mMtSession->sharedGlobals();
@@ -1499,7 +1499,7 @@ void OMW::Engine::go()
                     }
                     mtNextNpc = now + std::chrono::milliseconds(500);
                 }
-                if (haveLocal && !mMtRemoteValidation && now >= mtNextObject)
+                if (haveLocal && !mMtRemoteValidation && mMtSession->worldReplayReady() && now >= mtNextObject)
                 {
                     const auto player = mWorld->getPlayerPtr();
                     for (const auto& [objectCell, store] : mwmp::activeNpcCells(player, mWorld->getWorldScene()))
