@@ -298,10 +298,26 @@ bool Networking::preInit(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         LOG_APPEND(TimedLog::LOG_INFO, "- Client was allowed to connect");
         PacketPreInit::PluginContainer tmp;
         packetPreInit.setChecksums(&tmp);
-        packetPreInit.Send(packet->systemAddress);
+        packetPreInit.setGUID(packet->guid);
+        if (!packetPreInit.Send(packet->systemAddress))
+        {
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_ERROR, "MT_PREINIT_RESPONSE_SEND_FAILED %s", packet->systemAddress.ToString());
+            peer->CloseConnection(packet->systemAddress, true);
+            return false;
+        }
         Players::newPlayer(packet->guid); // create player if connection allowed
-        systemPacketController->SetStream(&bsIn, nullptr); // and request handshake
-        systemPacketController->GetPacket(ID_SYSTEM_HANDSHAKE)->RequestData(packet->guid);
+        // Route the request to the same authenticated transport address that sent pre-init.
+        // A GUID lookup can resolve to the wrong interface on multi-adapter Windows hosts.
+        RakNet::BitStream request;
+        request.Write(static_cast<unsigned char>(ID_SYSTEM_HANDSHAKE));
+        request.Write(packet->guid);
+        if (!peer->Send(&request, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->systemAddress, false))
+        {
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_ERROR, "MT_HANDSHAKE_REQUEST_SEND_FAILED %s", packet->systemAddress.ToString());
+            peer->CloseConnection(packet->systemAddress, true);
+            return false;
+        }
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_HANDSHAKE_REQUEST_SENT %s", packet->systemAddress.ToString());
         return true;
     }
 
