@@ -19,6 +19,13 @@ namespace mwmp
         bool finished = false;
         bool operator==(const QuestProgress&) const = default;
     };
+    inline constexpr unsigned maxRewardObservations = 16, maxRewardItems = 8;
+    struct QuestRewardObservation
+    {
+        JournalRecord stage;
+        InventoryItems gains;
+        bool operator==(const QuestRewardObservation&) const = default;
+    };
     struct JournalValues
     {
         std::map<std::string, QuestProgress> quests;
@@ -27,6 +34,9 @@ namespace mwmp
         // Oldest to newest in the retained chronological suffix.
         std::vector<JournalRecord> history;
         bool historyComplete = true;
+        // Bounded session evidence only; never an inventory grant or authorization.
+        std::vector<QuestRewardObservation> rewards;
+        bool rewardHistoryComplete = true;
         bool operator==(const JournalValues&) const = default;
     };
     struct PlayerJournal
@@ -38,6 +48,13 @@ namespace mwmp
     {
         if (id.empty() || id.size() > 128 || id != canonicalInventoryId(id)) return false;
         for (unsigned char c : id) if (c < 32 || c == 127) return false;
+        return true;
+    }
+    inline bool validRewardObservation(const QuestRewardObservation& reward)
+    {
+        if (!validJournalId(reward.stage.quest) || !validJournalId(reward.stage.info) || reward.stage.index <= 0
+            || reward.gains.empty() || reward.gains.size() > maxRewardItems || !validInventory({1, reward.gains})) return false;
+        for (const auto& [id, count] : reward.gains) if (!validJournalId(id)) return false;
         return true;
     }
     inline bool validJournal(const PlayerJournal& value)
@@ -52,6 +69,10 @@ namespace mwmp
         for (const auto& entry : value.values.history)
             if (!validJournalId(entry.quest) || !validJournalId(entry.info) || entry.index == -1
                 || !seen.emplace(entry.quest, entry.info).second) return false;
+        if (value.values.rewards.size() > maxRewardObservations) return false;
+        seen.clear();
+        for (const auto& reward : value.values.rewards)
+            if (!validRewardObservation(reward) || !seen.emplace(reward.stage.quest, reward.stage.info).second) return false;
         return true;
     }
 }
