@@ -12,6 +12,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
 #include <components/openmw-mp/Packets/Player/QuestAuthority.hpp>
+#include <components/openmw-mp/Packets/Worldstate/WorldSync.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
@@ -93,6 +94,10 @@ namespace  mwmp
         void refreshQuestAuthority();
         void sendQuestAuthority(RakNet::RakNetGUID target);
         QuestAuthorityRegistry questAuthority;
+        WorldRegistry sharedWorld;
+        void processWorldProposal(RakNet::Packet* packet);
+        void sendSharedWorld(RakNet::RakNetGUID target);
+        void broadcastSharedWorld();
         std::chrono::steady_clock::time_point nextQuestAuthorityRefresh{};
         void processDialogueSession(RakNet::Packet* packet);
         void processPreviewStatistics(RakNet::Packet* packet);
