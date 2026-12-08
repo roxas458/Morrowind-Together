@@ -112,6 +112,9 @@ namespace  mwmp
         // Replay acknowledgements belong to this authenticated transport session.
         std::map<RakNet::RakNetGUID, WorldReplay> pendingWorldReplay;
         std::set<RakNet::RakNetGUID> acknowledgedWorldReplay;
+        std::map<RakNet::RakNetGUID, std::uint32_t> worldSequences, weatherSequences;
+        std::map<RakNet::RakNetGUID, std::chrono::steady_clock::time_point> authorityConflictAt;
+        void reportAuthorityConflict(RakNet::RakNetGUID guid, const char* reason);
         bool authorityParticipant(RakNet::RakNetGUID guid, std::chrono::steady_clock::time_point now) const;
         void processWorldReplayAck(RakNet::Packet* packet);
         void reconcileWorldAuthority(std::chrono::steady_clock::time_point now);
