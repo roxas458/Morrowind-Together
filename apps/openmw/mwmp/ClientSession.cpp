@@ -5,6 +5,7 @@
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
 #include <components/openmw-mp/QuestStageSync.hpp>
+#include <components/openmw-mp/QuestRewardSync.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
@@ -1652,10 +1653,52 @@ namespace
         if (stage) values.topics.emplace(first ? "mt-topic-a" : "mt-topic-b");
         values.complete = stage != 1;
         if (stage) values.history.push_back({quest, "info-10", 10});
-        if (stage == 2) values.history.push_back({quest, "info-20", 20});
+        if (stage == 2)
+        {
+            values.history.push_back({quest, "info-20", 20});
+            values.rewards.push_back({values.history.back(), {{"gold_001", first ? 100u : 75u}, {"mt-reward", 1u}}});
+        }
         values.historyComplete = stage != 1;
         return values;
     }
+    bool questRewardTest()
+    {
+        using namespace mwmp;
+        JournalValues before, after;
+        before.quests.emplace("quest", QuestProgress{10, false});
+        before.history.push_back({"quest", "info-10", 10});
+        after = before;
+        after.quests.at("quest") = {20, true};
+        after.history.push_back({"quest", "info-20", 20});
+        const InventoryItems oldItems{{"gold_001", 20}, {"ingredient", 2}};
+        const InventoryItems newItems{{"gold_001", 120}, {"ingredient", 1}, {"reward-item", 1}};
+        const auto reward = observeQuestReward(before, after, oldItems, newItems);
+        if (!reward || reward->stage != after.history.back()
+            || reward->gains != InventoryItems{{"gold_001", 100}, {"reward-item", 1}}) return false;
+        if (observeQuestReward(before, before, oldItems, newItems) || observeQuestReward(before, after, oldItems, oldItems)) return false;
+        auto ambiguous = after; ambiguous.history.insert(ambiguous.history.end() - 1, {"quest", "info-15", 15});
+        if (observeQuestReward(before, ambiguous, oldItems, newItems)) return false;
+        QuestRewardLedger ledger;
+        if (!ledger.record(*reward) || ledger.record(*reward) || !ledger.complete || ledger.entries.size() != 1) return false;
+        auto conflict = *reward; conflict.gains["gold_001"] = 101;
+        if (ledger.record(conflict) || ledger.complete || ledger.entries.front() != *reward) return false;
+        ledger.attach(after);
+        if (!validJournal({1, after}) || after.rewardHistoryComplete || after.rewards.size() != 1) return false;
+        auto invalid = after; invalid.rewards.push_back(*reward);
+        if (validJournal({1, invalid})) return false;
+        invalid = after; invalid.rewards.front().gains["gold_001"] = 0;
+        if (validJournal({1, invalid})) return false;
+        invalid = after; invalid.rewards.front().gains["UPPER"] = 1;
+        if (validJournal({1, invalid})) return false;
+        for (unsigned i = 1; i < maxRewardObservations; ++i)
+        {
+            auto extra = *reward; extra.stage.info = "extra-" + std::to_string(i);
+            if (!ledger.record(extra)) return false;
+        }
+        auto overflow = *reward; overflow.stage.info = "overflow";
+        return !ledger.record(overflow) && ledger.entries.size() == maxRewardObservations;
+    }
+
     bool journalCodecTest()
     {
         using namespace mwmp;
@@ -1818,6 +1861,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!questRewardTest()) return 65;
+        std::cout << "MT_QUEST_REWARD_PLAN_OK" << std::endl;
         if (!journalCodecTest()) return 65;
         std::cout << "MT_JOURNAL_CODEC_OK" << std::endl;
         if (!objectStabilityTest()) return 64;
@@ -2258,6 +2303,7 @@ namespace
                 std::cout << "MT_STATISTICS_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_DIALOGUE_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_JOURNAL_ROUNDTRIP_OK B" << std::endl;
+                std::cout << "MT_QUEST_REWARD_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
@@ -2284,6 +2330,7 @@ namespace
                 std::cout << "MT_STATISTICS_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_DIALOGUE_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_JOURNAL_ROUNDTRIP_OK A" << std::endl;
+                std::cout << "MT_QUEST_REWARD_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
                 session.disconnect();
