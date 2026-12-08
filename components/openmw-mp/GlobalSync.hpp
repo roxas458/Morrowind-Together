@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/WorldSync.hpp>
+#include <array>
 #include <map>
 #include <string_view>
 
