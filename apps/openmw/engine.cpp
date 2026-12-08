@@ -6,6 +6,7 @@
 #include "mwmp/PlayerJournalCapture.hpp"
 #include "mwmp/QuestRewardCapture.hpp"
 #include "mwmp/WorldCapture.hpp"
+#include <components/openmw-mp/WorldTimeSync.hpp>
 #include "mwmp/DialogueCapture.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
@@ -285,7 +286,20 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
                 if (!paused)
                 {
                     double hours = (frametime * mWorld->getTimeManager()->getGameTimeScale()) / 3600.0;
-                    mWorld->advanceTime(hours, true);
+                    #ifdef MT_CLIENT_INTEGRATION
+                    if (mMtSession && mMtSession->isConnected() && !mMtRemoteValidation
+                        && mStateManager->getState() == MWBase::StateManager::State_Running
+                        && mMtSession->sharedWorld().revision)
+                    {
+                        const auto stamp = mWorld->getTimeStamp();
+                        const auto& shared = mMtSession->sharedWorld();
+                        const auto plan = mwmp::planWorldTime(static_cast<double>(stamp.getDay()) * 24.0 + stamp.getHour(),
+                            mWorld->getTimeManager()->getGameTimeScale(), shared,
+                            shared.owner && mMtSession->isLocalPlayer(shared.owner), frametime);
+                        hours = plan.advanceHours;
+                    }
+                    #endif
+                    if (hours > 0.0) mWorld->advanceTime(hours, true);
                     mWorld->rechargeItems(frametime, true);
                 }
             }
