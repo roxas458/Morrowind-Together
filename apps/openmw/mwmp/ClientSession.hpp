@@ -94,6 +94,8 @@ namespace mwmp
         bool publishGlobals(const SharedGlobals& values);
         const GlobalCheckpoint& sharedGlobals() const;
         const CellProgressMap& cellProgress() const;
+        bool worldReplayReady() const;
+        bool worldWasRecovered() const;
         bool publishWorld(const WorldValues& values);
         const SharedWorld& sharedWorld() const;
         bool publishJournal(const JournalValues& values);
