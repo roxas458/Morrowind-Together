@@ -69,12 +69,64 @@ namespace mwmp
         const auto path = questAuthorityPath(journal.values, next.quest);
         return path && path->history.back() == next && path->finished == finished;
     }
-    // Server process lifetime only: no rollback or arbitrary owner change on disconnect.
+    // Each disk record contains only one committed shared path and its bounded
+    // reward observations. No private dialogue topics, live GUIDs or journal revisions.
+    using PersistentQuests = std::map<std::string, JournalValues>;
+    inline bool validPersistentQuest(const std::string& id, const JournalValues& values)
+    {
+        if (!values.complete || !values.historyComplete || values.quests.size() != 1
+            || !values.topics.empty() || !validJournal({1, values})) return false;
+        const auto path = questAuthorityPath(values, id);
+        if (!path || path->history != values.history) return false;
+        for (const auto& reward : values.rewards)
+            if (std::find(values.history.begin(), values.history.end(), reward.stage) == values.history.end()) return false;
+        return true;
+    }
+
+    // Server-owned committed paths survive disconnect and optional disk restore.
     struct QuestAuthorityRegistry
     {
-        struct Track { RemotePlayerId owner; AuthorityPath committed; };
+        struct Track
+        {
+            RemotePlayerId owner = 0;
+            AuthorityPath committed;
+            std::vector<QuestRewardObservation> rewards;
+            // False means conflicting or truncated recorded evidence, not proof of no reward.
+            bool evidenceConsistent = true;
+        };
         std::map<std::string, Track> tracks;
         QuestAuthoritySnapshot snapshot{1, {}};
+        PersistentQuests persistentQuests() const
+        {
+            PersistentQuests result;
+            for (const auto& [id, track] : tracks)
+            {
+                JournalValues v;
+                v.quests.emplace(id, QuestProgress{track.committed.history.back().index, track.committed.finished});
+                v.history = track.committed.history;
+                v.rewards = track.rewards;
+                v.rewardHistoryComplete = track.evidenceConsistent;
+                result.emplace(id, std::move(v));
+            }
+            return result;
+        }
+        bool restore(const PersistentQuests& values)
+        {
+            if (values.size() > maxAuthorityQuests) return false;
+            QuestAuthorityRegistry restored;
+            for (const auto& [id, v] : values)
+            {
+                if (!validPersistentQuest(id, v)) return false;
+                const auto path = *questAuthorityPath(v, id);
+                restored.tracks.emplace(id, Track{0, path, v.rewards, v.rewardHistoryComplete});
+                QuestAuthorityEntry entry;
+                entry.stage = path.history.back();
+                entry.finished = path.finished;
+                restored.snapshot.entries.emplace(id, std::move(entry));
+            }
+            *this = std::move(restored);
+            return true;
+        }
         bool refresh(const std::map<RemotePlayerId, const PlayerJournal*>& journals)
         {
             using Reports = std::map<RemotePlayerId, AuthorityPath>;
@@ -90,6 +142,7 @@ namespace mwmp
                 tracks.emplace(id, Track{candidates.begin()->first, candidates.begin()->second});
             }
             QuestAuthorities next;
+            bool evidenceChanged = false;
             for (auto& [id, track] : tracks)
             {
                 const auto& candidates = reports[id];
@@ -120,10 +173,25 @@ namespace mwmp
                     entry.journalRevision = journal.revision;
                     entry.rewardObserved = journal.values.rewardHistoryComplete && std::any_of(journal.values.rewards.begin(), journal.values.rewards.end(),
                         [&](const auto& reward) { return reward.stage == entry.stage; });
+                    if (journal.values.rewardHistoryComplete)
+                        for (const auto& reward : journal.values.rewards)
+                        {
+                            if (std::find(track.committed.history.begin(), track.committed.history.end(), reward.stage)
+                                == track.committed.history.end()) continue;
+                            const auto old = std::find_if(track.rewards.begin(), track.rewards.end(),
+                                [&](const auto& v) { return v.stage == reward.stage; });
+                            if (old != track.rewards.end() && *old == reward) continue;
+                            if (old != track.rewards.end() || track.rewards.size() >= maxRewardObservations)
+                            {
+                                if (track.evidenceConsistent) { track.evidenceConsistent = false; evidenceChanged = true; }
+                                continue;
+                            }
+                            track.rewards.push_back(reward); evidenceChanged = true;
+                        }
                 }
                 next.emplace(id, std::move(entry));
             }
-            if (next == snapshot.entries) return false;
+            if (next == snapshot.entries && !evidenceChanged) return false;
             snapshot.entries = std::move(next); ++snapshot.revision;
             return true;
         }
