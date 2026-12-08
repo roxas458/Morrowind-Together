@@ -251,6 +251,7 @@ namespace MWWorld
         void setWeather(int weatherID);
 
         int getWeather();
+        int peekWeather() const { return mWeather; }
 
     private:
         int mWeather;
@@ -306,6 +307,8 @@ namespace MWWorld
          * @param region that should be changed
          * @param ID of the weather setting to shift to
          */
+        int mtRegionWeatherTarget(const ESM::RefId& regionID) const;
+        bool mtApplyRegionWeather(const ESM::RefId& regionID, unsigned int target);
         void changeWeather(const ESM::RefId& regionID, const unsigned int weatherID);
         void changeWeather(const ESM::RefId& regionID, const ESM::RefId& weatherID);
         void modRegion(const ESM::RefId& regionID, const std::vector<uint8_t>& chances);
