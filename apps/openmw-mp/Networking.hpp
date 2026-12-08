@@ -16,6 +16,7 @@
 #include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
 #include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/CellProgress.hpp>
+#include <components/openmw-mp/WorldStorage.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
@@ -86,6 +87,7 @@ namespace  mwmp
         static Networking *getPtr();
 
         void postInit();
+        void configureWorldStorage(const std::filesystem::path& path, const std::string& identity);
 
         PacketPreInit::PluginContainer &getSamples();
     private:
@@ -101,6 +103,11 @@ namespace  mwmp
         RegionalWeatherRegistry regionalWeather;
         GlobalRegistry sharedGlobals;
         CellProgressRegistry cellProgress;
+        std::filesystem::path worldStoragePath;
+        std::string worldStorageIdentity;
+        bool worldStorageDirty = false;
+        std::chrono::steady_clock::time_point nextWorldStorageSave{};
+        bool flushWorldStorage();
         void sendCellProgress(RakNet::RakNetGUID target, const CellProgress& value);
         void broadcastCellProgress(const CellProgress& value);
         void processGlobalProposal(RakNet::Packet* packet);
