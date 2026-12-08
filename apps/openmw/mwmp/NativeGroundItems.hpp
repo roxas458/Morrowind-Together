@@ -1,5 +1,5 @@
 #pragma once
-#include "NativeObjectBinding.hpp"
+#include "NativeObjectTransform.hpp"
 #include <components/openmw-mp/GroundItemSync.hpp>
 #include "../mwbase/world.hpp"
 #include "../mwworld/worldmodel.hpp"
@@ -50,11 +50,11 @@ namespace mwmp
             for (const auto& [id, replica] : mReplicas) remove(world, replica);
             mReplicas.clear(); mOwner = {}; mCell = {};
         }
-        void update(MWBase::World& world, const MWWorld::Ptr& player, RemotePlayerId owner, const ObjectBatch& batch)
+        unsigned update(MWBase::World& world, const MWWorld::Ptr& player, RemotePlayerId owner, const ObjectBatch& batch, float elapsed)
         {
             if (player.isEmpty() || !player.isInCell() || batch.cell.kind != CellKind::Interior
                 || captureCell(*player.getCell()->getCell()) != batch.cell)
-            { clear(world); return; }
+            { clear(world); return 0; }
             if (mCell != batch.cell || mOwner != owner)
             { clear(world); mCell = batch.cell; mOwner = owner; }
             for (auto it = mReplicas.begin(); it != mReplicas.end();)
@@ -64,6 +64,7 @@ namespace mwmp
                 else if (resolve(it->second).isEmpty()) it = mReplicas.erase(it);
                 else ++it;
             }
+            unsigned transforms = 0;
             for (const auto& value : batch.objects)
             {
                 if (value.contentFile != -1 || value.kind != ObjectKind::GroundItem
@@ -95,7 +96,10 @@ namespace mwmp
                 const auto ptr = resolve(it->second);
                 if (!ptr.isEmpty() && ptr.getCellRef().getCount() != static_cast<int>(value.count))
                     ptr.getCellRef().setCount(static_cast<int>(value.count));
+                if (!ptr.isEmpty() && applyNativeObjectTransform(world, ptr, batch.cell, value, elapsed, true))
+                    ++transforms;
             }
+            return transforms;
         }
         std::size_t count() const { return mReplicas.size(); }
     };

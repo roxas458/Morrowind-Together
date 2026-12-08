@@ -1118,6 +1118,7 @@ void OMW::Engine::go()
     auto mtNextNpc = mtNextSnapshot;
     auto mtNextObject = mtNextSnapshot;
     auto mtNextObjectBinding = mtNextSnapshot;
+    auto mtPreviousObjectBinding = mtNextSnapshot;
     mwmp::PlayerCell mtObjectBindingCell;
     auto mtNextNpcBinding = mtNextSnapshot;
     auto mtPreviousNpcBinding = mtNextSnapshot;
@@ -1169,7 +1170,7 @@ void OMW::Engine::go()
                 mtBindingCell = {};
                 mMtSession->setNpcBindingSummary({});
                 mMtSession->setNpcAppliedCount(0);
-                mtNextNpcBinding = mtPreviousNpcBinding = mtNextObjectBinding = std::chrono::steady_clock::now();
+                mtNextNpcBinding = mtPreviousNpcBinding = mtPreviousObjectBinding = mtNextObjectBinding = std::chrono::steady_clock::now();
                 mtObjectBindingCell = {};
                 mtLastPublishedCell = {};
                 mtNextSnapshot = mtNextInventory = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
@@ -1239,12 +1240,16 @@ void OMW::Engine::go()
                     mMtSession->setObjectBindingSummary({});
                     mMtSession->setDoorsChanged(0);
                     mMtSession->setContainersChanged(0);
+                    mMtSession->setObjectTransformsChanged(0);
+                    mtPreviousObjectBinding = now;
                     mtObjectBindingCell = {};
                 }
                 else if (cell != mtObjectBindingCell || now >= mtNextObjectBinding)
                 {
                     mwmp::ObjectBindingSummary summary;
-                    unsigned doorsChanged = 0, containersChanged = 0;
+                    unsigned doorsChanged = 0, containersChanged = 0, transformsChanged = 0;
+                    const float objectElapsed = std::clamp(
+                        std::chrono::duration<float>(now - mtPreviousObjectBinding).count(), 0.01f, 0.25f);
                     const auto cells = mwmp::activeNpcCells(mWorld->getPlayerPtr(), mWorld->getWorldScene());
                     mtActivations.prune([&](mwmp::RemotePlayerId owner, const mwmp::PlayerCell& observedCell) {
                         return cells.contains(observedCell) && !mMtSession->isLocalPlayer(owner)
@@ -1259,7 +1264,7 @@ void OMW::Engine::go()
                         if (store == cells.end() || mMtSession->isLocalPlayer(key.first)
                             || !mMtSession->isObjectSnapshotFresh(key)) continue;
                         if (batch.cell == cell && cell.kind == mwmp::CellKind::Interior)
-                            mtGroundItems.update(*mWorld, mWorld->getPlayerPtr(), key.first, batch);
+                            transformsChanged += mtGroundItems.update(*mWorld, mWorld->getPlayerPtr(), key.first, batch, objectElapsed);
                         summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
                                 if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, 0.25f)) ++doorsChanged;
@@ -1280,6 +1285,9 @@ void OMW::Engine::go()
                                     }
                                     mwmp::applyNativeActivatorState(*mWorld, ptr, batch.cell, remote);
                                 }
+                                if (!mWindowManager->containsMode(MWGui::GM_Container)
+                                    && mwmp::applyNativeObjectTransform(*mWorld, ptr, batch.cell, remote, objectElapsed))
+                                    ++transformsChanged;
                                 const auto local = mwmp::captureObjectState(ptr, batch.cell);
                                 return !local || !mwmp::sameObjectState(*local, remote);
                             }));
@@ -1287,6 +1295,8 @@ void OMW::Engine::go()
                     mMtSession->setObjectBindingSummary(summary);
                     mMtSession->setDoorsChanged(doorsChanged);
                     mMtSession->setContainersChanged(containersChanged);
+                    mMtSession->setObjectTransformsChanged(transformsChanged);
+                    mtPreviousObjectBinding = now;
                     mtObjectBindingCell = cell;
                     mtNextObjectBinding = now + std::chrono::milliseconds(250);
                 }

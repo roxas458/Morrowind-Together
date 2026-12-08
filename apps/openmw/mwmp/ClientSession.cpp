@@ -7,6 +7,7 @@
 #include <components/openmw-mp/Packets/Object/ObjectSnapshot.hpp>
 #include <components/openmw-mp/GroundItemSync.hpp>
 #include <components/openmw-mp/ObjectActivation.hpp>
+#include <components/openmw-mp/ObjectTransform.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/NpcLifecycle.hpp>
 #include <components/openmw-mp/NpcStability.hpp>
@@ -79,7 +80,7 @@ struct mwmp::ClientSession::Impl
     std::uint32_t npcSequence = 0, objectSequence = 0;
     std::map<NpcOwnerCell, ObjectBatch> objects;
     ObjectBindingSummary objectBinding;
-    unsigned doorsChanged = 0, containersChanged = 0;
+    unsigned doorsChanged = 0, containersChanged = 0, objectTransformsChanged = 0;
     std::map<NpcOwnerCell, std::chrono::steady_clock::time_point> objectReceived;
     void pruneObjectOwner(RemotePlayerId owner, const PlayerCell& center)
     {
@@ -144,7 +145,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
     mImpl->objectBinding = {};
-    mImpl->doorsChanged = mImpl->containersChanged = 0;
+    mImpl->doorsChanged = mImpl->containersChanged = mImpl->objectTransformsChanged = 0;
     mImpl->publishedCell = {};
     mImpl->npcs.clear();
     mImpl->npcBinding = {};
@@ -340,6 +341,8 @@ void mwmp::ClientSession::setDoorsChanged(unsigned count) { mImpl->doorsChanged 
 unsigned mwmp::ClientSession::doorsChanged() const { return mImpl->doorsChanged; }
 void mwmp::ClientSession::setContainersChanged(unsigned count) { mImpl->containersChanged = count; }
 unsigned mwmp::ClientSession::containersChanged() const { return mImpl->containersChanged; }
+void mwmp::ClientSession::setObjectTransformsChanged(unsigned count) { mImpl->objectTransformsChanged = count; }
+unsigned mwmp::ClientSession::objectTransformsChanged() const { return mImpl->objectTransformsChanged; }
 
 bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
 {
@@ -1346,8 +1349,47 @@ namespace
         return !validObjectState(cell, activator);
     }
 
+    bool objectTransformTest()
+    {
+        using namespace mwmp;
+        const auto cell = PlayerCell::interior("test");
+        ObjectState target{0, 123, "fixture-activator", ObjectKind::Activator};
+        target.position = {100.f, 20.f, 10.f};
+        target.rotation = {0.f, 0.f, -3.1f};
+        ObjectTransform current{{0.f, 20.f, 10.f}, {0.f, 0.f, 3.1f}};
+        const auto next = correctObjectTransform(cell, current, target, 0.1f);
+        if (!next || next->position[0] <= 0.f || next->position[0] >= 100.f
+            || next->rotation[2] <= 3.1f || std::abs(npcAngleDelta(next->rotation[2], target.rotation[2])) >= 0.0832f)
+            return false;
+        const auto same = correctObjectTransform(cell, {target.position, target.rotation}, target, 0.25f);
+        if (!same || same->position != target.position || same->rotation != target.rotation) return false;
+        target.position[0] = 1000.f;
+        const auto snap = correctObjectTransform(cell, current, target, 0.1f);
+        if (!snap || snap->position != target.position) return false;
+        target.kind = ObjectKind::Door;
+        if (correctObjectTransform(cell, current, target, 0.1f)) return false;
+        target.kind = ObjectKind::Activator;
+        target.enabled = false;
+        if (correctObjectTransform(cell, current, target, 0.1f)) return false;
+        target.enabled = true;
+        target.position = {-1.f, -1.f, 0.f};
+        current.position = {-8000.f, -8000.f, 0.f};
+        const auto exterior = PlayerCell::exterior("sys::default", -1, -1);
+        if (!correctObjectTransform(exterior, current, target, 0.1f)) return false;
+        target.position[0] = 1.f;
+        if (correctObjectTransform(exterior, current, target, 0.1f)) return false;
+        target.position = {1.f, 2.f, 3.f};
+        target.rotation[0] = std::numeric_limits<float>::quiet_NaN();
+        if (correctObjectTransform(cell, current, target, 0.1f)) return false;
+        target.rotation[0] = 0.f;
+        return !correctObjectTransform(cell, current, target, 0.f)
+            && !correctObjectTransform(cell, current, target, std::numeric_limits<float>::infinity());
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!objectTransformTest()) return 61;
+        std::cout << "MT_OBJECT_TRANSFORM_OK" << std::endl;
         if (!activationSnapshotTest()) return 60;
         std::cout << "MT_ACTIVATION_CODEC_OK" << std::endl;
         if (!groundItemTest()) return 59;
@@ -1404,6 +1446,9 @@ namespace
         mwmp::ObjectState dropped{-1, 100, "mt-drop-fixture", mwmp::ObjectKind::GroundItem, true, 2};
         mwmp::ObjectState activator{0, 101, "mt-activator-fixture", mwmp::ObjectKind::Activator};
         auto activated = activator; activated.activationRevision = 1; activated.enabled = false;
+        chestChanged.position = {80.f, 12.f, 4.f};
+        chestChanged.rotation = {0.f, 0.f, 1.25f};
+        bool objectTransformSeen = false;
         mwmp::ActivationObservations activationTracker;
         bool activationSeen = false;
         mwmp::ObjectState object{0, 77, "mt-object-fixture", mwmp::ObjectKind::Door, true, 1, {10.f,20.f,30.f}};
@@ -1586,6 +1631,15 @@ namespace
                         });
                     objectSeen |= matched && chestMatched && groundMatched && summary.matched == 4 && summary.different == 0
                         && batch.objects == std::vector<mwmp::ObjectState>{object, chest, ground, activator};
+                    for (const auto& value : batch.objects)
+                        if (value == chestChanged)
+                        {
+                            const auto corrected = mwmp::correctObjectTransform(batch.cell,
+                                {chest.position, chest.rotation}, value, 0.1f);
+                            objectTransformSeen |= corrected && corrected->position[0] > chest.position[0]
+                                && corrected->position[0] < value.position[0] && corrected->rotation[2] > 0.f
+                                && corrected->rotation[2] < value.rotation[2];
+                        }
                     objectChangedSeen |= matched && chestMatched && groundMatched && summary.matched == 4 && summary.different == 4
                         && !mwmp::groundReplicaGone(batch, dropped.reference, dropped.baseId)
                         && batch.objects == std::vector<mwmp::ObjectState>{objectChanged, chestChanged, groundTaken, dropped, activated};
@@ -1672,12 +1726,13 @@ namespace
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
+            if (!first && seen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_OBJECT_TRANSFORM_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_ACTIVATION_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_GROUND_ITEM_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_CONTAINER_ROUNDTRIP_OK B" << std::endl;
@@ -1694,10 +1749,11 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (first && seen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_OBJECT_TRANSFORM_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_ACTIVATION_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_GROUND_ITEM_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_CONTAINER_ROUNDTRIP_OK A" << std::endl;
