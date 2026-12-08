@@ -173,6 +173,22 @@ namespace mwmp
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
         }
+        else if (command == "/mt world")
+        {
+            const auto& world = session.sharedWorld();
+            if (!world.revision) print("No shared world checkpoint received.");
+            else
+            {
+                const auto owner = session.roster().find(world.owner);
+                const auto name = !world.owner ? std::string("frozen") : session.isLocalPlayer(world.owner) ? std::string("local")
+                    : owner == session.roster().end() ? std::string("remote") : owner->second.name;
+                print("Shared world revision " + std::to_string(world.revision) + " / owner " + name);
+                print("Days passed: " + std::to_string(world.values.daysPassed) + " / hour: " + std::to_string(world.values.hour)
+                    + " / time scale: " + std::to_string(world.values.timeScale));
+                print("Publisher weather: " + std::to_string(world.values.weather) + " / next: " + std::to_string(world.values.nextWeather));
+                print("Observation only; native world state has not been changed.");
+            }
+        }
         else if (command == "/mt questauthority")
         {
             for (const auto& [id, entry] : session.questAuthority().entries)
@@ -277,7 +293,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority | /mt world");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
