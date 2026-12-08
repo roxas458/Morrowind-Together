@@ -3,6 +3,8 @@
 #include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
 #include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/CellProgress.hpp>
+#include <components/openmw-mp/QuestAuthority.hpp>
+#include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -18,11 +20,13 @@ namespace mwmp
         RegionalWeather weather;
         GlobalCheckpoint globals;
         CellProgressMap cells;
+        PersistentQuests quests;
     };
     using WorldStorageBytes = std::vector<unsigned char>;
     inline constexpr std::string_view worldStorageMagic = "MTWORLD1";
-    inline constexpr std::uint32_t worldStorageVersion = 1;
-    inline constexpr std::size_t maxWorldStorageBytes = 12u * 1024u * 1024u;
+    inline constexpr std::uint32_t worldStorageVersion = 2;
+    inline constexpr std::size_t maxWorldStorageBytes = 24u * 1024u * 1024u;
+    inline constexpr unsigned maxStorageRecordBytes = maxJournalPacketBytes;
     enum class WorldStorageStatus { Missing, Valid, Invalid, WrongIdentity, UnsupportedVersion };
 
     inline bool validWorldStorageId(std::string_view id)
@@ -52,19 +56,20 @@ namespace mwmp
     inline bool appendStoragePacket(WorldStorageBytes& out, RakNet::BitStream& packet)
     {
         const auto count = packet.GetNumberOfBytesUsed();
-        if (!count || count > maxCellProgressPacketBytes || out.size() + count + 8 > maxWorldStorageBytes) return false;
+        if (!count || count > maxStorageRecordBytes || out.size() + count + 8 > maxWorldStorageBytes) return false;
         storageU32(out, count);
         out.insert(out.end(), packet.GetData(), packet.GetData() + count);
         return true;
     }
     inline bool encodePersistentWorld(const PersistentWorld& state, std::string_view identity, WorldStorageBytes& result)
     {
-        if (!validWorldStorageId(identity) || state.weather.size() > maxWeatherRegions || state.cells.size() > maxProgressCells) return false;
+        if (!validWorldStorageId(identity) || state.weather.size() > maxWeatherRegions || state.cells.size() > maxProgressCells
+            || state.quests.size() > maxAuthorityQuests) return false;
         WorldStorageBytes out(worldStorageMagic.begin(), worldStorageMagic.end());
         storageU32(out, worldStorageVersion);
         storageU32(out, static_cast<std::uint32_t>(identity.size()));
         out.insert(out.end(), identity.begin(), identity.end());
-        storageU32(out, static_cast<std::uint32_t>(state.weather.size() + state.cells.size()
+        storageU32(out, static_cast<std::uint32_t>(state.weather.size() + state.cells.size() + state.quests.size()
             + (state.world.revision ? 1 : 0) + (state.globals.revision ? 1 : 0)));
         const RakNet::RakNetGUID diskGuid{};
         if (state.world.revision)
@@ -90,6 +95,13 @@ namespace mwmp
             RakNet::BitStream packet;
             if (cell != value.cell || !writeCellProgress(packet, diskGuid, value) || !appendStoragePacket(out, packet)) return false;
         }
+        for (const auto& [id, values] : state.quests)
+        {
+            RakNet::BitStream packet;
+            // Journal codec reused exclusively as a disk record, never replayed as a player's journal.
+            if (!validPersistentQuest(id, values) || !writeJournal(packet, diskGuid, {1, values})
+                || !appendStoragePacket(out, packet)) return false;
+        }
         storageU32(out, worldStorageChecksum(out, out.size()));
         result = std::move(out); return true;
     }
@@ -107,20 +119,20 @@ namespace mwmp
         std::size_t pos = worldStorageMagic.size();
         std::uint32_t version{}, idLength{}, count{};
         if (!storageReadU32(bytes, pos, version)) return Status::Invalid;
-        if (version != worldStorageVersion) return Status::UnsupportedVersion;
+        if (version != 1 && version != worldStorageVersion) return Status::UnsupportedVersion;
         if (!storageReadU32(bytes, pos, idLength) || !idLength || idLength > 128 || pos > end || idLength > end - pos)
             return Status::Invalid;
         const std::string_view stored(reinterpret_cast<const char*>(bytes.data() + pos), idLength);
         if (!validWorldStorageId(stored)) return Status::Invalid;
         if (stored != identity) return Status::WrongIdentity;
         pos += idLength;
-        if (!storageReadU32(bytes, pos, count) || count > maxWeatherRegions + maxProgressCells + 2 || pos > end) return Status::Invalid;
+        if (!storageReadU32(bytes, pos, count) || count > maxWeatherRegions + maxProgressCells + (version == 2 ? maxAuthorityQuests : 0) + 2 || pos > end) return Status::Invalid;
         PersistentWorld state;
         const RakNet::RakNetGUID diskGuid{};
         for (unsigned i = 0; i < count; ++i)
         {
             std::uint32_t length{};
-            if (!storageReadU32(bytes, pos, length) || !length || length > maxCellProgressPacketBytes
+            if (!storageReadU32(bytes, pos, length) || !length || length > (version == 2 ? maxStorageRecordBytes : maxCellProgressPacketBytes)
                 || pos > end || length > end - pos) return Status::Invalid;
             RakNet::BitStream in(bytes.data() + pos, length, false);
             pos += length;
@@ -147,6 +159,16 @@ namespace mwmp
                 if (state.cells.size() >= maxProgressCells || !readCellProgress(in, guid, v)) return Status::Invalid;
                 const auto key = v.cell;
                 if (!state.cells.emplace(key, std::move(v)).second) return Status::Invalid;
+            }
+            else if (type == ID_MT_PLAYER_JOURNAL && version == 2)
+            {
+                PlayerJournal journal;
+                if (state.quests.size() >= maxAuthorityQuests || length > maxJournalPacketBytes
+                    || !readJournal(in, journal) || journal.revision != 1 || journal.values.quests.size() != 1)
+                    return Status::Invalid;
+                const auto id = journal.values.quests.begin()->first;
+                if (!validPersistentQuest(id, journal.values)
+                    || !state.quests.emplace(id, std::move(journal.values)).second) return Status::Invalid;
             }
             else return Status::Invalid;
         }
