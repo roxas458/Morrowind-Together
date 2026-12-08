@@ -378,6 +378,7 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             if (writeJournal(out, guid, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
+        sendQuestAuthority(packet->guid);
         for (const auto& [guid, entry] : previewInventories)
         {
             RakNet::BitStream out;
@@ -444,6 +445,22 @@ void Networking::processDialogueSession(RakNet::Packet* packet)
     if (changed) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, value.values.active ? "MT_DIALOGUE_OPEN" : "MT_DIALOGUE_CLOSED");
 }
 
+void Networking::sendQuestAuthority(RakNet::RakNetGUID target)
+{
+    RakNet::BitStream out;
+    if (writeQuestAuthority(out, peer->GetMyGUID(), questAuthority.snapshot))
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
+}
+
+void Networking::refreshQuestAuthority()
+{
+    std::map<RemotePlayerId, const PlayerJournal*> journals;
+    for (const auto& [guid, entry] : previewJournals)
+        journals.emplace(guid.g, &entry.value);
+    if (questAuthority.refresh(journals))
+        for (const auto& [guid, entry] : previewPlayers) sendQuestAuthority(guid);
+}
+
 void Networking::processPreviewJournal(RakNet::Packet* packet)
 {
     auto* player = Players::getPlayer(packet->guid);
@@ -462,6 +479,7 @@ void Networking::processPreviewJournal(RakNet::Packet* packet)
     previewJournals.insert_or_assign(packet->guid, JournalEntry{value, now});
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    refreshQuestAuthority();
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_JOURNAL_ACCEPTED");
 }
 
@@ -676,6 +694,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
         out.Write(guid);
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
     }
+    refreshQuestAuthority();
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_LEAVE");
 }
 
@@ -698,7 +717,7 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE
-        || packet->data[0] == ID_MT_OBJECT_RELEASE)
+        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
     {
