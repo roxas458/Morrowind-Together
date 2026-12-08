@@ -2,6 +2,8 @@
 #include "ClientSession.hpp"
 #include "PlayerJournalCapture.hpp"
 #include "NativeQuestStage.hpp"
+#include "WorldCapture.hpp"
+#include <components/openmw-mp/WorldTimeSync.hpp>
 #include "../mwgui/windowmanagerimp.hpp"
 #include <charconv>
 #include <string_view>
@@ -186,7 +188,20 @@ namespace mwmp
                 print("Days passed: " + std::to_string(world.values.daysPassed) + " / hour: " + std::to_string(world.values.hour)
                     + " / time scale: " + std::to_string(world.values.timeScale));
                 print("Publisher weather: " + std::to_string(world.values.weather) + " / next: " + std::to_string(world.values.nextWeather));
-                print("Observation only; native world state has not been changed.");
+                if (MWBase::Environment::get().getStateManager()->getState() == MWBase::StateManager::State_Running)
+                {
+                    const auto native = MWBase::Environment::get().getWorld();
+                    const auto stamp = native->getTimeStamp();
+                    const double local = static_cast<double>(stamp.getDay()) * 24.0 + stamp.getHour();
+                    const double drift = worldHours(world.values) - local;
+                    const auto plan = planWorldTime(local, native->getTimeManager()->getGameTimeScale(), world,
+                        world.owner && session.isLocalPlayer(world.owner), 0.1);
+                    const char* mode = plan.mode == WorldTimeMode::CatchUp ? "catch-up"
+                        : plan.mode == WorldTimeMode::Follow ? "follow" : plan.mode == WorldTimeMode::Hold ? "hold"
+                        : plan.mode == WorldTimeMode::Incompatible ? "incompatible save; local clock" : "local";
+                    print("Clock drift (game minutes): " + std::to_string(drift * 60.0) + " / mode: " + mode);
+                }
+                print("World clock follows confirmed time without rewinding; weather is observation only.");
             }
         }
         else if (command == "/mt questauthority")
