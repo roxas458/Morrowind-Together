@@ -3,6 +3,7 @@
 #include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
 #include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/CellProgress.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -22,7 +23,7 @@ namespace mwmp
     inline constexpr std::string_view worldStorageMagic = "MTWORLD1";
     inline constexpr std::uint32_t worldStorageVersion = 1;
     inline constexpr std::size_t maxWorldStorageBytes = 12u * 1024u * 1024u;
-    enum class WorldStorageStatus { Missing, Valid, Invalid, WrongIdentity };
+    enum class WorldStorageStatus { Missing, Valid, Invalid, WrongIdentity, UnsupportedVersion };
 
     inline bool validWorldStorageId(std::string_view id)
     {
@@ -105,8 +106,9 @@ namespace mwmp
         if (!storageReadU32(bytes, checksumPos, checksum) || checksum != worldStorageChecksum(bytes, end)) return Status::Invalid;
         std::size_t pos = worldStorageMagic.size();
         std::uint32_t version{}, idLength{}, count{};
-        if (!storageReadU32(bytes, pos, version) || version != worldStorageVersion
-            || !storageReadU32(bytes, pos, idLength) || !idLength || idLength > 128 || pos > end || idLength > end - pos)
+        if (!storageReadU32(bytes, pos, version)) return Status::Invalid;
+        if (version != worldStorageVersion) return Status::UnsupportedVersion;
+        if (!storageReadU32(bytes, pos, idLength) || !idLength || idLength > 128 || pos > end || idLength > end - pos)
             return Status::Invalid;
         const std::string_view stored(reinterpret_cast<const char*>(bytes.data() + pos), idLength);
         if (!validWorldStorageId(stored)) return Status::Invalid;
@@ -184,12 +186,13 @@ namespace mwmp
         const auto temporary = storageSibling(path, ".tmp");
         const auto backupTemp = storageSibling(path, ".bak.tmp");
         const auto existing = readPersistentWorld(path, identity, verified);
-        if (existing == Status::WrongIdentity) throw std::runtime_error("World storage identity mismatch");
+        if (existing == Status::WrongIdentity || existing == Status::UnsupportedVersion)
+            throw std::runtime_error("World storage identity or format version mismatch");
         if (existing != Status::Valid)
         {
             const auto previous = readPersistentWorld(backup, identity, verified);
-            if (previous == Status::WrongIdentity || (existing == Status::Invalid && previous != Status::Valid)
-                || (previous == Status::Invalid)) throw std::runtime_error("No valid matching world storage generation");
+            if (previous == Status::WrongIdentity || previous == Status::UnsupportedVersion
+                || (existing == Status::Invalid && previous != Status::Valid) || previous == Status::Invalid) throw std::runtime_error("No valid matching world storage generation");
         }
         if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
         {
