@@ -1823,6 +1823,16 @@ namespace MWWorld
         return mWeatherManager->getNightDayMode();
     }
 
+    int World::mtRegionWeatherTarget(const ESM::RefId& region) const
+    {
+        return mWeatherManager->mtRegionWeatherTarget(region);
+    }
+
+    bool World::mtApplyRegionWeather(const ESM::RefId& region, unsigned int target)
+    {
+        return mWeatherManager->mtApplyRegionWeather(region, target);
+    }
+
     void World::changeWeather(const ESM::RefId& region, const unsigned int id)
     {
         mWeatherManager->changeWeather(region, id);
