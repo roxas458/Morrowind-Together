@@ -64,6 +64,31 @@ namespace mwmp
             print("Replicas: " + std::to_string(lifecycle[0]) + ", spawned: " + std::to_string(lifecycle[1])
                 + ", despawned: " + std::to_string(lifecycle[2]) + ", conflicts: " + std::to_string(lifecycle[3]));
         }
+        else if (command == "/mt quests")
+        {
+            for (const auto& [owner, journal] : session.remoteJournals())
+            {
+                const auto person = session.roster().find(owner);
+                const auto name = person == session.roster().end() ? std::string("Remote player") : person->second.name;
+                print(name + ": " + std::to_string(journal.values.quests.size()) + " quests"
+                    + (journal.values.complete ? "" : " (partial journal)"));
+                for (const auto& [id, state] : journal.values.quests)
+                    print(id + ": " + std::to_string(state.index) + (state.finished ? " (finished)" : ""));
+            }
+            if (session.remoteJournals().empty()) print("No remote journals received.");
+        }
+        else if (command == "/mt topics")
+        {
+            for (const auto& [owner, journal] : session.remoteJournals())
+            {
+                const auto person = session.roster().find(owner);
+                const auto name = person == session.roster().end() ? std::string("Remote player") : person->second.name;
+                print(name + ": " + std::to_string(journal.values.topics.size()) + " recorded topics"
+                    + (journal.values.complete ? "" : " (partial journal)"));
+                for (const auto& id : journal.values.topics) print(id);
+            }
+            if (session.remoteJournals().empty()) print("No remote journals received.");
+        }
         else if (command == "/mt objects")
         {
             for (const auto& [owner, batch] : session.objectSnapshots())
@@ -97,7 +122,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt topics");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)

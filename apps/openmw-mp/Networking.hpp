@@ -10,6 +10,7 @@
 #include "Player.hpp"
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
+#include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
@@ -86,6 +87,7 @@ namespace  mwmp
         void processPreviewSnapshot(RakNet::Packet* packet);
         void removePreviewSnapshot(RakNet::RakNetGUID guid);
         void processPreviewInventory(RakNet::Packet* packet);
+        void processPreviewJournal(RakNet::Packet* packet);
         void processPreviewStatistics(RakNet::Packet* packet);
         void processPreviewChat(RakNet::Packet* packet);
         void processNpcSnapshot(RakNet::Packet* packet);
@@ -105,6 +107,8 @@ namespace  mwmp
         std::map<RakNet::RakNetGUID, StatisticsEntry> previewStatistics;
         struct InventoryEntry { PlayerInventory value; std::chrono::steady_clock::time_point received; };
         std::map<RakNet::RakNetGUID, InventoryEntry> previewInventories;
+        struct JournalEntry { PlayerJournal value; std::chrono::steady_clock::time_point received; };
+        std::map<RakNet::RakNetGUID, JournalEntry> previewJournals;
         struct SnapshotEntry { PlayerSnapshot value; std::chrono::steady_clock::time_point received; };
         std::map<RakNet::RakNetGUID, SnapshotEntry> previewPlayers;
         std::string serverPassword;

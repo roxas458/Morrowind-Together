@@ -363,6 +363,12 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             if (npcLeaseFresh(entry.received, now) && writeNpcBatch(out, key.first, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
+        for (const auto& [guid, entry] : previewJournals)
+        {
+            RakNet::BitStream out;
+            if (writeJournal(out, guid, entry.value))
+                peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+        }
         for (const auto& [guid, entry] : previewInventories)
         {
             RakNet::BitStream out;
@@ -403,6 +409,27 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         if (writeSnapshot(out, packet->guid, value))
             peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     }
+}
+
+void Networking::processPreviewJournal(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    if (!player || !player->isHandshaked() || !previewPlayers.contains(packet->guid)
+        || packet->length > maxJournalPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{}; RakNet::RakNetGUID claimed; PlayerJournal value;
+    if (!input.Read(id) || id != ID_MT_PLAYER_JOURNAL || !input.Read(claimed)
+        || claimed != packet->guid || !readJournal(input, value)) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto old = previewJournals.find(packet->guid);
+    if (old != previewJournals.end() && (value.revision <= old->second.value.revision
+        || now - old->second.received < std::chrono::milliseconds(400))) return;
+    RakNet::BitStream out;
+    if (!writeJournal(out, packet->guid, value)) return;
+    previewJournals.insert_or_assign(packet->guid, JournalEntry{value, now});
+    for (const auto& [guid, entry] : previewPlayers)
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_JOURNAL_ACCEPTED");
 }
 
 void Networking::processPreviewInventory(RakNet::Packet* packet)
@@ -606,6 +633,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     previewChat.erase(guid);
     previewStatistics.erase(guid);
     previewInventories.erase(guid);
+    previewJournals.erase(guid);
     if (!previewPlayers.erase(guid)) return;
     for (const auto& [target, entry] : previewPlayers)
     {
@@ -621,6 +649,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
 {
     if (packet->data[0] == ID_MT_PLAYER_SNAPSHOT)
         processPreviewSnapshot(packet);
+    else if (packet->data[0] == ID_MT_PLAYER_JOURNAL)
+        processPreviewJournal(packet);
     else if (packet->data[0] == ID_MT_PLAYER_INVENTORY)
         processPreviewInventory(packet);
     else if (packet->data[0] == ID_MT_PLAYER_STATISTICS)

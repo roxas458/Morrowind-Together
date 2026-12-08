@@ -122,7 +122,8 @@ enum GameMessages
     ID_MT_PLAYER_CHAT,
     ID_MT_NPC_SNAPSHOT,
     ID_MT_OBJECT_SNAPSHOT,
-    ID_MT_OBJECT_RELEASE
+    ID_MT_OBJECT_RELEASE,
+    ID_MT_PLAYER_JOURNAL
 };
 
 enum OrderingChannel

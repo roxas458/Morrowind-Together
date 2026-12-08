@@ -7,6 +7,7 @@
 #include <vector>
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/PlayerInventory.hpp>
+#include <components/openmw-mp/PlayerJournal.hpp>
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
 #include <map>
@@ -78,6 +79,9 @@ namespace mwmp
         bool publishStatistics(const StatisticsValues& values);
         const PlayerStatistics& acknowledgedStatistics() const;
         const std::map<RemotePlayerId, PlayerStatistics>& remoteStatistics() const;
+        bool publishJournal(const JournalValues& values);
+        const PlayerJournal& acknowledgedJournal() const;
+        const std::map<RemotePlayerId, PlayerJournal>& remoteJournals() const;
         bool publishInventory(const InventoryItems& items);
         const PlayerInventory& acknowledgedInventory() const;
         const std::map<RemotePlayerId, PlayerInventory>& remoteInventories() const;
