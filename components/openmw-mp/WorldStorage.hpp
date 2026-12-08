@@ -140,23 +140,23 @@ namespace mwmp
             if (!in.Read(type) || !in.Read(guid) || guid != diskGuid) return Status::Invalid;
             if (type == ID_MT_WORLD_STATE)
             {
-                if (state.world.revision || !readSharedWorld(in, state.world) || state.world.owner) return Status::Invalid;
+                if (length > maxWorldPacketBytes || state.world.revision || !readSharedWorld(in, state.world) || state.world.owner) return Status::Invalid;
             }
             else if (type == ID_MT_GLOBAL_STATE)
             {
-                if (state.globals.revision || !readGlobals(in, state.globals) || state.globals.owner) return Status::Invalid;
+                if (length > maxGlobalPacketBytes || state.globals.revision || !readGlobals(in, state.globals) || state.globals.owner) return Status::Invalid;
             }
             else if (type == ID_MT_REGION_WEATHER_STATE)
             {
                 RegionWeatherState v;
-                if (state.weather.size() >= maxWeatherRegions || !readRegionWeather(in, v) || v.owner) return Status::Invalid;
+                if (length > maxRegionWeatherPacketBytes || state.weather.size() >= maxWeatherRegions || !readRegionWeather(in, v) || v.owner) return Status::Invalid;
                 const auto key = v.region;
                 if (!state.weather.emplace(key, std::move(v)).second) return Status::Invalid;
             }
             else if (type == ID_MT_CELL_PROGRESS)
             {
                 CellProgress v;
-                if (state.cells.size() >= maxProgressCells || !readCellProgress(in, guid, v)) return Status::Invalid;
+                if (length > maxCellProgressPacketBytes || state.cells.size() >= maxProgressCells || !readCellProgress(in, guid, v)) return Status::Invalid;
                 const auto key = v.cell;
                 if (!state.cells.emplace(key, std::move(v)).second) return Status::Invalid;
             }
@@ -210,12 +210,13 @@ namespace mwmp
         const auto existing = readPersistentWorld(path, identity, verified);
         if (existing == Status::WrongIdentity || existing == Status::UnsupportedVersion)
             throw std::runtime_error("World storage identity or format version mismatch");
-        if (existing != Status::Valid)
-        {
-            const auto previous = readPersistentWorld(backup, identity, verified);
-            if (previous == Status::WrongIdentity || previous == Status::UnsupportedVersion
-                || (existing == Status::Invalid && previous != Status::Valid) || previous == Status::Invalid) throw std::runtime_error("No valid matching world storage generation");
-        }
+        const auto previous = readPersistentWorld(backup, identity, verified);
+        // A valid primary must not silently overwrite an unrelated or newer backup.
+        if (previous == Status::WrongIdentity || previous == Status::UnsupportedVersion)
+            throw std::runtime_error("Backup identity or format version mismatch");
+        if (existing != Status::Valid
+            && ((existing == Status::Invalid && previous != Status::Valid) || previous == Status::Invalid))
+            throw std::runtime_error("No valid matching world storage generation");
         if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
         {
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
@@ -224,7 +225,10 @@ namespace mwmp
             out.flush(); out.close();
             if (!out) throw std::runtime_error("Cannot flush world storage temporary file");
         }
-        if (readPersistentWorld(temporary, identity, verified) != Status::Valid) throw std::runtime_error("Temporary world storage verification failed");
+        WorldStorageBytes readback;
+        if (readPersistentWorld(temporary, identity, verified) != Status::Valid
+            || !encodePersistentWorld(verified, identity, readback) || bytes != readback)
+            throw std::runtime_error("Temporary world storage verification failed");
         if (existing == Status::Valid)
         {
             fs::copy_file(path, backupTemp, fs::copy_options::overwrite_existing);
