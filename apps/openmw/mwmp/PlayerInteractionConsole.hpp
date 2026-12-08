@@ -175,6 +175,19 @@ namespace mwmp
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
         }
+        else if (command == "/mt recovery")
+        {
+            if (!session.worldReplayReady()) print("Waiting for verified world replay.");
+            else
+            {
+                print(session.worldWasRecovered() ? "Server restored a persistent world." : "Server started without a restored world.");
+                print("World revision " + std::to_string(session.sharedWorld().revision)
+                    + " / globals revision " + std::to_string(session.sharedGlobals().revision)
+                    + " / regions " + std::to_string(session.regionalWeather().size())
+                    + " / cells " + std::to_string(session.cellProgress().size()));
+                print("Recovered static object archives require compatible complete observations before a new lease; no automatic object restoration.");
+            }
+        }
         else if (command == "/mt cells")
         {
             const auto& cells = session.cellProgress();
@@ -342,7 +355,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority | /mt world | /mt weather | /mt globals | /mt cells");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority | /mt world | /mt weather | /mt globals | /mt cells | /mt recovery");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
