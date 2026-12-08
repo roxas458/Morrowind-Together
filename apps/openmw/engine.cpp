@@ -1487,7 +1487,7 @@ void OMW::Engine::go()
                     mtStatisticsWarning = !ok;
                     mtNextStatistics = now + std::chrono::milliseconds(250);
                 }
-                if (haveLocal && !mMtRemoteValidation && now >= mtNextNpc)
+                if (haveLocal && !mMtRemoteValidation && mMtSession->worldReplayReady() && now >= mtNextNpc)
                 {
                     const auto player = mWorld->getPlayerPtr();
                     for (const auto& [npcCell, store] : mwmp::activeNpcCells(player, mWorld->getWorldScene()))
