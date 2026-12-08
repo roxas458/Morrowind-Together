@@ -2380,7 +2380,7 @@ namespace MWWorld
     bool World::mtGroundDropAllowed() const
     {
         if (!mMtContainerAuthorityActive) return true;
-        const auto player = getPlayerPtr();
+        const auto player = getPlayerConstPtr();
         return !player.isEmpty() && player.isInCell()
             && mMtOwnedContainerCells.contains(mwmp::captureCell(*player.getCell()->getCell()));
     }
