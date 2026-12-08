@@ -1,10 +1,18 @@
 #pragma once
 #include <components/openmw-mp/PlayerInventory.hpp>
 #include <set>
+#include <vector>
+#include <utility>
 
 namespace mwmp
 {
-    inline constexpr unsigned maxJournalQuests = 64, maxJournalTopics = 64;
+    inline constexpr unsigned maxJournalQuests = 64, maxJournalTopics = 64, maxJournalHistory = 64;
+    struct JournalRecord
+    {
+        std::string quest, info;
+        std::int32_t index = 0;
+        bool operator==(const JournalRecord&) const = default;
+    };
     struct QuestProgress
     {
         std::int32_t index = 0;
@@ -16,6 +24,9 @@ namespace mwmp
         std::map<std::string, QuestProgress> quests;
         std::set<std::string> topics;
         bool complete = true;
+        // Oldest to newest in the retained chronological suffix.
+        std::vector<JournalRecord> history;
+        bool historyComplete = true;
         bool operator==(const JournalValues&) const = default;
     };
     struct PlayerJournal
@@ -32,11 +43,15 @@ namespace mwmp
     inline bool validJournal(const PlayerJournal& value)
     {
         if (!value.revision || value.values.quests.size() > maxJournalQuests
-            || value.values.topics.size() > maxJournalTopics) return false;
+            || value.values.topics.size() > maxJournalTopics || value.values.history.size() > maxJournalHistory) return false;
         for (const auto& [id, state] : value.values.quests)
             if (!validJournalId(id)) return false;
         for (const auto& id : value.values.topics)
             if (!validJournalId(id)) return false;
+        std::set<std::pair<std::string, std::string>> seen;
+        for (const auto& entry : value.values.history)
+            if (!validJournalId(entry.quest) || !validJournalId(entry.info) || entry.index == -1
+                || !seen.emplace(entry.quest, entry.info).second) return false;
         return true;
     }
 }

@@ -2,6 +2,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
+#include <components/openmw-mp/JournalBinding.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
@@ -1589,6 +1590,9 @@ namespace
         values.quests.emplace(quest, mwmp::QuestProgress{static_cast<std::int32_t>(stage * 10), stage == 2});
         if (stage) values.topics.emplace(first ? "mt-topic-a" : "mt-topic-b");
         values.complete = stage != 1;
+        if (stage) values.history.push_back({quest, "info-10", 10});
+        if (stage == 2) values.history.push_back({quest, "info-20", 20});
+        values.historyComplete = stage != 1;
         return values;
     }
     bool journalCodecTest()
@@ -1607,8 +1611,37 @@ namespace
         return !validJournal(value);
     }
 
+    bool journalBindingTest()
+    {
+        using namespace mwmp;
+        const auto local = journalFixture(true, 1);
+        const auto remote = journalFixture(true, 2);
+        const auto lookup = [](std::string_view quest, std::string_view info) -> std::optional<std::int32_t> {
+            if (quest == "mt-quest-a" && info == "info-10") return 10;
+            if (quest == "mt-quest-a" && info == "info-20") return 20;
+            return std::nullopt;
+        };
+        if (bindJournalRecord(remote.history[0], lookup) != JournalMatch::Known
+            || bindJournalRecord({"mt-quest-a", "info-10", 11}, lookup) != JournalMatch::StageMismatch
+            || bindJournalRecord({"unknown", "info-10", 10}, lookup) != JournalMatch::Missing
+            || compareJournalRecord(local, remote.history[0]) != JournalDifference::Shared
+            || compareJournalRecord(local, remote.history[1]) != JournalDifference::Unknown) return false;
+        auto complete = local; complete.historyComplete = true;
+        if (compareJournalRecord(complete, remote.history[1]) != JournalDifference::RemoteOnly) return false;
+        PlayerJournal invalid{1, remote}; invalid.values.history.push_back(remote.history[0]);
+        if (validJournal(invalid)) return false;
+        invalid = {1, remote}; invalid.values.history[0].index = -1;
+        if (validJournal(invalid)) return false;
+        invalid = {1, {}};
+        for (unsigned i = 0; i <= maxJournalHistory; ++i)
+            invalid.values.history.push_back({"mt-quest-a", "info-" + std::to_string(i), 10});
+        return !validJournal(invalid);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!journalBindingTest()) return 66;
+        std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
         if (!journalCodecTest()) return 65;
         std::cout << "MT_JOURNAL_CODEC_OK" << std::endl;
         if (!objectStabilityTest()) return 64;

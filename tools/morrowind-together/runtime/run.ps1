@@ -70,6 +70,7 @@ try {
                     if ($logA -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logA -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK A' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK B') { throw 'Missing object authority marker' }
                     if ($logA -notmatch 'MT_OBJECT_STABILITY_OK' -or $logB -notmatch 'MT_OBJECT_STABILITY_OK' -or $logA -notmatch 'MT_OBJECT_TRAFFIC_SUPPRESSION_OK A') { throw 'Missing object stability marker' }
                     if ($logA -notmatch 'MT_JOURNAL_CODEC_OK' -or $logB -notmatch 'MT_JOURNAL_CODEC_OK' -or $logA -notmatch 'MT_JOURNAL_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_JOURNAL_ROUNDTRIP_OK B') { throw 'Missing journal synchronization markers' }
+                    if ($logA -notmatch 'MT_JOURNAL_BINDING_OK' -or $logB -notmatch 'MT_JOURNAL_BINDING_OK') { throw 'Missing journal binding validation markers' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
