@@ -169,6 +169,23 @@ namespace mwmp
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
         }
+        else if (command == "/mt questrewards")
+        {
+            for (const auto& [owner, snapshot] : session.remoteJournals())
+            {
+                const auto person = session.roster().find(owner);
+                const auto name = person == session.roster().end() ? std::string("Remote player") : person->second.name;
+                print(name + ": " + std::to_string(snapshot.values.rewards.size()) + " observed reward candidates"
+                    + (snapshot.values.rewardHistoryComplete ? "" : " (partial evidence)"));
+                for (const auto& reward : snapshot.values.rewards)
+                {
+                    print(reward.stage.quest + " / " + reward.stage.info + " : " + std::to_string(reward.stage.index));
+                    for (const auto& [id, count] : reward.gains) print("  " + id + " +" + std::to_string(count));
+                }
+            }
+            if (session.remoteJournals().empty()) print("No remote journal evidence received.");
+            print("Observed net inventory gains only; no items are granted or transferred.");
+        }
         else if (command == "/mt dialogues" || command == "/mt dialoguetopics" || command == "/mt dialoguechoices")
         {
             unsigned active = 0;
@@ -242,7 +259,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
