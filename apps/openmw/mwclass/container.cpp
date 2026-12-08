@@ -139,6 +139,8 @@ namespace MWClass
 
     std::unique_ptr<MWWorld::Action> Container::activate(const MWWorld::Ptr& ptr, const MWWorld::Ptr& actor) const
     {
+        if (!MWBase::Environment::get().getWorld()->mtContainerAccessAllowed(ptr))
+            return std::make_unique<MWWorld::FailedAction>("Morrowind Together: container controlled by cell owner.");
         if (!MWBase::Environment::get().getWindowManager()->isAllowed(MWGui::GW_Inventory))
             return std::make_unique<MWWorld::NullAction>();
 

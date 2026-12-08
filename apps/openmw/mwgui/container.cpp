@@ -228,6 +228,7 @@ namespace MWGui
 
     void ContainerWindow::onTakeAllButtonClicked(MyGUI::Widget* /*sender*/)
     {
+        if (!MWBase::Environment::get().getWorld()->mtContainerAccessAllowed(mPtr)) return;
         if (!mModel)
             return;
         if (mDragAndDrop != nullptr && mDragAndDrop->mIsOnDragAndDrop)
@@ -399,6 +400,12 @@ namespace MWGui
 
     void ContainerWindow::onFrame(float dt)
     {
+        if (!mPtr.isEmpty() && !MWBase::Environment::get().getWorld()->mtContainerAccessAllowed(mPtr))
+        {
+            if (mDragAndDrop->mIsOnDragAndDrop) mDragAndDrop->finish();
+            MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Container);
+            return;
+        }
         checkReferenceAvailable();
 
         if (mUpdateNextFrame)

@@ -2,6 +2,8 @@
 #define GAME_MWWORLD_WORLDIMP_H
 
 #include <osg/Timer>
+#include <components/openmw-mp/PlayerCell.hpp>
+#include <set>
 #include <osg/ref_ptr>
 
 #include <components/debug/debuglog.hpp>
@@ -133,6 +135,8 @@ namespace MWWorld
         float mSpellPreloadTimer;
 
         std::map<MWWorld::Ptr, MWWorld::DoorState> mDoorStates;
+        bool mMtContainerAuthorityActive = false;
+        std::set<mwmp::PlayerCell> mMtOwnedContainerCells;
         ///< only holds doors that are currently moving. 1 = opening, 2 = closing
 
         uint32_t mRandomSeed{};
@@ -476,6 +480,8 @@ namespace MWWorld
         /// @note throws an exception when invoked on a teleport door
         void activateDoor(const MWWorld::Ptr& door, MWWorld::DoorState state) override;
         bool syncMtDoorAngle(const MWWorld::Ptr& door, float target, float elapsed);
+        void setMtContainerAuthority(bool active, std::set<mwmp::PlayerCell> cells);
+        bool mtContainerAccessAllowed(const MWWorld::Ptr& ptr) const override;
 
         void getActorsStandingOn(const MWWorld::ConstPtr& object,
             std::vector<MWWorld::Ptr>& actors) override; ///< get a list of actors standing on \a object

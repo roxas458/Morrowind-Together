@@ -220,6 +220,7 @@ namespace MWGui
             return false;
 
         MWWorld::Ptr target = mItemSources[0].first;
+        if (!MWBase::Environment::get().getWorld()->mtContainerAccessAllowed(target)) return false;
 
         if (target.getType() != ESM::Container::sRecordId)
             return true;
@@ -258,6 +259,7 @@ namespace MWGui
             return false;
 
         MWWorld::Ptr target = mItemSources[0].first;
+        if (!MWBase::Environment::get().getWorld()->mtContainerAccessAllowed(target)) return false;
 
         // Looting a dead corpse is considered OK
         if (target.getClass().isActor() && target.getClass().getCreatureStats(target).isDead())

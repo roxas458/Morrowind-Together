@@ -9,6 +9,7 @@
 #include "mwmp/NativeNpcLifecycle.hpp"
 #include "mwmp/NativeNpcCells.hpp"
 #include "mwmp/NativeDoorSync.hpp"
+#include "mwmp/NativeContainerSync.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1217,16 +1218,25 @@ void OMW::Engine::go()
             const auto& cell = visibility.local;
             if (!mMtRemoteValidation)
             {
+                std::set<mwmp::PlayerCell> ownedContainerCells;
+                for (const auto& [key, batch] : mMtSession->objectSnapshots())
+                    if (mMtSession->isLocalPlayer(key.first) && mMtSession->isObjectSnapshotFresh(key))
+                        ownedContainerCells.insert(batch.cell);
+                mWorld->setMtContainerAuthority(mMtSession->isConnected(), std::move(ownedContainerCells));
+            }
+            if (!mMtRemoteValidation)
+            {
                 if (!haveLocal || !mMtSession->isConnected() || mMtSession->objectSnapshots().empty())
                 {
                     mMtSession->setObjectBindingSummary({});
                     mMtSession->setDoorsChanged(0);
+                    mMtSession->setContainersChanged(0);
                     mtObjectBindingCell = {};
                 }
                 else if (cell != mtObjectBindingCell || now >= mtNextObjectBinding)
                 {
                     mwmp::ObjectBindingSummary summary;
-                    unsigned doorsChanged = 0;
+                    unsigned doorsChanged = 0, containersChanged = 0;
                     const auto cells = mwmp::activeNpcCells(mWorld->getPlayerPtr(), mWorld->getWorldScene());
                     mwmp::ObjectCellClaims claims;
                     for (const auto& [key, batch] : mMtSession->objectSnapshots())
@@ -1239,12 +1249,15 @@ void OMW::Engine::go()
                         summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
                                 if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, 0.25f)) ++doorsChanged;
+                                if (!mWindowManager->containsMode(MWGui::GM_Container)
+                                    && mwmp::applyNativeContainer(ptr, batch.cell, remote)) ++containersChanged;
                                 const auto local = mwmp::captureObjectState(ptr, batch.cell);
                                 return !local || !mwmp::sameObjectState(*local, remote);
                             }));
                     }
                     mMtSession->setObjectBindingSummary(summary);
                     mMtSession->setDoorsChanged(doorsChanged);
+                    mMtSession->setContainersChanged(containersChanged);
                     mtObjectBindingCell = cell;
                     mtNextObjectBinding = now + std::chrono::milliseconds(250);
                 }

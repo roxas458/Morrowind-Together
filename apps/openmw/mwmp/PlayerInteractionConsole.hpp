@@ -54,7 +54,8 @@ namespace mwmp
                 + ", wrong base/type: " + std::to_string(status.mismatched)
                 + ", ambiguous: " + std::to_string(status.ambiguous)
                 + ", different state: " + std::to_string(status.different)
-                + ", doors updated: " + std::to_string(session.doorsChanged()));
+                + ", doors updated: " + std::to_string(session.doorsChanged())
+                + ", containers updated: " + std::to_string(session.containersChanged()));
         }
         else if (command == "/mt objects")
         {

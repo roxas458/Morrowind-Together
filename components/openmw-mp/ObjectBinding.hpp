@@ -64,6 +64,7 @@ namespace mwmp
     {
         if (objectKey(a) != objectKey(b) || canonicalCellId(a.baseId) != canonicalCellId(b.baseId)
             || a.kind != b.kind || a.enabled != b.enabled || a.count != b.count
+            || a.container != b.container
             || a.door.present != b.door.present || a.door.teleport != b.door.teleport
             || a.door.locked != b.door.locked || a.door.lockLevel != b.door.lockLevel
             || a.door.motion != b.door.motion || std::abs(a.door.angle - b.door.angle) > 0.005f

@@ -77,7 +77,7 @@ struct mwmp::ClientSession::Impl
     std::uint32_t npcSequence = 0, objectSequence = 0;
     std::map<NpcOwnerCell, ObjectBatch> objects;
     ObjectBindingSummary objectBinding;
-    unsigned doorsChanged = 0;
+    unsigned doorsChanged = 0, containersChanged = 0;
     std::map<NpcOwnerCell, std::chrono::steady_clock::time_point> objectReceived;
     void pruneObjectOwner(RemotePlayerId owner, const PlayerCell& center)
     {
@@ -142,7 +142,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
     mImpl->objectBinding = {};
-    mImpl->doorsChanged = 0;
+    mImpl->doorsChanged = mImpl->containersChanged = 0;
     mImpl->publishedCell = {};
     mImpl->npcs.clear();
     mImpl->npcBinding = {};
@@ -336,6 +336,8 @@ const mwmp::ObjectBindingSummary& mwmp::ClientSession::objectBindingSummary() co
 
 void mwmp::ClientSession::setDoorsChanged(unsigned count) { mImpl->doorsChanged = count; }
 unsigned mwmp::ClientSession::doorsChanged() const { return mImpl->doorsChanged; }
+void mwmp::ClientSession::setContainersChanged(unsigned count) { mImpl->containersChanged = count; }
+unsigned mwmp::ClientSession::containersChanged() const { return mImpl->containersChanged; }
 
 bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
 {
@@ -1255,8 +1257,47 @@ namespace
             && !doorStep(0.f, 2.f, 0.25f) && !doorStep(0.f, 1.f, -1.f);
     }
 
+    bool containerSnapshotTest()
+    {
+        using namespace mwmp;
+        ObjectState chest{0, 88, "fixture-chest", ObjectKind::Container};
+        chest.container = {true, {{"fixture-a", 5}, {"fixture-b", 2}}};
+        ObjectBatch batch{1, PlayerCell::interior("test"), {chest}, true};
+        RakNet::BitStream packet;
+        if (!writeObjectBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; ObjectBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !packet.Read(guid)
+            || !readObjectBatch(packet, decoded) || decoded.objects != batch.objects) return false;
+        const ContainerSnapshot next{true, {{"fixture-a", 2}, {"fixture-c", 4}}};
+        const auto plan = planContainerDelta(chest.container, next);
+        if (!plan || *plan != ContainerDelta{{"fixture-a", -3}, {"fixture-b", -2}, {"fixture-c", 4}}) return false;
+        const auto repeated = planContainerDelta(next, next);
+        if (!repeated || !repeated->empty() || planContainerDelta(next, {})) return false;
+        const auto empty = planContainerDelta(next, {true, {}});
+        if (!empty || empty->size() != 2) return false;
+        auto invalid = chest; invalid.container.present = false;
+        if (validObjectState(batch.cell, invalid)) return false;
+        invalid = chest; invalid.container.items["bad"] = 0;
+        if (validObjectState(batch.cell, invalid)) return false;
+        invalid = chest; invalid.kind = ObjectKind::Door;
+        if (validObjectState(batch.cell, invalid)) return false;
+        invalid = chest; invalid.container.items["BAD"] = 1;
+        if (validObjectState(batch.cell, invalid)) return false;
+        batch.objects.clear();
+        for (unsigned i = 1; i <= 5; ++i)
+        {
+            auto record = chest; record.reference = i; record.container.items.clear();
+            for (unsigned j = 0; j < maxContainerEntries; ++j)
+                record.container.items.emplace(std::string(127, 'a') + static_cast<char>('a' + j), 1);
+            batch.objects.push_back(record);
+        }
+        return !validObjectBatch(batch);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!containerSnapshotTest()) return 58;
+        std::cout << "MT_CONTAINER_CODEC_DELTA_OK" << std::endl;
         if (!doorSnapshotTest()) return 57;
         std::cout << "MT_DOOR_CODEC_STEP_OK" << std::endl;
         if (!objectBindingTest()) return 56;
@@ -1299,6 +1340,9 @@ namespace
         bool chatSent = false, ownChat = false, peerChat = false;
         bool npcSent = false, npcSeen = false, npcRunSent = false, npcRunSeen = false;
         bool objectSent = false, objectChangedSent = false, objectSeen = false, objectChangedSeen = false;
+        mwmp::ObjectState chest{0, 88, "mt-container-fixture", mwmp::ObjectKind::Container};
+        chest.container = {true, {{"mt-item-a", 5}, {"mt-item-b", 2}}};
+        auto chestChanged = chest; chestChanged.container = {true, {{"mt-item-a", 2}, {"mt-item-c", 4}}};
         mwmp::ObjectState object{0, 77, "mt-object-fixture", mwmp::ObjectKind::Door, true, 1, {10.f,20.f,30.f}};
         object.door = {true, false, true, 50, mwmp::DoorMotion::Idle, 0.f};
         auto objectChanged = object; objectChanged.rotation[2] = 1.f;
@@ -1393,9 +1437,9 @@ namespace
                     suppressionSeen = session.npcSuppressedCount() > 0;
                 }
                 if (first && stage == 2 && !objectSent)
-                    objectSent = session.publishObjects(cell, {object}, true);
+                    objectSent = session.publishObjects(cell, {object, chest}, true);
                 else if (first && objectSent && !objectChangedSent && age >= std::chrono::milliseconds(4300))
-                    objectChangedSent = session.publishObjects(cell, {objectChanged}, true);
+                    objectChangedSent = session.publishObjects(cell, {objectChanged, chestChanged}, true);
                 if (first && stage == 2 && !npcSent)
                     npcSent = session.publishNpcs(cell, {npc});
                 else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
@@ -1445,17 +1489,29 @@ namespace
                 {
                     mwmp::ObjectBindingIndex<int> index;
                     index.add(object.contentFile, object.reference, object.baseId, object.kind, 17);
+                    index.add(chest.contentFile, chest.reference, chest.baseId, chest.kind, 18);
                     mwmp::ObjectCellClaims claims; claims.add(batch);
-                    bool matched = false;
+                    bool matched = false, chestMatched = false;
                     const auto summary = mwmp::bindObjectBatch(batch.cell, batch, index, claims,
                         [&](int handle, const mwmp::ObjectState& value) {
-                            matched = handle == 17 && (value == object || value == objectChanged);
-                            return !mwmp::sameObjectState(object, value);
+                            if (handle == 17)
+                            {
+                                matched = value == object || value == objectChanged;
+                                return !mwmp::sameObjectState(object, value);
+                            }
+                            if (handle == 18)
+                            {
+                                const auto plan = mwmp::planContainerDelta(chest.container, value.container);
+                                chestMatched = plan && (value == chest || (value == chestChanged
+                                    && *plan == mwmp::ContainerDelta{{"mt-item-a", -3}, {"mt-item-b", -2}, {"mt-item-c", 4}}));
+                                return !mwmp::sameObjectState(chest, value);
+                            }
+                            return true;
                         });
-                    objectSeen |= matched && summary.matched == 1 && summary.different == 0
-                        && batch.objects == std::vector<mwmp::ObjectState>{object};
-                    objectChangedSeen |= matched && summary.matched == 1 && summary.different == 1
-                        && batch.objects == std::vector<mwmp::ObjectState>{objectChanged};
+                    objectSeen |= matched && chestMatched && summary.matched == 2 && summary.different == 0
+                        && batch.objects == std::vector<mwmp::ObjectState>{object, chest};
+                    objectChangedSeen |= matched && chestMatched && summary.matched == 2 && summary.different == 2
+                        && batch.objects == std::vector<mwmp::ObjectState>{objectChanged, chestChanged};
                 }
             for (const auto& [key, batch] : session.npcSnapshots())
                 if (batch.cell == npcExterior && session.npcSnapshots().contains({key.first, npcNeighbor}))
@@ -1545,6 +1601,7 @@ namespace
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_CONTAINER_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_DOOR_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_OBJECT_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_NPC_CACHE_EXPIRY_OK B" << std::endl;
@@ -1562,6 +1619,7 @@ namespace
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_CONTAINER_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_DOOR_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_OBJECT_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_NPC_TRAFFIC_SUPPRESSION_OK A" << std::endl;

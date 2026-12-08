@@ -1,5 +1,6 @@
 #include "worldimp.hpp"
 #include <components/openmw-mp/DoorSnapshot.hpp>
+#include "../mwmp/PlayerCellCapture.hpp"
 
 #include <charconv>
 #include <vector>
@@ -371,6 +372,7 @@ namespace MWWorld
         }
 
         mDoorStates.clear();
+        mMtOwnedContainerCells.clear();
 
         mGoToJail = false;
         mTeleportEnabled = true;
@@ -2348,6 +2350,19 @@ namespace MWWorld
             mDoorStates.erase(door);
             rotateDoor(door, state, 1);
         }
+    }
+
+    void World::setMtContainerAuthority(bool active, std::set<mwmp::PlayerCell> cells)
+    {
+        mMtContainerAuthorityActive = active;
+        mMtOwnedContainerCells = std::move(cells);
+    }
+
+    bool World::mtContainerAccessAllowed(const Ptr& ptr) const
+    {
+        if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_CONT
+            || !ptr.getCellRef().hasContentFile()) return true;
+        return ptr.isInCell() && mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
     }
 
     bool World::syncMtDoorAngle(const Ptr& door, float target, float elapsed)

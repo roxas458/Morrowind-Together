@@ -4,7 +4,7 @@
 namespace mwmp
 {
     static_assert(ID_MT_OBJECT_SNAPSHOT <= 255);
-    constexpr unsigned maxObjectPacketBytes = 16384;
+    constexpr unsigned maxObjectPacketBytes = 32768;
     inline bool writeObjectBatch(RakNet::BitStream& out, RakNet::RakNetGUID guid, const ObjectBatch& batch)
     {
         if (!validObjectBatch(batch)) return false;
@@ -28,6 +28,15 @@ namespace mwmp
                 out.Write(value.door.lockLevel);
                 out.Write(static_cast<std::uint8_t>(value.door.motion));
                 out.Write(value.door.angle);
+            }
+            out.Write(static_cast<std::uint8_t>(value.container.present));
+            if (value.container.present)
+            {
+                out.Write(static_cast<std::uint8_t>(value.container.items.size()));
+                for (const auto& [id, count] : value.container.items)
+                {
+                    writeAppearanceId(out, id); out.Write(count);
+                }
             }
         }
         return out.GetNumberOfBytesUsed() <= maxObjectPacketBytes;
@@ -59,6 +68,20 @@ namespace mwmp
                     || !in.Read(value.door.angle)) return false;
                 value.door.teleport = teleport != 0; value.door.locked = locked != 0;
                 value.door.motion = static_cast<DoorMotion>(motion);
+            }
+            std::uint8_t containerPresent{};
+            if (!in.Read(containerPresent) || containerPresent > 1) return false;
+            value.container.present = containerPresent != 0;
+            if (value.container.present)
+            {
+                std::uint8_t entries{};
+                if (!in.Read(entries) || entries > maxContainerEntries) return false;
+                for (unsigned j = 0; j < entries; ++j)
+                {
+                    std::string id; std::uint32_t quantity{};
+                    if (!readAppearanceId(in, id) || !in.Read(quantity)
+                        || !value.container.items.emplace(std::move(id), quantity).second) return false;
+                }
             }
             batch.objects.push_back(std::move(value));
         }

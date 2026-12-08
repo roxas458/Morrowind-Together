@@ -3,6 +3,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
+#include "../mwbase/world.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/disease.hpp"
@@ -21,6 +22,8 @@ namespace MWWorld
 
         if (actor != MWMechanics::getPlayer())
             return;
+
+        if (!MWBase::Environment::get().getWorld()->mtContainerAccessAllowed(getTarget())) return;
 
         if (!MWBase::Environment::get().getMechanicsManager()->onOpen(getTarget()))
             return;

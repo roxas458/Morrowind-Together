@@ -1,6 +1,7 @@
 #pragma once
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/DoorSnapshot.hpp>
+#include <components/openmw-mp/ContainerSnapshot.hpp>
 #include <set>
 #include <tuple>
 
@@ -18,6 +19,7 @@ namespace mwmp
         std::array<float, 3> position{}, rotation{};
         float scale = 1.f;
         DoorSnapshot door;
+        ContainerSnapshot container;
         bool operator==(const ObjectState&) const = default;
     };
     constexpr unsigned maxObjectStates = 64;
@@ -36,16 +38,22 @@ namespace mwmp
             || value.count > 1000000 || !std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f
             || !npcPositionInCell(cell, value.position)) return false;
         for (auto v : value.rotation) if (!std::isfinite(v) || std::abs(v) > 1000.f) return false;
-        return validDoorSnapshot(value.door) && (!value.door.present || value.kind == ObjectKind::Door);
+        return validDoorSnapshot(value.door) && (!value.door.present || value.kind == ObjectKind::Door)
+            && validContainerSnapshot(value.container) && (!value.container.present || value.kind == ObjectKind::Container);
     }
     inline bool validObjectBatch(const ObjectBatch& batch)
     {
         if (!batch.sequence || !validCell(batch.cell) || batch.cell.kind == CellKind::Unavailable
             || batch.objects.size() > maxObjectStates) return false;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
+        unsigned containerBytes = 0;
         for (const auto& value : batch.objects)
+        {
             if (!validObjectState(batch.cell, value) || !ids.emplace(value.contentFile, value.reference).second)
                 return false;
+            containerBytes += containerPayloadBytes(value.container);
+            if (containerBytes > maxContainerBatchBytes) return false;
+        }
         return true;
     }
     inline constexpr auto objectLeaseTimeout = std::chrono::seconds(3);

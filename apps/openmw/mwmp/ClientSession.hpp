@@ -49,6 +49,8 @@ namespace mwmp
         const ObjectBindingSummary& objectBindingSummary() const;
         void setDoorsChanged(unsigned count);
         unsigned doorsChanged() const;
+        void setContainersChanged(unsigned count);
+        unsigned containersChanged() const;
         bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete = false);
         const std::map<NpcOwnerCell, NpcBatch>& npcSnapshots() const;
         bool isLocalPlayer(RemotePlayerId id) const;

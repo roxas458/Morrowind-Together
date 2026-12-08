@@ -1,5 +1,6 @@
 #pragma once
 #include "PlayerCellCapture.hpp"
+#include "NativeContainerState.hpp"
 #include <components/openmw-mp/ObjectSnapshot.hpp>
 #include "../mwworld/refdata.hpp"
 #include "../mwworld/cellref.hpp"
@@ -54,6 +55,7 @@ namespace mwmp
                 }
             }
         }
+        if (*kind == ObjectKind::Container) value.container = captureNativeContainer(ptr);
         if (!validObjectState(cell, value)) return std::nullopt;
         return value;
     }
@@ -79,6 +81,13 @@ namespace mwmp
         std::sort(objects.begin(), objects.end(), [](const auto& a, const auto& b) {
             return std::tie(a.contentFile, a.reference) < std::tie(b.contentFile, b.reference);
         });
+        unsigned containerBytes = 0;
+        for (auto& value : objects)
+        {
+            const auto bytes = containerPayloadBytes(value.container);
+            if (containerBytes + bytes > maxContainerBatchBytes) value.container = {};
+            else containerBytes += bytes;
+        }
         complete = visited && !incomplete;
         return objects;
     }
