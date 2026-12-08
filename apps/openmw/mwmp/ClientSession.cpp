@@ -1759,13 +1759,19 @@ namespace
     bool dialogueSessionTest()
     {
         using namespace mwmp;
-        DialogueSession value{1, {true, PlayerCell::interior("mt-probe-cell"), 0, 42, "fixture-npc"}};
+        DialogueSession value{1, {true, PlayerCell::interior("mt-probe-cell"), 0, 42, "fixture-npc", "little advice"}};
         RakNet::BitStream packet;
         if (!writeDialogueSession(packet, RakNet::RakNetGUID{}, value)) return false;
         unsigned char type{}; RakNet::RakNetGUID guid; DialogueSession decoded;
         if (!packet.Read(type) || type != ID_MT_DIALOGUE_SESSION || !packet.Read(guid)
             || !readDialogueSession(packet, decoded) || decoded.revision != 1 || decoded.values != value.values) return false;
-        auto invalid = value; invalid.values.contentFile = -1;
+        auto invalid = value; invalid.values.topicId = "Invalid Topic";
+        if (validDialogueSession(invalid)) return false;
+        invalid = value; invalid.values.topicId = std::string(129, 'a');
+        if (validDialogueSession(invalid)) return false;
+        invalid = {2, {}}; invalid.values.topicId = "rumors";
+        if (validDialogueSession(invalid)) return false;
+        invalid = value; invalid.values.contentFile = -1;
         if (validDialogueSession(invalid)) return false;
         invalid = value; invalid.values.active = false;
         if (validDialogueSession(invalid)) return false;
@@ -1896,7 +1902,7 @@ namespace
         bool inventoryInitial = false, inventoryChanged = false;
         bool inventoryRemoved = false, inventoryAck = false;
         bool journalInitial = false, journalChanged = false, journalFinal = false, journalAck = false;
-        bool dialogueOpened = false, dialogueClosed = false, dialogueAck = false;
+        bool dialogueOpened = false, dialogueTopicSeen = false, dialogueTopicChanged = false, dialogueClosed = false, dialogueAck = false;
         auto inventoryStarted = deadline;
         const std::string ownItem = first ? "mt-item-a" : "mt-item-b";
         const std::string peerItem = first ? "mt-item-b" : "mt-item-a";
@@ -1952,7 +1958,8 @@ namespace
                 if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
                 if (!session.publishJournal(journalFixture(first, stage))) return 65;
                 mwmp::DialogueValues dialogue;
-                if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b"};
+                if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
+                    age < std::chrono::milliseconds(900) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b")};
                 if (!session.publishDialogue(dialogue)) return 69;
                 if (first && stage == 1 && !neighborSent)
                 {
@@ -2175,7 +2182,12 @@ namespace
             for (const auto& [guid, dialogue] : session.remoteDialogues())
             {
                 dialogueOpened |= session.isDialogueFresh(guid) && dialogue.values.reference == (first ? 43u : 42u);
-                dialogueClosed |= dialogueOpened && !dialogue.values.active && dialogue.revision > 1;
+                if (session.isDialogueFresh(guid) && dialogue.values.reference == (first ? 43u : 42u))
+                {
+                    dialogueTopicSeen |= dialogue.values.topicId == (first ? "rumors-b" : "rumors-a");
+                    dialogueTopicChanged |= dialogueTopicSeen && dialogue.values.topicId == (first ? "advice-b" : "advice-a");
+                }
+                dialogueClosed |= dialogueOpened && !dialogue.values.active && dialogue.revision > 1 && dialogue.values.topicId.empty();
             }
             dialogueAck |= session.acknowledgedDialogue().revision > 1 && !session.acknowledgedDialogue().values.active;
             for (const auto& [guid, journal] : session.remoteJournals())
@@ -2191,7 +2203,7 @@ namespace
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
-                && dialogueOpened && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -2216,7 +2228,7 @@ namespace
                 return 0;
             }
             if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
-                && dialogueOpened && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
                 std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
