@@ -435,6 +435,11 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             for (const auto& [guid, entry] : previewPlayers)
                 peer->Send(&presence, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
         }
+        RakNet::BitStream fence;
+        const WorldReplay replayFence{worldRecovered, sharedWorld.checkpoint.revision, sharedGlobals.checkpoint.revision,
+            static_cast<std::uint16_t>(regionalWeather.states.size()), static_cast<std::uint16_t>(cellProgress.cells.size())};
+        if (writeWorldReplay(fence, peer->GetMyGUID(), replayFence))
+            peer->Send(&fence, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
     }
     const bool newVisit = joined || value.cell != existing->second.value.cell;
@@ -639,6 +644,7 @@ void Networking::processWorldProposal(RakNet::Packet* packet)
         || claimed != packet->guid || !readWorldProposal(input, value)) return;
     const auto now = std::chrono::steady_clock::now();
     if (sharedWorld.expire(now)) broadcastSharedWorld();
+    if (recoveredClock && !sharedWorld.checkpoint.owner && !recoveredClockCompatible(sharedWorld.checkpoint, value.values)) return;
     const auto revision = sharedWorld.checkpoint.revision;
     if (sharedWorld.accept(packet->guid.g, value, now) && sharedWorld.checkpoint.revision != revision)
         broadcastSharedWorld();
@@ -822,6 +828,11 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     const auto old = previewObjects.find(key);
     const bool acquiring = old == previewObjects.end();
     if (!acquiring && now - old->second.received < std::chrono::milliseconds(400)) return;
+    if (acquiring && recoveredCells.contains(value.cell))
+    {
+        const auto progress = cellProgress.cells.find(value.cell);
+        if (progress == cellProgress.cells.end() || !recoveredCellCompatible(progress->second, value)) return;
+    }
     RakNet::BitStream out;
     if (!writeObjectBatch(out, packet->guid, value)) return;
     previewObjects.insert_or_assign(key, ObjectEntry{value, now});
@@ -887,7 +898,7 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE
-        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE || packet->data[0] == ID_MT_REGION_WEATHER_STATE || packet->data[0] == ID_MT_GLOBAL_STATE || packet->data[0] == ID_MT_CELL_PROGRESS)
+        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE || packet->data[0] == ID_MT_REGION_WEATHER_STATE || packet->data[0] == ID_MT_GLOBAL_STATE || packet->data[0] == ID_MT_CELL_PROGRESS || packet->data[0] == ID_MT_WORLD_REPLAY)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
     {
@@ -1105,6 +1116,10 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
         else if (primary != Status::Missing || backup != Status::Missing)
             throw std::runtime_error("No valid matching world storage generation; refusing to overwrite");
     }
+    worldRecovered = primary == Status::Valid || worldStorageDirty;
+    recoveredClock = loaded.world.revision != 0;
+    for (const auto& [cell, progress] : loaded.cells)
+        if (progress.archive) recoveredCells.insert(cell);
     sharedWorld.checkpoint = std::move(loaded.world);
     regionalWeather.states = std::move(loaded.weather);
     sharedGlobals.checkpoint = std::move(loaded.globals);
