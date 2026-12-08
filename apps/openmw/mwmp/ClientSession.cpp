@@ -1785,6 +1785,43 @@ namespace
         return !registry.snapshot.entries.at(id).rewardObserved && validQuestAuthority(registry.snapshot);
     }
 
+    bool questStabilityTest()
+    {
+        using namespace mwmp;
+        using Clock = std::chrono::steady_clock;
+        const auto now = Clock::time_point{} + std::chrono::seconds(60);
+        if (journalFresh({}, now) || journalFresh(now + std::chrono::seconds(1), now)
+            || !journalFresh(now, now) || journalFresh(now, now + journalTimeout)) return false;
+        if (dialogueFresh({}, Clock::time_point{} + std::chrono::seconds(1))) return false;
+        PlayerJournal a{7, {}}, b = a;
+        if (!journalRevisionAcceptable(a, b)) return false;
+        b.values.topics.emplace("topic");
+        if (journalRevisionAcceptable(a, b)) return false;
+        b.revision = 8;
+        if (!journalRevisionAcceptable(a, b)) return false;
+        b.revision = 6;
+        if (journalRevisionAcceptable(a, b)) return false;
+        const std::string id = "quest";
+        a.values.quests.emplace(id, QuestProgress{10, false});
+        a.values.history.push_back({id, "info-10", 10});
+        QuestAuthorityRegistry registry;
+        std::map<RemotePlayerId, const PlayerJournal*> reports{{1, &a}};
+        if (!registry.refresh(reports)) return false;
+        const auto revision = registry.snapshot.revision;
+        if (registry.refresh(reports) || registry.snapshot.revision != revision) return false;
+        reports[1] = nullptr; reports[2] = &a;
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Frozen
+            || registry.snapshot.entries.at(id).owner != 1) return false;
+        reports[1] = &a;
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Active) return false;
+        QuestRewardLedger ledger;
+        if (!ledger.record({a.values.history.back(), {{"gold_001", 10}}})) return false;
+        ledger.attach(a.values);
+        if (a.values.rewards.size() != 1 || !a.values.rewardHistoryComplete) return false;
+        a.values.history.clear(); ledger.attach(a.values);
+        return a.values.rewards.empty() && !a.values.rewardHistoryComplete && ledger.entries.size() == 1;
+    }
+
     bool journalCodecTest()
     {
         using namespace mwmp;
@@ -1947,6 +1984,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!questStabilityTest()) return 65;
+        std::cout << "MT_QUEST_STABILITY_OK" << std::endl;
         if (!questAuthorityTest()) return 65;
         std::cout << "MT_QUEST_AUTHORITY_PLAN_OK" << std::endl;
         if (!questRewardTest()) return 65;
