@@ -3,6 +3,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
 #include <components/openmw-mp/Packets/Player/QuestAuthority.hpp>
+#include <components/openmw-mp/Packets/Worldstate/WorldSync.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
 #include <components/openmw-mp/QuestStageSync.hpp>
@@ -86,6 +87,9 @@ struct mwmp::ClientSession::Impl
     RakNet::SystemAddress server;
     bool connected = false;
     QuestAuthoritySnapshot questAuthority;
+    SharedWorld world;
+    WorldProposal sentWorld;
+    std::chrono::steady_clock::time_point lastWorldSend{};
     std::uint32_t sequence = 0;
     std::uint32_t npcSequence = 0, objectSequence = 0;
     std::map<NpcOwnerCell, ObjectBatch> objects;
@@ -181,6 +185,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcReceived.clear();
     mImpl->inventories.clear();
     mImpl->questAuthority = {};
+    mImpl->world = {}; mImpl->sentWorld = {}; mImpl->lastWorldSend = {};
     mImpl->journalReceived.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
     mImpl->dialogues.clear(); mImpl->dialogueReceived.clear(); mImpl->sentDialogue = {}; mImpl->acceptedDialogue = {}; mImpl->lastDialogueSend = {};
@@ -582,6 +587,24 @@ bool mwmp::ClientSession::isDialogueFresh(RemotePlayerId owner) const
         && player != mImpl->remote.end() && npcCellInScope(player->second.cell, value->second.values.cell);
 }
 
+bool mwmp::ClientSession::publishWorld(const WorldValues& values)
+{
+    if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable || !validWorldValues(values)) return false;
+    if (mImpl->world.owner && !isLocalPlayer(mImpl->world.owner)) return true;
+    if (mImpl->world.revision && worldHours(values) < worldHours(mImpl->world.values)) return true;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - mImpl->lastWorldSend < std::chrono::milliseconds(500)) return true;
+    if (mImpl->sentWorld.sequence && mImpl->sentWorld.values == values && now - mImpl->lastWorldSend < worldHeartbeat) return true;
+    if (mImpl->sentWorld.sequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    WorldProposal value{mImpl->sentWorld.sequence + 1, values};
+    RakNet::BitStream out;
+    if (!writeWorldProposal(out, mImpl->peer->GetMyGUID(), value)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->sentWorld = value; mImpl->lastWorldSend = now;
+    return true;
+}
+const mwmp::SharedWorld& mwmp::ClientSession::sharedWorld() const { return mImpl->world; }
+
 bool mwmp::ClientSession::publishJournal(const JournalValues& values)
 {
     if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable) return false;
@@ -671,6 +694,7 @@ bool mwmp::ClientSession::poll()
         const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
+            : id == ID_MT_WORLD_STATE ? maxWorldPacketBytes
             : id == ID_MT_QUEST_AUTHORITY ? maxQuestAuthorityPacketBytes
             : id == ID_MT_PLAYER_JOURNAL ? maxJournalPacketBytes
             : id == ID_MT_PLAYER_INVENTORY ? maxInventoryPacketBytes
@@ -679,11 +703,18 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY) continue;
+            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_WORLD_STATE)
+        {
+            SharedWorld value;
+            if (guid == packet->guid && readSharedWorld(input, value) && value.revision > mImpl->world.revision)
+                mImpl->world = value;
+            continue;
+        }
         if (type == ID_MT_QUEST_AUTHORITY)
         {
             QuestAuthoritySnapshot value;
