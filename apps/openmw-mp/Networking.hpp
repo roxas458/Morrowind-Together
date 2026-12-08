@@ -17,6 +17,8 @@
 #include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/CellProgress.hpp>
 #include <components/openmw-mp/WorldStorage.hpp>
+#include <components/openmw-mp/Packets/Worldstate/WorldRecovery.hpp>
+#include <set>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
@@ -106,6 +108,9 @@ namespace  mwmp
         std::filesystem::path worldStoragePath;
         std::string worldStorageIdentity;
         bool worldStorageDirty = false;
+        bool worldRecovered = false;
+        bool recoveredClock = false;
+        std::set<PlayerCell> recoveredCells;
         std::chrono::steady_clock::time_point nextWorldStorageSave{};
         bool flushWorldStorage();
         void sendCellProgress(RakNet::RakNetGUID target, const CellProgress& value);
