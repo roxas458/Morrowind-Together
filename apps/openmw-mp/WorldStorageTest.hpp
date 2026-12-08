@@ -30,6 +30,12 @@ namespace mwmp
         QuestAuthorityRegistry registry;
         PlayerJournal report{1, quest};
         requireWorldStorageTest(registry.refresh({{17, &report}}));
+        QuestAuthorityRegistry disputed;
+        PlayerJournal divergent = report;
+        divergent.values.history.back().info = "different-info";
+        divergent.values.rewards.clear();
+        requireWorldStorageTest(!disputed.refresh({{17, &report}, {18, &divergent}})
+            && disputed.persistentQuests().empty());
         state.quests = registry.persistentQuests();
         requireWorldStorageTest(state.quests.size() == 1 && state.quests.at("fixture-quest") == quest);
         PersistentWorld loaded;
