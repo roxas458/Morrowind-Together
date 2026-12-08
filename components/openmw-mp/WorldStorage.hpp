@@ -1,0 +1,211 @@
+#pragma once
+#include <components/openmw-mp/Packets/Worldstate/WorldSync.hpp>
+#include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
+#include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
+#include <components/openmw-mp/Packets/Worldstate/CellProgress.hpp>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <vector>
+#include <string_view>
+
+namespace mwmp
+{
+    struct PersistentWorld
+    {
+        SharedWorld world;
+        RegionalWeather weather;
+        GlobalCheckpoint globals;
+        CellProgressMap cells;
+    };
+    using WorldStorageBytes = std::vector<unsigned char>;
+    inline constexpr std::string_view worldStorageMagic = "MTWORLD1";
+    inline constexpr std::uint32_t worldStorageVersion = 1;
+    inline constexpr std::size_t maxWorldStorageBytes = 12u * 1024u * 1024u;
+    enum class WorldStorageStatus { Missing, Valid, Invalid, WrongIdentity };
+
+    inline bool validWorldStorageId(std::string_view id)
+    {
+        if (id.empty() || id.size() > 128) return false;
+        for (unsigned char c : id)
+            if (c < 33 || c > 126) return false;
+        return true;
+    }
+    inline void storageU32(WorldStorageBytes& out, std::uint32_t value)
+    {
+        for (unsigned i = 0; i < 4; ++i) out.push_back(static_cast<unsigned char>(value >> (i * 8)));
+    }
+    inline bool storageReadU32(const WorldStorageBytes& in, std::size_t& pos, std::uint32_t& value)
+    {
+        if (pos > in.size() || in.size() - pos < 4) return false;
+        value = 0;
+        for (unsigned i = 0; i < 4; ++i) value |= static_cast<std::uint32_t>(in[pos++]) << (i * 8);
+        return true;
+    }
+    inline std::uint32_t worldStorageChecksum(const WorldStorageBytes& bytes, std::size_t end)
+    {
+        std::uint32_t hash = 2166136261u;
+        for (std::size_t i = 0; i < end; ++i) { hash ^= bytes[i]; hash *= 16777619u; }
+        return hash; // accidental corruption detection, not a cryptographic signature
+    }
+    inline bool appendStoragePacket(WorldStorageBytes& out, RakNet::BitStream& packet)
+    {
+        const auto count = packet.GetNumberOfBytesUsed();
+        if (!count || count > maxCellProgressPacketBytes || out.size() + count + 8 > maxWorldStorageBytes) return false;
+        storageU32(out, count);
+        out.insert(out.end(), packet.GetData(), packet.GetData() + count);
+        return true;
+    }
+    inline bool encodePersistentWorld(const PersistentWorld& state, std::string_view identity, WorldStorageBytes& result)
+    {
+        if (!validWorldStorageId(identity) || state.weather.size() > maxWeatherRegions || state.cells.size() > maxProgressCells) return false;
+        WorldStorageBytes out(worldStorageMagic.begin(), worldStorageMagic.end());
+        storageU32(out, worldStorageVersion);
+        storageU32(out, static_cast<std::uint32_t>(identity.size()));
+        out.insert(out.end(), identity.begin(), identity.end());
+        storageU32(out, static_cast<std::uint32_t>(state.weather.size() + state.cells.size()
+            + (state.world.revision ? 1 : 0) + (state.globals.revision ? 1 : 0)));
+        const RakNet::RakNetGUID diskGuid{};
+        if (state.world.revision)
+        {
+            auto value = state.world; value.owner = 0;
+            RakNet::BitStream packet;
+            if (!writeSharedWorld(packet, diskGuid, value) || !appendStoragePacket(out, packet)) return false;
+        }
+        if (state.globals.revision)
+        {
+            auto value = state.globals; value.owner = 0;
+            RakNet::BitStream packet;
+            if (!writeGlobals(packet, diskGuid, value) || !appendStoragePacket(out, packet)) return false;
+        }
+        for (const auto& [id, source] : state.weather)
+        {
+            auto value = source; value.owner = 0;
+            RakNet::BitStream packet;
+            if (id != value.region || !writeRegionWeather(packet, diskGuid, value) || !appendStoragePacket(out, packet)) return false;
+        }
+        for (const auto& [cell, value] : state.cells)
+        {
+            RakNet::BitStream packet;
+            if (cell != value.cell || !writeCellProgress(packet, diskGuid, value) || !appendStoragePacket(out, packet)) return false;
+        }
+        storageU32(out, worldStorageChecksum(out, out.size()));
+        result = std::move(out); return true;
+    }
+
+    inline WorldStorageStatus decodePersistentWorld(WorldStorageBytes& bytes, std::string_view identity, PersistentWorld& result)
+    {
+        using Status = WorldStorageStatus;
+        if (!validWorldStorageId(identity) || bytes.size() < worldStorageMagic.size() + 16
+            || bytes.size() > maxWorldStorageBytes
+            || !std::equal(worldStorageMagic.begin(), worldStorageMagic.end(), bytes.begin())) return Status::Invalid;
+        const auto end = bytes.size() - 4;
+        std::size_t checksumPos = end;
+        std::uint32_t checksum{};
+        if (!storageReadU32(bytes, checksumPos, checksum) || checksum != worldStorageChecksum(bytes, end)) return Status::Invalid;
+        std::size_t pos = worldStorageMagic.size();
+        std::uint32_t version{}, idLength{}, count{};
+        if (!storageReadU32(bytes, pos, version) || version != worldStorageVersion
+            || !storageReadU32(bytes, pos, idLength) || !idLength || idLength > 128 || pos > end || idLength > end - pos)
+            return Status::Invalid;
+        const std::string_view stored(reinterpret_cast<const char*>(bytes.data() + pos), idLength);
+        if (!validWorldStorageId(stored)) return Status::Invalid;
+        if (stored != identity) return Status::WrongIdentity;
+        pos += idLength;
+        if (!storageReadU32(bytes, pos, count) || count > maxWeatherRegions + maxProgressCells + 2 || pos > end) return Status::Invalid;
+        PersistentWorld state;
+        const RakNet::RakNetGUID diskGuid{};
+        for (unsigned i = 0; i < count; ++i)
+        {
+            std::uint32_t length{};
+            if (!storageReadU32(bytes, pos, length) || !length || length > maxCellProgressPacketBytes
+                || pos > end || length > end - pos) return Status::Invalid;
+            RakNet::BitStream in(bytes.data() + pos, length, false);
+            pos += length;
+            unsigned char type{}; RakNet::RakNetGUID guid;
+            if (!in.Read(type) || !in.Read(guid) || guid != diskGuid) return Status::Invalid;
+            if (type == ID_MT_WORLD_STATE)
+            {
+                if (state.world.revision || !readSharedWorld(in, state.world) || state.world.owner) return Status::Invalid;
+            }
+            else if (type == ID_MT_GLOBAL_STATE)
+            {
+                if (state.globals.revision || !readGlobals(in, state.globals) || state.globals.owner) return Status::Invalid;
+            }
+            else if (type == ID_MT_REGION_WEATHER_STATE)
+            {
+                RegionWeatherState v;
+                if (state.weather.size() >= maxWeatherRegions || !readRegionWeather(in, v) || v.owner) return Status::Invalid;
+                const auto key = v.region;
+                if (!state.weather.emplace(key, std::move(v)).second) return Status::Invalid;
+            }
+            else if (type == ID_MT_CELL_PROGRESS)
+            {
+                CellProgress v;
+                if (state.cells.size() >= maxProgressCells || !readCellProgress(in, guid, v)) return Status::Invalid;
+                const auto key = v.cell;
+                if (!state.cells.emplace(key, std::move(v)).second) return Status::Invalid;
+            }
+            else return Status::Invalid;
+        }
+        if (pos != end) return Status::Invalid;
+        result = std::move(state);
+        return Status::Valid;
+    }
+
+    inline std::filesystem::path storageSibling(const std::filesystem::path& path, const char* suffix)
+    {
+        auto result = path; result += suffix; return result;
+    }
+    inline WorldStorageStatus readPersistentWorld(const std::filesystem::path& path, std::string_view identity, PersistentWorld& result)
+    {
+        namespace fs = std::filesystem;
+        if (!fs::exists(path)) return WorldStorageStatus::Missing;
+        if (!fs::is_regular_file(path)) throw std::runtime_error("World storage path is not a regular file");
+        const auto size = fs::file_size(path);
+        if (!size || size > maxWorldStorageBytes) return WorldStorageStatus::Invalid;
+        WorldStorageBytes bytes(static_cast<std::size_t>(size));
+        std::ifstream in(path, std::ios::binary);
+        if (!in || !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))
+            || in.peek() != std::char_traits<char>::eof()) throw std::runtime_error("Cannot read world storage");
+        return decodePersistentWorld(bytes, identity, result);
+    }
+
+    // Only the configured server process may write this path. All paths stay on the same filesystem.
+    inline void savePersistentWorld(const std::filesystem::path& path, std::string_view identity, const PersistentWorld& state)
+    {
+        namespace fs = std::filesystem;
+        using Status = WorldStorageStatus;
+        WorldStorageBytes bytes;
+        if (!encodePersistentWorld(state, identity, bytes)) throw std::runtime_error("World storage encoding failed");
+        PersistentWorld verified;
+        if (decodePersistentWorld(bytes, identity, verified) != Status::Valid) throw std::runtime_error("World storage verification failed");
+        const auto backup = storageSibling(path, ".bak");
+        const auto temporary = storageSibling(path, ".tmp");
+        const auto backupTemp = storageSibling(path, ".bak.tmp");
+        const auto existing = readPersistentWorld(path, identity, verified);
+        if (existing == Status::WrongIdentity) throw std::runtime_error("World storage identity mismatch");
+        if (existing != Status::Valid)
+        {
+            const auto previous = readPersistentWorld(backup, identity, verified);
+            if (previous == Status::WrongIdentity || (existing == Status::Invalid && previous != Status::Valid)
+                || (previous == Status::Invalid)) throw std::runtime_error("No valid matching world storage generation");
+        }
+        if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
+        {
+            std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+            if (!out || !out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+                throw std::runtime_error("Cannot write world storage temporary file");
+            out.flush(); out.close();
+            if (!out) throw std::runtime_error("Cannot flush world storage temporary file");
+        }
+        if (readPersistentWorld(temporary, identity, verified) != Status::Valid) throw std::runtime_error("Temporary world storage verification failed");
+        if (existing == Status::Valid)
+        {
+            fs::copy_file(path, backupTemp, fs::copy_options::overwrite_existing);
+            if (readPersistentWorld(backupTemp, identity, verified) != Status::Valid) throw std::runtime_error("Backup verification failed");
+            fs::rename(backupTemp, backup);
+        }
+        fs::rename(temporary, path);
+    }
+}
