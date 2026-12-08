@@ -29,7 +29,9 @@ namespace mwmp
         quest.rewards.push_back({quest.history.back(), {{"gold_001", 100}}});
         QuestAuthorityRegistry registry;
         PlayerJournal report{1, quest};
-        requireWorldStorageTest(registry.refresh({{17, &report}}));
+        requireWorldStorageTest(registry.refresh({{17, &report}}) && registry.storageChanged);
+        ++report.revision;
+        requireWorldStorageTest(registry.refresh({{17, &report}}) && !registry.storageChanged);
         QuestAuthorityRegistry disputed;
         PlayerJournal divergent = report;
         divergent.values.history.back().info = "different-info";
@@ -61,7 +63,7 @@ namespace mwmp
             && restored.persistentQuests() == state.quests);
         PlayerJournal compatible{2, quest};
         compatible.values.rewards.clear();
-        requireWorldStorageTest(restored.refresh({{18, &compatible}}));
+        requireWorldStorageTest(restored.refresh({{18, &compatible}}) && !restored.storageChanged);
         requireWorldStorageTest(restored.snapshot.entries.at("fixture-quest").owner == 18
             && restored.snapshot.entries.at("fixture-quest").status == QuestAuthorityStatus::Active
             && restored.persistentQuests() == state.quests);
@@ -70,7 +72,8 @@ namespace mwmp
         compatible.values.rewards.front().gains.at("gold_001") = 101;
         requireWorldStorageTest(restored.refresh({{18, &compatible}}));
         const auto conflicting = restored.persistentQuests().at("fixture-quest");
-        requireWorldStorageTest(!conflicting.rewardHistoryComplete && conflicting.rewards == quest.rewards);
+        requireWorldStorageTest(restored.storageChanged && !conflicting.rewardHistoryComplete && conflicting.rewards == quest.rewards
+            && !restored.snapshot.entries.at("fixture-quest").rewardObserved);
         auto invalid = quest; invalid.rewards.front().stage.index = 30;
         requireWorldStorageTest(!validPersistentQuest("fixture-quest", invalid));
         state.world.revision = 5; state.world.values.hour = 9.f;
@@ -109,5 +112,13 @@ namespace mwmp
         bytes.resize(bytes.size() - 4);
         storageU32(bytes, worldStorageChecksum(bytes, bytes.size()));
         requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::UnsupportedVersion);
+        // Keep the valid primary intact even if a different world occupies its backup path.
+        const auto other = directory / "other.mtw";
+        savePersistentWorld(other, "different-profile", state);
+        fs::copy_file(other, backup, fs::copy_options::overwrite_existing);
+        refused = false;
+        try { savePersistentWorld(path, identity, state); } catch (const std::exception&) { refused = true; }
+        requireWorldStorageTest(refused && readPersistentWorld(path, identity, loaded) == Status::Valid
+            && loaded.world.values.hour == 8.f && readPersistentWorld(backup, "different-profile", loaded) == Status::Valid);
     }
 }
