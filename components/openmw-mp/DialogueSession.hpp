@@ -42,7 +42,7 @@ namespace mwmp
     inline constexpr auto dialogueHeartbeat = std::chrono::seconds(1);
     inline constexpr auto dialogueTimeout = std::chrono::seconds(3);
     inline bool dialogueFresh(std::chrono::steady_clock::time_point received, std::chrono::steady_clock::time_point now)
-    { return now >= received && now - received < dialogueTimeout; }
+    { return received != std::chrono::steady_clock::time_point{} && now >= received && now - received < dialogueTimeout; }
     inline bool validDialogueSession(const DialogueSession& value)
     {
         if (!value.revision) return false;
