@@ -543,6 +543,7 @@ void Networking::sendSharedWorld(RakNet::RakNetGUID target)
 
 void Networking::broadcastSharedWorld()
 {
+    worldStorageDirty = true;
     for (const auto& [guid, entry] : previewPlayers) sendSharedWorld(guid);
     if (sharedGlobals.reconcileOwner(sharedWorld.checkpoint.owner)) broadcastGlobals();
 }
@@ -556,6 +557,7 @@ void Networking::sendRegionWeather(RakNet::RakNetGUID target, const RegionWeathe
 
 void Networking::broadcastRegionWeather(const RegionWeatherState& value)
 {
+    worldStorageDirty = true;
     for (const auto& [guid, entry] : previewPlayers) sendRegionWeather(guid, value);
 }
 
@@ -584,6 +586,7 @@ void Networking::sendCellProgress(RakNet::RakNetGUID target, const CellProgress&
 
 void Networking::broadcastCellProgress(const CellProgress& value)
 {
+    worldStorageDirty = true;
     RakNet::BitStream out;
     if (!writeCellProgress(out, peer->GetMyGUID(), value)) return;
     for (const auto& [guid, entry] : previewPlayers)
@@ -599,6 +602,7 @@ void Networking::sendGlobals(RakNet::RakNetGUID target)
 
 void Networking::broadcastGlobals()
 {
+    worldStorageDirty = true;
     for (const auto& [guid, entry] : previewPlayers) sendGlobals(guid);
 }
 
@@ -1077,6 +1081,59 @@ void signalHandler(int signum)
     }
 }
 
+void Networking::configureWorldStorage(const std::filesystem::path& path, const std::string& identity)
+{
+    using Status = WorldStorageStatus;
+    if (path.empty())
+    {
+        if (!identity.empty()) throw std::runtime_error("--world-save-id requires --world-save");
+        return;
+    }
+    if (!validWorldStorageId(identity)) throw std::runtime_error("--world-save requires a nonempty ASCII --world-save-id");
+    PersistentWorld loaded;
+    const auto primary = readPersistentWorld(path, identity, loaded);
+    if (primary == Status::WrongIdentity) throw std::runtime_error("World storage identity mismatch");
+    if (primary != Status::Valid)
+    {
+        const auto backup = readPersistentWorld(storageSibling(path, ".bak"), identity, loaded);
+        if (backup == Status::Valid)
+        {
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "MT_WORLD_STORAGE_BACKUP_LOADED");
+            worldStorageDirty = true; // repair primary at the next flush, retaining the good backup
+        }
+        else if (primary != Status::Missing || backup != Status::Missing)
+            throw std::runtime_error("No valid matching world storage generation; refusing to overwrite");
+    }
+    sharedWorld.checkpoint = std::move(loaded.world);
+    regionalWeather.states = std::move(loaded.weather);
+    sharedGlobals.checkpoint = std::move(loaded.globals);
+    cellProgress.cells = std::move(loaded.cells);
+    // Disk snapshots contain no live owners; transport sequence and lease maps stay empty.
+    worldStoragePath = path;
+    worldStorageIdentity = identity;
+    nextWorldStorageSave = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_WORLD_STORAGE_READY cells=%u regions=%u",
+        static_cast<unsigned>(cellProgress.cells.size()), static_cast<unsigned>(regionalWeather.states.size()));
+}
+
+bool Networking::flushWorldStorage()
+{
+    if (worldStoragePath.empty() || !worldStorageDirty) return true;
+    try
+    {
+        const PersistentWorld state{sharedWorld.checkpoint, regionalWeather.states, sharedGlobals.checkpoint, cellProgress.cells};
+        savePersistentWorld(worldStoragePath, worldStorageIdentity, state);
+        worldStorageDirty = false;
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_WORLD_STORAGE_SAVED");
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_ERROR, "MT_WORLD_STORAGE_SAVE_FAILED %s", e.what());
+        return false;
+    }
+}
+
 int Networking::mainLoop(bool headless)
 {
     RakNet::Packet *packet;
@@ -1095,6 +1152,11 @@ int Networking::mainLoop(bool headless)
         expireObjectAuthority(std::chrono::steady_clock::now());
         const auto questNow = std::chrono::steady_clock::now();
         if (sharedWorld.expire(questNow)) broadcastSharedWorld();
+        if (!worldStoragePath.empty() && questNow >= nextWorldStorageSave)
+        {
+            flushWorldStorage();
+            nextWorldStorageSave = questNow + std::chrono::seconds(30);
+        }
         if (questNow >= nextQuestAuthorityRefresh)
         {
             refreshQuestAuthority();
@@ -1169,6 +1231,7 @@ int Networking::mainLoop(bool headless)
     }
 
     TimerAPI::Terminate();
+    if (!flushWorldStorage() && exitCode == 0) exitCode = 1;
     return exitCode;
 }
 
