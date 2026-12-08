@@ -4,6 +4,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
 #include <components/openmw-mp/Packets/Player/QuestAuthority.hpp>
 #include <components/openmw-mp/Packets/Worldstate/WorldSync.hpp>
+#include <components/openmw-mp/WorldTimeSync.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
 #include <components/openmw-mp/QuestStageSync.hpp>
@@ -1816,6 +1817,39 @@ namespace
         return !registry.snapshot.entries.at(id).rewardObserved && validQuestAuthority(registry.snapshot);
     }
 
+    bool worldTimeTest()
+    {
+        using namespace mwmp;
+        const SharedWorld shared{1, 7, {13, 0.5f, 30.f, 1, 2, 0.25f}};
+        const double target = worldHours(shared.values);
+        const auto follow = planWorldTime(target - 0.005, 60.f, shared, false, 0.1);
+        if (follow.mode != WorldTimeMode::Follow || follow.advanceHours <= 0 || follow.advanceHours >= 0.005) return false;
+        const auto behind = planWorldTime(target - 1.0, 60.f, shared, false, 0.1);
+        if (behind.mode != WorldTimeMode::CatchUp || behind.advanceHours <= follow.advanceHours
+            || behind.advanceHours > 0.03) return false;
+        const auto ahead = planWorldTime(target + 1.0, 30.f, shared, false, 0.1);
+        if (ahead.mode != WorldTimeMode::Hold || ahead.advanceHours != 0.0) return false;
+        const auto owner = planWorldTime(target, 30.f, shared, true, 0.1);
+        if (owner.mode != WorldTimeMode::Local || std::abs(owner.advanceHours - 30.0 / 36000.0) > 1e-9) return false;
+        auto frozen = shared; frozen.owner = 0;
+        if (planWorldTime(target + 1.0, 30.f, frozen, false, 0.1).mode != WorldTimeMode::Local
+            || planWorldTime(target - 1.0, 30.f, frozen, false, 0.1).mode != WorldTimeMode::CatchUp) return false;
+        if (planWorldTime(target - 49.0, 30.f, shared, false, 0.1).mode != WorldTimeMode::Incompatible
+            || planWorldTime(target, 30.f, shared, false, -1.0).advanceHours != 0.0) return false;
+        auto stopped = shared; stopped.values.timeScale = 0.f;
+        if (planWorldTime(target - 0.005, 30.f, stopped, false, 0.1).advanceHours <= 0
+            || planWorldTime(target, 30.f, stopped, false, 0.1).advanceHours != 0.0) return false;
+        // Approach a server-confirmed time across midnight without overshooting.
+        double local = 12.0 * 24.0 + 23.75;
+        for (unsigned i = 0; i < 1000; ++i)
+        {
+            const auto plan = planWorldTime(local, 30.f, shared, false, 0.1);
+            if (plan.advanceHours < 0 || local + plan.advanceHours > target + 1e-9) return false;
+            local += plan.advanceHours;
+        }
+        return target - local < worldClockTolerance;
+    }
+
     bool worldFoundationTest()
     {
         using namespace mwmp;
@@ -2051,6 +2085,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!worldTimeTest()) return 65;
+        std::cout << "MT_WORLD_TIME_PLAN_OK" << std::endl;
         if (!worldFoundationTest()) return 65;
         std::cout << "MT_WORLD_FOUNDATION_OK" << std::endl;
         if (!questStabilityTest()) return 65;
@@ -2224,7 +2260,7 @@ namespace
                     : age < std::chrono::milliseconds(3600) ? 1u : 2u;
                 if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
                 if (!session.publishJournal(journalFixture(first, stage))) return 65;
-                if (!session.publishWorld({12, 8.f + stage * 5.f, 30.f, 1, 2, 0.25f})) return 65;
+                if (!session.publishWorld({stage ? 13 : 12, stage == 0 ? 23.f : stage == 1 ? 0.f : 6.f, 30.f, 1, 2, 0.25f})) return 65;
                 mwmp::DialogueValues dialogue;
                 if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
                     age < std::chrono::milliseconds(1300) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b"), {}};
@@ -2484,7 +2520,7 @@ namespace
                 }
             }
             const auto& sharedWorld = session.sharedWorld();
-            worldSeen |= sharedWorld.revision && sharedWorld.owner && sharedWorld.values == mwmp::WorldValues{12, 18.f, 30.f, 1, 2, 0.25f};
+            worldSeen |= sharedWorld.revision && sharedWorld.owner && sharedWorld.values == mwmp::WorldValues{13, 6.f, 30.f, 1, 2, 0.25f};
             journalAck |= session.acknowledgedJournal().values == journalFixture(first, 2);
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
