@@ -57,6 +57,9 @@ namespace mwmp
                 + ", doors updated: " + std::to_string(session.doorsChanged())
                 + ", containers updated: " + std::to_string(session.containersChanged())
                 + ", object transforms updated: " + std::to_string(session.objectTransformsChanged()));
+            const auto lifecycle = session.objectLifecycleCounts();
+            print("Replicas: " + std::to_string(lifecycle[0]) + ", spawned: " + std::to_string(lifecycle[1])
+                + ", despawned: " + std::to_string(lifecycle[2]) + ", conflicts: " + std::to_string(lifecycle[3]));
         }
         else if (command == "/mt objects")
         {

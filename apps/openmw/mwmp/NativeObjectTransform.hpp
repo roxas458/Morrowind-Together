@@ -20,8 +20,8 @@ namespace mwmp
             || canonicalCellId(local->baseId) != canonicalCellId(target.baseId)) return false;
         if (verifiedReplica)
         {
-            if (target.kind != ObjectKind::GroundItem || target.contentFile != -1
-                || local->contentFile != -1 || cell.kind != CellKind::Interior) return false;
+            if (!supportsGeneratedObject(target.kind) || target.contentFile != -1
+                || local->contentFile != -1) return false;
         }
         else if (target.contentFile < 0 || objectKey(*local) != objectKey(target)) return false;
 

@@ -2387,11 +2387,11 @@ namespace MWWorld
 
     bool World::mtRecordActivatorUse(const Ptr& ptr)
     {
-        if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_ACTI
-            || !ptr.getCellRef().hasContentFile()) return true;
+        if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_ACTI) return true;
         if (!ptr.isInCell() || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0
             || !mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()))) return false;
         const auto ref = ptr.getCellRef().getRefNum();
+        if (!ref.hasContentFile()) return true; // generated activators have no activation revision
         const auto key = std::make_pair(ref.mContentFile, ref.mIndex);
         auto it = mMtActivatorRevisions.find(key);
         if (it == mMtActivatorRevisions.end())

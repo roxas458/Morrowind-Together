@@ -28,6 +28,27 @@ namespace mwmp
         }
     }
 
+    inline bool eligibleGeneratedActivator(const MWWorld::ConstPtr& ptr)
+    {
+        if (ptr.isEmpty() || ptr.getType() != ESM::REC_ACTI
+            || !ptr.getCellRef().getRefId().is<ESM::StringRefId>()
+            || !ptr.getClass().getScript(ptr).empty() || ptr.getRefData().getLuaScripts()
+            || ptr.getRefData().getCustomData() || ptr.getRefData().isDeletedByContentFile()
+            || !ptr.getCellRef().getOwner().empty() || !ptr.getCellRef().getFaction().empty()
+            || !ptr.getCellRef().getGlobalVariable().empty()) return false;
+        return MWBase::Environment::get().getESMStore()->findStatic(ptr.getCellRef().getRefId()) == ESM::REC_ACTI;
+    }
+
+    inline bool eligibleGeneratedObject(const MWWorld::Ptr& ptr, ObjectKind kind)
+    {
+        const auto ref = ptr.getCellRef().getRefNum();
+        return ref.mContentFile == -1 && ref.mIndex && supportsGeneratedObject(kind)
+            && ptr.getRefData().isEnabled() && ptr.getCellRef().getCount(false) > 0
+            && std::abs(ptr.getCellRef().getScale() - 1.f) <= 0.001f
+            && (kind != ObjectKind::Activator || (ptr.getCellRef().getCount(false) == 1
+                && eligibleGeneratedActivator(ptr)));
+    }
+
     inline std::optional<ObjectState> captureObjectState(const MWWorld::Ptr& ptr, const PlayerCell& cell)
     {
         if (ptr.isEmpty() || !ptr.isInCell()) return std::nullopt;
@@ -35,9 +56,7 @@ namespace mwmp
         const auto ref = ptr.getCellRef().getRefNum();
         const auto base = ptr.getCellRef().getRefId();
         if (!kind || !base.is<ESM::StringRefId>()) return std::nullopt;
-        if (!ref.hasContentFile() && (*kind != ObjectKind::GroundItem || ref.mContentFile != -1
-            || cell.kind != CellKind::Interior || !ptr.getRefData().isEnabled()
-            || ptr.getCellRef().getCount(false) <= 0)) return std::nullopt;
+        if (!ref.hasContentFile() && !eligibleGeneratedObject(ptr, *kind)) return std::nullopt;
         const auto& pos = ptr.getRefData().getPosition();
         ObjectState value{ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()), *kind,
             ptr.getRefData().isEnabled(), static_cast<std::uint32_t>(std::max(0, ptr.getCellRef().getCount())),
@@ -67,14 +86,15 @@ namespace mwmp
         }
         if (*kind == ObjectKind::GroundItem && ptr.getCellRef().getCount(false) < 0) return std::nullopt;
         if (*kind == ObjectKind::Container) value.container = captureNativeContainer(ptr);
-        if (*kind == ObjectKind::Activator)
+        if (*kind == ObjectKind::Activator && ref.hasContentFile())
             value.activationRevision = MWBase::Environment::get().getWorld()->mtActivatorRevision(ptr);
         if (!validObjectState(cell, value)) return std::nullopt;
         return value;
     }
 
     // Read-only capture of native, content-backed interactive ESM3 objects.
-    inline std::vector<ObjectState> captureObjects(MWWorld::CellStore* store, bool& complete)
+    template<class IsReplica>
+    inline std::vector<ObjectState> captureObjects(MWWorld::CellStore* store, bool& complete, IsReplica&& isReplica)
     {
         complete = false;
         std::vector<ObjectState> objects;
@@ -84,11 +104,10 @@ namespace mwmp
         bool incomplete = false;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         const bool visited = store->forEach([&](const MWWorld::Ptr& ptr) {
+            if (isReplica(ptr)) return true;
             const auto kind = nativeObjectKind(ptr);
             if (!kind) return true;
-            if (!ptr.getCellRef().hasContentFile() && (*kind != ObjectKind::GroundItem
-                || cell.kind != CellKind::Interior || !ptr.getRefData().isEnabled()
-                || ptr.getCellRef().getCount(false) <= 0)) return true;
+            if (!ptr.getCellRef().hasContentFile() && !eligibleGeneratedObject(ptr, *kind)) return true;
             auto value = captureObjectState(ptr, cell);
             if (!value || !ids.emplace(value->contentFile, value->reference).second || objects.size() >= maxObjectStates)
             { incomplete = true; return true; }

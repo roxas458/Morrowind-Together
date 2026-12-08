@@ -8,6 +8,8 @@
 namespace mwmp
 {
     enum class ObjectKind : std::uint8_t { Door, Container, Activator, GroundItem };
+    inline bool supportsGeneratedObject(ObjectKind kind)
+    { return kind == ObjectKind::GroundItem || kind == ObjectKind::Activator; }
     struct ObjectState
     {
         std::int32_t contentFile = -1;
@@ -34,8 +36,9 @@ namespace mwmp
     inline bool validObjectState(const PlayerCell& cell, const ObjectState& value)
     {
         if (value.contentFile < -1 || value.contentFile >= 1000 || !value.reference
-            || (value.contentFile == -1 && (value.kind != ObjectKind::GroundItem || cell.kind != CellKind::Interior
-                || !value.enabled || !value.count))
+            || (value.contentFile == -1 && (!supportsGeneratedObject(value.kind)
+                || !value.enabled || !value.count || std::abs(value.scale - 1.f) > 0.001f
+                || value.activationRevision || (value.kind == ObjectKind::Activator && value.count != 1)))
             || value.baseId.empty() || value.baseId.size() > 128 || value.baseId.find('\0') != std::string::npos
             || static_cast<unsigned>(value.kind) > static_cast<unsigned>(ObjectKind::GroundItem)
             || value.count > 1000000 || !std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f
