@@ -109,7 +109,12 @@ namespace  mwmp
         std::string worldStorageIdentity;
         bool worldStorageDirty = false;
         bool worldRecovered = false;
-        bool recoveredClock = false;
+        // Replay acknowledgements belong to this authenticated transport session.
+        std::map<RakNet::RakNetGUID, WorldReplay> pendingWorldReplay;
+        std::set<RakNet::RakNetGUID> acknowledgedWorldReplay;
+        bool authorityParticipant(RakNet::RakNetGUID guid, std::chrono::steady_clock::time_point now) const;
+        void processWorldReplayAck(RakNet::Packet* packet);
+        void reconcileWorldAuthority(std::chrono::steady_clock::time_point now);
         std::set<PlayerCell> recoveredCells;
         std::chrono::steady_clock::time_point nextWorldStorageSave{};
         bool flushWorldStorage();
