@@ -7,6 +7,7 @@
 #include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
 #include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/CellProgress.hpp>
+#include <components/openmw-mp/Packets/Worldstate/WorldRecovery.hpp>
 #include <components/openmw-mp/WorldTimeSync.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
@@ -94,6 +95,7 @@ struct mwmp::ClientSession::Impl
     SharedWorld world;
     GlobalCheckpoint globals;
     CellProgressMap progress;
+    bool replayReady = false, recoveredWorld = false;
     GlobalProposal sentGlobals;
     std::chrono::steady_clock::time_point lastGlobalsSend{};
     RegionalWeather weather;
@@ -198,7 +200,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->questAuthority = {};
     mImpl->world = {}; mImpl->sentWorld = {}; mImpl->lastWorldSend = {};
     mImpl->globals = {}; mImpl->sentGlobals = {}; mImpl->lastGlobalsSend = {};
-    mImpl->progress.clear();
+    mImpl->progress.clear(); mImpl->replayReady = mImpl->recoveredWorld = false;
     mImpl->weather.clear(); mImpl->sentWeather = {}; mImpl->lastWeatherSend = {};
     mImpl->journalReceived.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
@@ -366,6 +368,7 @@ bool mwmp::ClientSession::publishObjects(const PlayerCell& cell, const std::vect
 {
     if (!isConnected() || !mImpl->sequence || !npcCellInScope(mImpl->publishedCell, cell)
         || mImpl->objectSequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    if (!worldReplayReady()) return false;
     ObjectBatch batch{mImpl->objectSequence + 1, cell, objects, complete};
     if (!validObjectBatch(batch)) return false;
     const auto now = std::chrono::steady_clock::now();
@@ -604,6 +607,7 @@ bool mwmp::ClientSession::isDialogueFresh(RemotePlayerId owner) const
 bool mwmp::ClientSession::publishRegionWeather(const PlayerCell& cell, const std::string& region, std::int32_t target)
 {
     if (!isConnected() || !mImpl->sequence || cell != mImpl->publishedCell) return false;
+    if (!worldReplayReady()) return true;
     const auto known = mImpl->weather.find(region);
     if (known != mImpl->weather.end() && known->second.owner && !isLocalPlayer(known->second.owner)) return true;
     if (known != mImpl->weather.end() && !known->second.owner && target != known->second.target) return true;
@@ -626,6 +630,7 @@ bool mwmp::ClientSession::publishGlobals(const SharedGlobals& values)
 {
     if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable
         || !validSharedGlobals(values)) return false;
+    if (!worldReplayReady()) return true;
     const auto& checkpoint = mImpl->globals;
     if (!mImpl->world.owner || !isLocalPlayer(mImpl->world.owner)) return true;
     if (checkpoint.owner && !isLocalPlayer(checkpoint.owner)) return true;
@@ -648,11 +653,16 @@ bool mwmp::ClientSession::publishGlobals(const SharedGlobals& values)
 }
 const mwmp::GlobalCheckpoint& mwmp::ClientSession::sharedGlobals() const { return mImpl->globals; }
 const mwmp::CellProgressMap& mwmp::ClientSession::cellProgress() const { return mImpl->progress; }
+bool mwmp::ClientSession::worldReplayReady() const { return isConnected() && mImpl->replayReady; }
+bool mwmp::ClientSession::worldWasRecovered() const { return worldReplayReady() && mImpl->recoveredWorld; }
 
 bool mwmp::ClientSession::publishWorld(const WorldValues& values)
 {
     if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable || !validWorldValues(values)) return false;
+    if (!worldReplayReady()) return true;
     if (mImpl->world.owner && !isLocalPlayer(mImpl->world.owner)) return true;
+    if (mImpl->recoveredWorld && mImpl->world.revision && !mImpl->world.owner
+        && !recoveredClockCompatible(mImpl->world, values)) return true;
     if (mImpl->world.revision && worldHours(values) < worldHours(mImpl->world.values)) return true;
     const auto now = std::chrono::steady_clock::now();
     if (now - mImpl->lastWorldSend < std::chrono::milliseconds(500)) return true;
@@ -756,6 +766,7 @@ bool mwmp::ClientSession::poll()
         const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
+            : id == ID_MT_WORLD_REPLAY ? maxWorldReplayPacketBytes
             : id == ID_MT_CELL_PROGRESS ? maxCellProgressPacketBytes
             : id == ID_MT_GLOBAL_STATE ? maxGlobalPacketBytes
             : id == ID_MT_REGION_WEATHER_STATE ? maxRegionWeatherPacketBytes
@@ -768,11 +779,23 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS) continue;
+            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS && id != ID_MT_WORLD_REPLAY) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_WORLD_REPLAY)
+        {
+            WorldReplay value;
+            if (!mImpl->replayReady && guid == packet->guid && readWorldReplay(input, value)
+                && worldReplayMatches(value, mImpl->world.revision, mImpl->globals.revision,
+                    mImpl->weather.size(), mImpl->progress.size()))
+            {
+                mImpl->recoveredWorld = value.recovered;
+                mImpl->replayReady = true;
+            }
+            continue;
+        }
         if (type == ID_MT_CELL_PROGRESS)
         {
             CellProgress value;
