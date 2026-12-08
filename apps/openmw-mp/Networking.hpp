@@ -93,6 +93,7 @@ namespace  mwmp
         void refreshQuestAuthority();
         void sendQuestAuthority(RakNet::RakNetGUID target);
         QuestAuthorityRegistry questAuthority;
+        std::chrono::steady_clock::time_point nextQuestAuthorityRefresh{};
         void processDialogueSession(RakNet::Packet* packet);
         void processPreviewStatistics(RakNet::Packet* packet);
         void processPreviewChat(RakNet::Packet* packet);
