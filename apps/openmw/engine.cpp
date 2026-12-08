@@ -286,7 +286,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
                 if (!paused)
                 {
                     double hours = (frametime * mWorld->getTimeManager()->getGameTimeScale()) / 3600.0;
-                    #ifdef MT_CLIENT_INTEGRATION
+ #ifdef MT_CLIENT_INTEGRATION
                     if (mMtSession && mMtSession->isConnected() && !mMtRemoteValidation
                         && mStateManager->getState() == MWBase::StateManager::State_Running
                         && mMtSession->sharedWorld().revision)
@@ -298,8 +298,8 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
                             shared.owner && mMtSession->isLocalPlayer(shared.owner), frametime);
                         hours = plan.advanceHours;
                     }
-                    #endif
-                    if (hours > 0.0) mWorld->advanceTime(hours, true);
+ #endif
+                    mWorld->advanceTime(hours, true);
                     mWorld->rechargeItems(frametime, true);
                 }
             }
