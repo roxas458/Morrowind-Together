@@ -20,6 +20,15 @@ namespace mwmp
             for (float v : value.position) out.Write(v);
             for (float v : value.rotation) out.Write(v);
             out.Write(value.scale);
+            out.Write(static_cast<std::uint8_t>(value.door.present));
+            if (value.door.present)
+            {
+                out.Write(static_cast<std::uint8_t>(value.door.teleport));
+                out.Write(static_cast<std::uint8_t>(value.door.locked));
+                out.Write(value.door.lockLevel);
+                out.Write(static_cast<std::uint8_t>(value.door.motion));
+                out.Write(value.door.angle);
+            }
         }
         return out.GetNumberOfBytesUsed() <= maxObjectPacketBytes;
     }
@@ -39,7 +48,18 @@ namespace mwmp
             value.kind = static_cast<ObjectKind>(kind); value.enabled = enabled != 0;
             for (auto& v : value.position) if (!in.Read(v)) return false;
             for (auto& v : value.rotation) if (!in.Read(v)) return false;
-            if (!in.Read(value.scale)) return false;
+            std::uint8_t present{};
+            if (!in.Read(value.scale) || !in.Read(present) || present > 1) return false;
+            value.door.present = present != 0;
+            if (value.door.present)
+            {
+                std::uint8_t teleport{}, locked{}, motion{};
+                if (!in.Read(teleport) || teleport > 1 || !in.Read(locked) || locked > 1
+                    || !in.Read(value.door.lockLevel) || !in.Read(motion)
+                    || !in.Read(value.door.angle)) return false;
+                value.door.teleport = teleport != 0; value.door.locked = locked != 0;
+                value.door.motion = static_cast<DoorMotion>(motion);
+            }
             batch.objects.push_back(std::move(value));
         }
         if (in.GetNumberOfUnreadBits() != 0 || !validObjectBatch(batch)) return false;

@@ -77,6 +77,7 @@ struct mwmp::ClientSession::Impl
     std::uint32_t npcSequence = 0, objectSequence = 0;
     std::map<NpcOwnerCell, ObjectBatch> objects;
     ObjectBindingSummary objectBinding;
+    unsigned doorsChanged = 0;
     std::map<NpcOwnerCell, std::chrono::steady_clock::time_point> objectReceived;
     void pruneObjectOwner(RemotePlayerId owner, const PlayerCell& center)
     {
@@ -141,6 +142,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
     mImpl->objectBinding = {};
+    mImpl->doorsChanged = 0;
     mImpl->publishedCell = {};
     mImpl->npcs.clear();
     mImpl->npcBinding = {};
@@ -331,6 +333,9 @@ void mwmp::ClientSession::setObjectBindingSummary(const ObjectBindingSummary& su
 
 const mwmp::ObjectBindingSummary& mwmp::ClientSession::objectBindingSummary() const
 { return mImpl->objectBinding; }
+
+void mwmp::ClientSession::setDoorsChanged(unsigned count) { mImpl->doorsChanged = count; }
+unsigned mwmp::ClientSession::doorsChanged() const { return mImpl->doorsChanged; }
 
 bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
 {
@@ -1220,8 +1225,40 @@ namespace
         return conflicted.matched == 1 && conflicted.ambiguous == 2;
     }
 
+    bool doorSnapshotTest()
+    {
+        using namespace mwmp;
+        ObjectState door{0, 77, "fixture", ObjectKind::Door};
+        door.door = {true, false, true, 50, DoorMotion::Opening, 0.75f};
+        ObjectBatch batch{1, PlayerCell::interior("test"), {door}, true};
+        RakNet::BitStream packet;
+        if (!writeObjectBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; ObjectBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !packet.Read(guid)
+            || !readObjectBatch(packet, decoded) || decoded.objects != batch.objects) return false;
+        auto invalid = door; invalid.door.angle = 2.f;
+        if (validObjectState(batch.cell, invalid)) return false;
+        invalid = door; invalid.door.teleport = true;
+        if (validObjectState(batch.cell, invalid)) return false;
+        invalid = door; invalid.kind = ObjectKind::Container;
+        if (validObjectState(batch.cell, invalid)) return false;
+        invalid = door; invalid.door.lockLevel = 1000001;
+        if (validObjectState(batch.cell, invalid)) return false;
+        invalid = door; invalid.door.motion = static_cast<DoorMotion>(99);
+        if (validObjectState(batch.cell, invalid)) return false;
+        auto open = doorStep(0.f, doorMaxAngle, 0.25f);
+        auto close = doorStep(doorMaxAngle, 0.f, 0.25f);
+        auto idle = doorStep(doorMaxAngle, doorMaxAngle, 0.25f);
+        auto exact = doorStep(0.7f, 0.75f, 0.25f);
+        return open && *open > 0.f && *open < doorMaxAngle && close && *close < 0.f
+            && idle && *idle == 0.f && exact && std::abs(*exact - 0.05f) < 0.0001f
+            && !doorStep(0.f, 2.f, 0.25f) && !doorStep(0.f, 1.f, -1.f);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!doorSnapshotTest()) return 57;
+        std::cout << "MT_DOOR_CODEC_STEP_OK" << std::endl;
         if (!objectBindingTest()) return 56;
         std::cout << "MT_OBJECT_BINDING_OK" << std::endl;
         if (!objectCodecTest()) return 55;
@@ -1262,8 +1299,10 @@ namespace
         bool chatSent = false, ownChat = false, peerChat = false;
         bool npcSent = false, npcSeen = false, npcRunSent = false, npcRunSeen = false;
         bool objectSent = false, objectChangedSent = false, objectSeen = false, objectChangedSeen = false;
-        const mwmp::ObjectState object{0, 77, "mt-object-fixture", mwmp::ObjectKind::Door, true, 1, {10.f,20.f,30.f}};
-        auto objectChanged = object; objectChanged.enabled = false; objectChanged.rotation[2] = 1.f;
+        mwmp::ObjectState object{0, 77, "mt-object-fixture", mwmp::ObjectKind::Door, true, 1, {10.f,20.f,30.f}};
+        object.door = {true, false, true, 50, mwmp::DoorMotion::Idle, 0.f};
+        auto objectChanged = object; objectChanged.rotation[2] = 1.f;
+        objectChanged.door = {true, false, false, -50, mwmp::DoorMotion::Opening, 1.f};
         bool conflictSent = false, handoffSeen = false, reclaimSeen = false;
         bool neighborSent = false, multiCellSeen = false, suppressionSeen = false;
         const auto npcExterior = mwmp::PlayerCell::exterior("sys::default", -2, 5);
@@ -1506,6 +1545,7 @@ namespace
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_DOOR_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_OBJECT_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_NPC_CACHE_EXPIRY_OK B" << std::endl;
                 std::cout << "MT_NPC_MULTICELL_OK B" << std::endl;
@@ -1522,6 +1562,7 @@ namespace
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_DOOR_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_OBJECT_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_NPC_TRAFFIC_SUPPRESSION_OK A" << std::endl;
                 std::cout << "MT_NPC_MULTICELL_OK A" << std::endl;

@@ -475,6 +475,7 @@ namespace MWWorld
         /// @param state see MWClass::setDoorState
         /// @note throws an exception when invoked on a teleport door
         void activateDoor(const MWWorld::Ptr& door, MWWorld::DoorState state) override;
+        bool syncMtDoorAngle(const MWWorld::Ptr& door, float target, float elapsed);
 
         void getActorsStandingOn(const MWWorld::ConstPtr& object,
             std::vector<MWWorld::Ptr>& actors) override; ///< get a list of actors standing on \a object

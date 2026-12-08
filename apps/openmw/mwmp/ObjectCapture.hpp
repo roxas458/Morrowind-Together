@@ -3,6 +3,8 @@
 #include <components/openmw-mp/ObjectSnapshot.hpp>
 #include "../mwworld/refdata.hpp"
 #include "../mwworld/cellref.hpp"
+#include "../mwworld/class.hpp"
+#include "../mwworld/doorstate.hpp"
 #include <optional>
 
 namespace mwmp
@@ -29,6 +31,29 @@ namespace mwmp
         ObjectState value{ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()), *kind,
             ptr.getRefData().isEnabled(), static_cast<std::uint32_t>(std::max(0, ptr.getCellRef().getCount())),
             {pos.pos[0], pos.pos[1], pos.pos[2]}, {pos.rot[0], pos.rot[1], pos.rot[2]}, ptr.getCellRef().getScale()};
+        if (*kind == ObjectKind::Door)
+        {
+            value.door.present = true;
+            value.door.teleport = ptr.getCellRef().getTeleport();
+            value.door.locked = ptr.getCellRef().isLocked();
+            value.door.lockLevel = ptr.getCellRef().getLockLevel();
+            if (!value.door.teleport)
+            {
+                const auto angle = pos.rot[2] - ptr.getCellRef().getPosition().rot[2];
+                if (!std::isfinite(angle) || angle < -0.005f || angle > doorMaxAngle + 0.005f)
+                    value.door = {}; // Scripted/nonstandard rotations are not synchronized as doors.
+                else
+                {
+                    value.door.angle = std::clamp(angle, 0.f, doorMaxAngle);
+                    switch (ptr.getClass().getDoorState(ptr))
+                    {
+                        case MWWorld::DoorState::Opening: value.door.motion = DoorMotion::Opening; break;
+                        case MWWorld::DoorState::Closing: value.door.motion = DoorMotion::Closing; break;
+                        default: value.door.motion = DoorMotion::Idle; break;
+                    }
+                }
+            }
+        }
         if (!validObjectState(cell, value)) return std::nullopt;
         return value;
     }

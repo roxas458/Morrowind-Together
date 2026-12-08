@@ -1,8 +1,8 @@
-name: Morrowind Together - Windows object identity and native integration validation
+name: Morrowind Together - Windows door synchronization validation
 on:
   workflow_dispatch:
   push:
-    branches: [object-native-0.6.1]
+    branches: [door-sync-0.6.2]
 permissions:
   contents: read
 concurrency:

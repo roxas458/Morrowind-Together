@@ -1,4 +1,5 @@
 #include "worldimp.hpp"
+#include <components/openmw-mp/DoorSnapshot.hpp>
 
 #include <charconv>
 #include <vector>
@@ -2347,6 +2348,26 @@ namespace MWWorld
             mDoorStates.erase(door);
             rotateDoor(door, state, 1);
         }
+    }
+
+    bool World::syncMtDoorAngle(const Ptr& door, float target, float elapsed)
+    {
+        if (door.isEmpty() || !door.isInCell() || !door.getClass().isDoor()
+            || door.getCellRef().getTeleport() || !door.getRefData().isEnabled()
+            || door.getCellRef().getCount() <= 0 || !door.getRefData().getBaseNode()
+            || !mWorldScene->isCellActive(*door.getCell())) return false;
+        const float base = door.getCellRef().getPosition().rot[2];
+        const float current = door.getRefData().getPosition().rot[2] - base;
+        const auto step = mwmp::doorStep(current, target, elapsed);
+        if (!step) return false;
+        // Do not call activateDoor(Idle): it would rotate the door closed.
+        mDoorStates.erase(door);
+        if (door.getClass().getDoorState(door) != DoorState::Idle)
+            door.getClass().setDoorState(door, DoorState::Idle);
+        if (*step == 0.f) return false;
+        rotateDoor(door, *step > 0.f ? DoorState::Opening : DoorState::Closing,
+            std::abs(*step) / mwmp::doorMaxAngle);
+        return std::abs(door.getRefData().getPosition().rot[2] - base - current) > 0.0001f;
     }
 
     bool World::getPlayerStandingOn(const MWWorld::ConstPtr& object)

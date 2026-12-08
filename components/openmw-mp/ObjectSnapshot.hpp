@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/NpcTransform.hpp>
+#include <components/openmw-mp/DoorSnapshot.hpp>
 #include <set>
 #include <tuple>
 
@@ -16,6 +17,7 @@ namespace mwmp
         std::uint32_t count = 1;
         std::array<float, 3> position{}, rotation{};
         float scale = 1.f;
+        DoorSnapshot door;
         bool operator==(const ObjectState&) const = default;
     };
     constexpr unsigned maxObjectStates = 64;
@@ -34,7 +36,7 @@ namespace mwmp
             || value.count > 1000000 || !std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f
             || !npcPositionInCell(cell, value.position)) return false;
         for (auto v : value.rotation) if (!std::isfinite(v) || std::abs(v) > 1000.f) return false;
-        return true;
+        return validDoorSnapshot(value.door) && (!value.door.present || value.kind == ObjectKind::Door);
     }
     inline bool validObjectBatch(const ObjectBatch& batch)
     {

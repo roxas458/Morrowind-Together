@@ -8,7 +8,7 @@
 #include "mwmp/NpcCapture.hpp"
 #include "mwmp/NativeNpcLifecycle.hpp"
 #include "mwmp/NativeNpcCells.hpp"
-#include "mwmp/NativeObjectBinding.hpp"
+#include "mwmp/NativeDoorSync.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1220,11 +1220,13 @@ void OMW::Engine::go()
                 if (!haveLocal || !mMtSession->isConnected() || mMtSession->objectSnapshots().empty())
                 {
                     mMtSession->setObjectBindingSummary({});
+                    mMtSession->setDoorsChanged(0);
                     mtObjectBindingCell = {};
                 }
                 else if (cell != mtObjectBindingCell || now >= mtNextObjectBinding)
                 {
                     mwmp::ObjectBindingSummary summary;
+                    unsigned doorsChanged = 0;
                     const auto cells = mwmp::activeNpcCells(mWorld->getPlayerPtr(), mWorld->getWorldScene());
                     mwmp::ObjectCellClaims claims;
                     for (const auto& [key, batch] : mMtSession->objectSnapshots())
@@ -1236,11 +1238,13 @@ void OMW::Engine::go()
                             || !mMtSession->isObjectSnapshotFresh(key)) continue;
                         summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
+                                if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, 0.25f)) ++doorsChanged;
                                 const auto local = mwmp::captureObjectState(ptr, batch.cell);
                                 return !local || !mwmp::sameObjectState(*local, remote);
                             }));
                     }
                     mMtSession->setObjectBindingSummary(summary);
+                    mMtSession->setDoorsChanged(doorsChanged);
                     mtObjectBindingCell = cell;
                     mtNextObjectBinding = now + std::chrono::milliseconds(250);
                 }
