@@ -444,6 +444,15 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             pendingWorldReplay.insert_or_assign(packet->guid, replayFence);
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
     }
+    if (!joined && !authorityPresenceFresh(existing->second.value.cell, existing->second.received, now))
+    {
+        if (const auto journal = previewJournals.find(packet->guid); journal != previewJournals.end()) journal->second.received = {};
+        if (const auto dialogue = previewDialogues.find(packet->guid); dialogue != previewDialogues.end()) dialogue->second.received = {};
+        if (sharedWorld.release(packet->guid.g)) broadcastSharedWorld();
+        regionalWeather.releaseOwner(packet->guid.g, {}, [this](const auto& weather) { broadcastRegionWeather(weather); });
+        expireObjectAuthority(now);
+        expireNpcAuthority(now);
+    }
     const bool newVisit = joined || value.cell != existing->second.value.cell;
     previewPlayers.insert_or_assign(packet->guid, SnapshotEntry{value, now});
     if (newVisit)
@@ -610,6 +619,9 @@ void Networking::reconcileWorldAuthority(std::chrono::steady_clock::time_point n
     for (const auto& [guid, participant] : previewPlayers)
     {
         if (authorityParticipant(guid, now)) continue;
+        // A stale presence must not resurrect previously cached observations when it returns.
+        if (const auto journal = previewJournals.find(guid); journal != previewJournals.end()) journal->second.received = {};
+        if (const auto dialogue = previewDialogues.find(guid); dialogue != previewDialogues.end()) dialogue->second.received = {};
         if (sharedWorld.release(guid.g)) broadcastSharedWorld();
         regionalWeather.releaseOwner(guid.g, {}, [this](const auto& weather) { broadcastRegionWeather(weather); });
     }
