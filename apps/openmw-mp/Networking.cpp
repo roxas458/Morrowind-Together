@@ -594,6 +594,15 @@ void Networking::processWorldReplayAck(RakNet::Packet* packet)
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_WORLD_REPLAY_ACK_OK");
 }
 
+void Networking::reportAuthorityConflict(RakNet::RakNetGUID guid, const char* reason)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto previous = authorityConflictAt.find(guid);
+    if (previous != authorityConflictAt.end() && now - previous->second < std::chrono::seconds(2)) return;
+    authorityConflictAt.insert_or_assign(guid, now);
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_WORLD_AUTHORITY_DENIED %s", reason);
+}
+
 void Networking::reconcileWorldAuthority(std::chrono::steady_clock::time_point now)
 {
     // Do not elect a different owner merely because a peer is connected: it must
@@ -623,7 +632,11 @@ void Networking::processRegionWeather(RakNet::Packet* packet)
     if (!authorityParticipant(packet->guid, now)) return;
     const auto notify = [this](const auto& weather) { broadcastRegionWeather(weather); };
     regionalWeather.expire(now, notify);
-    regionalWeather.accept(packet->guid.g, value, participant->second.value.cell, now, notify);
+    const auto watermark = weatherSequences.find(packet->guid);
+    if (watermark != weatherSequences.end() && value.sequence <= watermark->second) return;
+    if (regionalWeather.accept(packet->guid.g, value, participant->second.value.cell, now, notify))
+        weatherSequences.insert_or_assign(packet->guid, value.sequence);
+    else reportAuthorityConflict(packet->guid, "regional-weather");
 }
 
 void Networking::sendCellProgress(RakNet::RakNetGUID target, const CellProgress& value)
@@ -669,7 +682,7 @@ void Networking::processGlobalProposal(RakNet::Packet* packet)
     if (!authorityParticipant(packet->guid, now)) return;
     if (sharedWorld.expire(now)) broadcastSharedWorld();
     const auto owner = sharedWorld.checkpoint.owner;
-    if (packet->guid.g != owner) return;
+    if (packet->guid.g != owner) { reportAuthorityConflict(packet->guid, "global-owner"); return; }
     const auto revision = sharedGlobals.checkpoint.revision;
     if (sharedGlobals.accept(packet->guid.g, owner, value, now) && sharedGlobals.checkpoint.revision != revision)
         broadcastGlobals();
@@ -690,11 +703,21 @@ void Networking::processWorldProposal(RakNet::Packet* packet)
     const auto now = std::chrono::steady_clock::now();
     if (!authorityParticipant(packet->guid, now)) return;
     if (sharedWorld.expire(now)) broadcastSharedWorld();
+    const auto watermark = worldSequences.find(packet->guid);
+    if (watermark != worldSequences.end() && value.sequence <= watermark->second) return;
     if (sharedWorld.checkpoint.revision && !sharedWorld.checkpoint.owner
-        && !recoveredClockCompatible(sharedWorld.checkpoint, value.values)) return;
+        && !recoveredClockCompatible(sharedWorld.checkpoint, value.values))
+    {
+        reportAuthorityConflict(packet->guid, "clock-checkpoint");
+        return;
+    }
     const auto revision = sharedWorld.checkpoint.revision;
-    if (sharedWorld.accept(packet->guid.g, value, now) && sharedWorld.checkpoint.revision != revision)
-        broadcastSharedWorld();
+    if (sharedWorld.accept(packet->guid.g, value, now))
+    {
+        worldSequences.insert_or_assign(packet->guid, value.sequence);
+        if (sharedWorld.checkpoint.revision != revision) broadcastSharedWorld();
+    }
+    else reportAuthorityConflict(packet->guid, "clock-proposal");
 }
 
 void Networking::processPreviewInventory(RakNet::Packet* packet)
@@ -880,7 +903,11 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     if (acquiring && recoveredCells.contains(value.cell))
     {
         const auto progress = cellProgress.cells.find(value.cell);
-        if (progress == cellProgress.cells.end() || !recoveredCellCompatible(progress->second, value)) return;
+        if (progress == cellProgress.cells.end() || !recoveredCellCompatible(progress->second, value))
+        {
+            reportAuthorityConflict(packet->guid, "restored-cell");
+            return;
+        }
     }
     RakNet::BitStream out;
     if (!writeObjectBatch(out, packet->guid, value)) return;
@@ -898,6 +925,9 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     std::erase_if(previewNpcs, [&](const auto& entry) { return entry.first.first == guid; });
     pendingWorldReplay.erase(guid);
     acknowledgedWorldReplay.erase(guid);
+    worldSequences.erase(guid);
+    weatherSequences.erase(guid);
+    authorityConflictAt.erase(guid);
     previewNpcSequences.erase(guid);
     std::erase_if(previewObjects, [&](const auto& entry) {
         if (entry.first.first != guid) return false;
