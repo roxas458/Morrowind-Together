@@ -6,6 +6,7 @@
 #include "mwmp/PlayerJournalCapture.hpp"
 #include "mwmp/QuestRewardCapture.hpp"
 #include "mwmp/WorldCapture.hpp"
+#include "mwmp/GlobalCapture.hpp"
 #include <components/openmw-mp/WorldTimeSync.hpp>
 #include "mwmp/DialogueCapture.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
@@ -1134,6 +1135,7 @@ void OMW::Engine::go()
     auto mtNextJournal = mtNextSnapshot;
     auto mtNextWorld = mtNextSnapshot;
     auto mtNextWeather = mtNextSnapshot;
+    auto mtNextGlobals = mtNextSnapshot;
     bool mtInventoryWarning = false;
     auto mtNextStatistics = mtNextSnapshot;
     auto mtNextNpc = mtNextSnapshot;
@@ -1197,7 +1199,7 @@ void OMW::Engine::go()
                 mtNextNpcBinding = mtPreviousNpcBinding = mtPreviousObjectBinding = mtNextObjectBinding = std::chrono::steady_clock::now();
                 mtObjectBindingCell = {};
                 mtLastPublishedCell = {};
-                mtNextSnapshot = mtNextInventory = mtNextJournal = mtNextWorld = mtNextWeather = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
+                mtNextSnapshot = mtNextInventory = mtNextJournal = mtNextWorld = mtNextWeather = mtNextGlobals = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
                 mtPreviousFrame = mtNextSnapshot;
                 mtInventoryWarning = mtStatisticsWarning = false;
                 mtWasConnected = connected;
@@ -1450,6 +1452,23 @@ void OMW::Engine::go()
                 {
                     if (const auto world = mwmp::captureWorld(*mWorld)) mMtSession->publishWorld(*world);
                     mtNextWorld = now + std::chrono::milliseconds(500);
+                }
+                if (haveLocal && !mMtRemoteValidation && now >= mtNextGlobals
+                    && !mWorld->getTimeManager()->isPaused())
+                {
+                    const auto& shared = mMtSession->sharedGlobals();
+                    const bool localWorldOwner = mMtSession->sharedWorld().owner
+                        && mMtSession->isLocalPlayer(mMtSession->sharedWorld().owner);
+                    const bool localGlobalsOwner = shared.owner && mMtSession->isLocalPlayer(shared.owner);
+                    bool compatible = true;
+                    if (shared.revision && (!localWorldOwner || !localGlobalsOwner))
+                        compatible = mwmp::applyGlobals(*mWorld, shared.values);
+                    if (localWorldOwner && compatible && (!shared.owner || localGlobalsOwner))
+                    {
+                        const auto values = mwmp::captureGlobals(*mWorld);
+                        if (values && !values->empty()) mMtSession->publishGlobals(*values);
+                    }
+                    mtNextGlobals = now + std::chrono::milliseconds(500);
                 }
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextJournal)
                 {
