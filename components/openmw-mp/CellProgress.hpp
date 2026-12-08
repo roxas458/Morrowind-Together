@@ -1,0 +1,88 @@
+#pragma once
+#include <components/openmw-mp/ObjectBinding.hpp>
+#include <limits>
+
+namespace mwmp
+{
+    // Bounded server-process memory. This is historical state, never a live object lease.
+    inline constexpr unsigned maxProgressCells = 256;
+    struct CellProgress
+    {
+        std::uint64_t revision = 0;
+        PlayerCell cell;
+        std::uint32_t visits = 0;
+        std::optional<ObjectBatch> archive;
+    };
+    using CellProgressMap = std::map<PlayerCell, CellProgress>;
+
+    inline bool validCellProgress(const CellProgress& v)
+    {
+        if (!v.revision || !validCell(v.cell) || v.cell.kind == CellKind::Unavailable
+            || (!v.visits && !v.archive)) return false;
+        if (!v.archive) return true;
+        const auto& batch = *v.archive;
+        if (batch.sequence != 1 || batch.cell != v.cell || !validObjectBatch(batch)) return false;
+        return std::all_of(batch.objects.begin(), batch.objects.end(), [](const auto& object) {
+            return object.contentFile >= 0 && !object.activationRevision;
+        });
+    }
+
+    struct CellProgressRegistry
+    {
+        CellProgressMap cells;
+
+        CellProgress* findOrCreate(const PlayerCell& cell)
+        {
+            if (!validCell(cell) || cell.kind == CellKind::Unavailable) return nullptr;
+            auto it = cells.find(cell);
+            if (it != cells.end()) return &it->second;
+            if (cells.size() >= maxProgressCells) return nullptr;
+            return &cells.emplace(cell, CellProgress{0, cell, 0, std::nullopt}).first->second;
+        }
+
+        const CellProgress* visit(const PlayerCell& cell)
+        {
+            auto* entry = findOrCreate(cell);
+            if (!entry || entry->revision == std::numeric_limits<std::uint64_t>::max()
+                || entry->visits == std::numeric_limits<std::uint32_t>::max()) return nullptr;
+            ++entry->visits;
+            ++entry->revision;
+            return entry;
+        }
+
+        const CellProgress* observe(const ObjectBatch& batch)
+        {
+            if (!validObjectBatch(batch)) return nullptr;
+            // Do not persist owner-scoped generated IDs or replayable activation counters.
+            std::map<ObjectKey, ObjectState> observed;
+            for (auto object : batch.objects)
+            {
+                if (object.contentFile < 0) continue;
+                object.activationRevision = 0;
+                observed.emplace(objectKey(object), std::move(object));
+            }
+            auto old = cells.find(batch.cell);
+            if (!batch.complete && old != cells.end() && old->second.archive)
+            {
+                // Incomplete observations do not imply absence. Keep the last known
+                // records for missing static IDs, including explicit count-zero tombstones.
+                for (const auto& value : old->second.archive->objects)
+                    observed.try_emplace(objectKey(value), value);
+            }
+            if (observed.size() > maxObjectStates || (!batch.complete && observed.empty())) return nullptr;
+            ObjectBatch archive{1, batch.cell, {}, batch.complete};
+            for (auto& [key, object] : observed) archive.objects.push_back(std::move(object));
+            if (!validObjectBatch(archive)) return nullptr;
+            if (old != cells.end() && old->second.archive)
+            {
+                const auto& previous = *old->second.archive;
+                if (previous.complete == archive.complete && previous.objects == archive.objects) return nullptr;
+            }
+            auto* entry = findOrCreate(batch.cell);
+            if (!entry || entry->revision == std::numeric_limits<std::uint64_t>::max()) return nullptr;
+            entry->archive = std::move(archive);
+            ++entry->revision;
+            return entry;
+        }
+    };
+}
