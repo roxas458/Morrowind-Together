@@ -169,7 +169,7 @@ namespace mwmp
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
         }
-        else if (command == "/mt dialogues")
+        else if (command == "/mt dialogues" || command == "/mt dialoguetopics")
         {
             unsigned active = 0;
             for (const auto& [owner, dialogue] : session.remoteDialogues())
@@ -181,7 +181,8 @@ namespace mwmp
                 print(name + " is talking to " + actor.baseId + " (ref "
                     + std::to_string(actor.contentFile) + ":" + std::to_string(actor.reference)
                     + ", cell " + actor.cell.id + (actor.cell.kind == CellKind::Exterior
-                    ? " [" + std::to_string(actor.cell.x) + "," + std::to_string(actor.cell.y) + "]" : "") + ")");
+                    ? " [" + std::to_string(actor.cell.x) + "," + std::to_string(actor.cell.y) + "]" : "") + ")"
+                    + " | Last topic: " + (actor.topicId.empty() ? std::string("(none)") : actor.topicId));
                 ++active;
             }
             if (!active) print("No active remote dialogue sessions.");
@@ -231,7 +232,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
