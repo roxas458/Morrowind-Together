@@ -514,7 +514,7 @@ void Networking::refreshQuestAuthority()
     }
     if (questAuthority.refresh(journals))
     {
-        worldStorageDirty = true;
+        worldStorageDirty |= questAuthority.storageChanged;
         for (const auto& [guid, entry] : previewPlayers) sendQuestAuthority(guid);
     }
 }
