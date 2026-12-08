@@ -5,7 +5,7 @@ namespace mwmp
 {
     static_assert(ID_MT_OBJECT_SNAPSHOT <= 255);
     constexpr unsigned maxObjectPacketBytes = 32768;
-    inline bool writeObjectBatch(RakNet::BitStream& out, RakNet::RakNetGUID guid, const ObjectBatch& batch)
+    inline bool writeObjectBatch(RakNet::BitStream& out, RakNet::RakNetGUID guid, const ObjectBatch& batch, unsigned packetLimit = maxObjectPacketBytes)
     {
         if (!validObjectBatch(batch)) return false;
         out.Write(static_cast<unsigned char>(ID_MT_OBJECT_SNAPSHOT));
@@ -40,7 +40,7 @@ namespace mwmp
                 }
             }
         }
-        return out.GetNumberOfBytesUsed() <= maxObjectPacketBytes;
+        return out.GetNumberOfBytesUsed() <= packetLimit;
     }
     inline bool readObjectBatch(RakNet::BitStream& in, ObjectBatch& result)
     {
