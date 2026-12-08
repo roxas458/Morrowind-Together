@@ -7,8 +7,9 @@
 
 namespace mwmp
 {
-    // Determine the next distinct defined index, refusing ambiguous or special INFO records.
-    inline std::optional<JournalRecord> nativeNextQuestStage(const std::string& quest, std::int32_t current)
+    // Determine the next distinct defined index, refusing ambiguous or inappropriate INFO records.
+    inline std::optional<JournalRecord> nativeNextQuestStage(const std::string& quest, std::int32_t current,
+        QuestTransition transition = QuestTransition::Advance)
     {
         if (!validJournalId(quest) || current <= 0) return std::nullopt;
         const auto store = MWBase::Environment::get().getESMStore();
@@ -23,7 +24,8 @@ namespace mwmp
             if (!next || index < next->mData.mJournalIndex) { next = &info; ties = 1; }
             else if (index == next->mData.mJournalIndex) ++ties;
         }
-        if (!next || ties != 1 || next->mQuestStatus != ESM::DialInfo::QS_None
+        const auto expected = transition == QuestTransition::Complete ? ESM::DialInfo::QS_Finished : ESM::DialInfo::QS_None;
+        if (!next || ties != 1 || next->mQuestStatus != expected
             || !next->mResultScript.empty() || !next->mSelects.empty()
             || !next->mId.is<ESM::StringRefId>() || next->mResponse.empty()) return std::nullopt;
         const auto info = canonicalInventoryId(next->mId.getRefIdString());
@@ -32,30 +34,32 @@ namespace mwmp
     }
 
     inline std::optional<JournalRecord> prepareNativeQuestStage(const MWBase::Journal& journal,
-        const JournalValues& local, const JournalValues& remote, const std::string& id)
+        const JournalValues& local, const JournalValues& remote, const std::string& id,
+        QuestTransition transition = QuestTransition::Advance)
     {
         const auto nativeId = ESM::RefId::stringRefId(id);
         const auto quest = journal.getQuests().find(nativeId);
         if (quest == journal.getQuests().end() || quest->second.isFinished()) return std::nullopt;
-        const auto next = nativeNextQuestStage(id, quest->second.getIndex());
+        const auto next = nativeNextQuestStage(id, quest->second.getIndex(), transition);
         if (!next || bindJournalRecord(*next, nativeJournalIndex) != JournalMatch::Known) return std::nullopt;
         // Internal quest records can include entries absent from the visible journal.
         const auto info = ESM::RefId::stringRefId(next->info);
         for (const auto& entry : quest->second)
             if (entry.mInfoId == info) return std::nullopt;
-        return planQuestStage(local, remote, id, *next);
+        return planQuestStage(local, remote, id, *next, transition);
     }
 
     enum class QuestStageApply { Applied, Refused, Failed };
     inline QuestStageApply applyNativeQuestStage(MWBase::Journal& journal, const JournalValues& remote,
-        const std::string& id, std::int32_t expectedCurrent, std::int32_t expectedNext)
+        const std::string& id, std::int32_t expectedCurrent, std::int32_t expectedNext,
+        QuestTransition transition = QuestTransition::Advance)
     {
         if (MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_Running)
             return QuestStageApply::Refused;
         const auto local = captureJournal(journal);
         const auto from = local.quests.find(id);
         if (from == local.quests.end() || from->second.index != expectedCurrent) return QuestStageApply::Refused;
-        const auto next = prepareNativeQuestStage(journal, local, remote, id);
+        const auto next = prepareNativeQuestStage(journal, local, remote, id, transition);
         if (!next || next->index != expectedNext) return QuestStageApply::Refused;
         const auto nativeId = ESM::RefId::stringRefId(id);
         try
@@ -64,7 +68,8 @@ namespace mwmp
             // No remote script, reward, item transfer or dialogue result is executed by this code.
             journal.addEntry(nativeId, next->index, MWWorld::Ptr{});
             const auto* quest = journal.getQuestOrNull(nativeId);
-            if (quest && quest->getIndex() == next->index && !quest->isFinished()) return QuestStageApply::Applied;
+            if (quest && quest->getIndex() == next->index
+                && quest->isFinished() == (transition == QuestTransition::Complete)) return QuestStageApply::Applied;
         }
         catch (const std::exception&) { return QuestStageApply::Failed; }
         return QuestStageApply::Failed;

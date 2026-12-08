@@ -1665,8 +1665,41 @@ namespace
         return !planQuestStage(invalid, remote, id, next);
     }
 
+    bool questCompletionTest()
+    {
+        using namespace mwmp;
+        const std::string id = "mt-completion-fixture";
+        JournalValues local, remote;
+        local.quests.emplace(id, QuestProgress{20, false});
+        local.history = {{id, "start", 10}, {id, "middle", 20}};
+        remote = local;
+        const JournalRecord final{id, "final", 30};
+        remote.quests.at(id) = {30, true};
+        remote.history.push_back(final);
+        const auto plan = [&](const JournalValues& a, const JournalValues& b) {
+            return planQuestStage(a, b, id, final, QuestTransition::Complete);
+        };
+        if (plan(local, remote) != final || planQuestStage(local, remote, id, final)) return false;
+        auto invalid = remote; invalid.quests.at(id).finished = false;
+        if (plan(local, invalid)) return false;
+        invalid = remote; invalid.history.pop_back();
+        if (plan(local, invalid)) return false;
+        invalid = remote; invalid.history.front().info = "alternate-start";
+        if (plan(local, invalid)) return false;
+        invalid = remote; invalid.historyComplete = false;
+        if (plan(local, invalid)) return false;
+        invalid = remote; invalid.quests.at(id).index = 40;
+        if (plan(local, invalid)) return false;
+        invalid = local; invalid.quests.at(id).finished = true;
+        if (plan(invalid, remote) || plan(remote, remote)) return false;
+        invalid = local; invalid.historyComplete = false;
+        return !plan(invalid, remote);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!questCompletionTest()) return 68;
+        std::cout << "MT_QUEST_COMPLETION_PLAN_OK" << std::endl;
         if (!questStageTest()) return 67;
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
