@@ -136,7 +136,7 @@ namespace mwmp
                 const auto person = session.roster().find(owner);
                 if (person == session.roster().end() || person->second.slot != slot) continue;
                 if (snapshot.revision != revision) { print("Remote journal changed; refresh the proposal list."); return true; }
-                const auto* journal = MWBase::Environment::get().getJournal();
+                const auto journal = MWBase::Environment::get().getJournal();
                 const auto next = prepareNativeQuestStage(*journal, captureJournal(*journal), snapshot.values, id, transition);
                 if (!next || next->index != to || !session.authorizesQuestStage(owner, snapshot, *next, finishing))
                 { print("Server authority unavailable, stale or conflicted; refresh the proposal list."); return true; }
