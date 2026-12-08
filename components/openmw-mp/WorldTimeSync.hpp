@@ -31,7 +31,7 @@ namespace mwmp
         if (gap > maxWorldClockGap) return {localAdvance, WorldTimeMode::Incompatible};
 
         const double base = follower ? seconds * static_cast<double>(shared.values.timeScale) / 3600.0 : localAdvance;
-        const double correction = gap > worldClockTolerance ? seconds * worldCatchupRate : 0.0;
+        const double correction = seconds * std::min(worldCatchupRate, gap);
         // An owner or a candidate may progress normally beyond a frozen checkpoint.
         if (!follower) return {std::max(localAdvance, std::min(gap, base + correction)),
             gap > worldClockTolerance ? WorldTimeMode::CatchUp : WorldTimeMode::Local};
