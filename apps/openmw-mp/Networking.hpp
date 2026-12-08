@@ -11,6 +11,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
+#include <components/openmw-mp/Packets/Player/QuestAuthority.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
@@ -89,6 +90,9 @@ namespace  mwmp
         void removePreviewSnapshot(RakNet::RakNetGUID guid);
         void processPreviewInventory(RakNet::Packet* packet);
         void processPreviewJournal(RakNet::Packet* packet);
+        void refreshQuestAuthority();
+        void sendQuestAuthority(RakNet::RakNetGUID target);
+        QuestAuthorityRegistry questAuthority;
         void processDialogueSession(RakNet::Packet* packet);
         void processPreviewStatistics(RakNet::Packet* packet);
         void processPreviewChat(RakNet::Packet* packet);
