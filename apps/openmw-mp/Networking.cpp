@@ -402,6 +402,7 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         }
         sendQuestAuthority(packet->guid);
         sendSharedWorld(packet->guid);
+        sendGlobals(packet->guid);
         for (const auto& [id, weather] : regionalWeather.states) sendRegionWeather(packet->guid, weather);
         for (const auto& [guid, entry] : previewInventories)
         {
@@ -539,6 +540,7 @@ void Networking::sendSharedWorld(RakNet::RakNetGUID target)
 void Networking::broadcastSharedWorld()
 {
     for (const auto& [guid, entry] : previewPlayers) sendSharedWorld(guid);
+    if (sharedGlobals.reconcileOwner(sharedWorld.checkpoint.owner)) broadcastGlobals();
 }
 
 void Networking::sendRegionWeather(RakNet::RakNetGUID target, const RegionWeatherState& value)
@@ -567,6 +569,39 @@ void Networking::processRegionWeather(RakNet::Packet* packet)
     const auto notify = [this](const auto& weather) { broadcastRegionWeather(weather); };
     regionalWeather.expire(now, notify);
     regionalWeather.accept(packet->guid.g, value, participant->second.value.cell, now, notify);
+}
+
+void Networking::sendGlobals(RakNet::RakNetGUID target)
+{
+    RakNet::BitStream out;
+    if (writeGlobals(out, peer->GetMyGUID(), sharedGlobals.checkpoint))
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
+}
+
+void Networking::broadcastGlobals()
+{
+    for (const auto& [guid, entry] : previewPlayers) sendGlobals(guid);
+}
+
+void Networking::processGlobalProposal(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    const auto participant = previewPlayers.find(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || participant->second.value.cell.kind == CellKind::Unavailable || packet->length > maxGlobalPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{}; RakNet::RakNetGUID claimed; GlobalProposal value;
+    if (!input.Read(id) || id != ID_MT_GLOBAL_PROPOSAL || !input.Read(claimed)
+        || claimed != packet->guid || !readGlobals(input, value)) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (sharedWorld.expire(now)) broadcastSharedWorld();
+    const auto owner = sharedWorld.checkpoint.owner;
+    if (packet->guid.g != owner) return;
+    const auto revision = sharedGlobals.checkpoint.revision;
+    if (sharedGlobals.accept(packet->guid.g, owner, value, now) && sharedGlobals.checkpoint.revision != revision)
+        broadcastGlobals();
+    else if (value.baseRevision != sharedGlobals.checkpoint.revision)
+        sendGlobals(packet->guid);
 }
 
 void Networking::processWorldProposal(RakNet::Packet* packet)
@@ -811,6 +846,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processDialogueSession(packet);
     else if (packet->data[0] == ID_MT_REGION_WEATHER_PROPOSAL)
         processRegionWeather(packet);
+    else if (packet->data[0] == ID_MT_GLOBAL_PROPOSAL)
+        processGlobalProposal(packet);
     else if (packet->data[0] == ID_MT_WORLD_PROPOSAL)
         processWorldProposal(packet);
     else if (packet->data[0] == ID_MT_PLAYER_JOURNAL)
@@ -826,7 +863,7 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE
-        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE || packet->data[0] == ID_MT_REGION_WEATHER_STATE)
+        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE || packet->data[0] == ID_MT_REGION_WEATHER_STATE || packet->data[0] == ID_MT_GLOBAL_STATE)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
     {
