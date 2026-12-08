@@ -1718,6 +1718,47 @@ namespace
         return !ledger.record(overflow) && ledger.entries.size() == maxRewardObservations;
     }
 
+    bool questAuthorityTest()
+    {
+        using namespace mwmp;
+        QuestAuthorityRegistry registry;
+        PlayerJournal a{1, {}}, b{1, {}};
+        const std::string id = "quest";
+        a.values.quests.emplace(id, QuestProgress{10, false});
+        a.values.history.push_back({id, "info-10", 10});
+        b.values = a.values;
+        std::map<RemotePlayerId, const PlayerJournal*> reports{{1, &a}};
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).owner != 1) return false;
+        reports.emplace(2, &b);
+        if (registry.refresh(reports)) return false;
+        ++a.revision; a.values.quests.at(id) = {20, true};
+        a.values.history.push_back({id, "info-20", 20});
+        a.values.rewards.push_back({a.values.history.back(), {{"gold_001", 100}}});
+        if (!registry.refresh(reports)) return false;
+        const auto active = registry.snapshot.entries.at(id);
+        if (!authorityMatches(active, 1, a, a.values.history.back(), true) || !active.rewardObserved
+            || authorityMatches(active, 2, a, a.values.history.back(), true)) return false;
+        auto stale = a; ++stale.revision;
+        if (authorityMatches(active, 1, stale, a.values.history.back(), true)) return false;
+        RakNet::BitStream packet;
+        if (!writeQuestAuthority(packet, RakNet::RakNetGUID{}, registry.snapshot)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; QuestAuthoritySnapshot decoded;
+        if (!packet.Read(type) || type != ID_MT_QUEST_AUTHORITY || !packet.Read(guid)
+            || !readQuestAuthority(packet, decoded) || decoded.revision != registry.snapshot.revision
+            || decoded.entries != registry.snapshot.entries) return false;
+        ++b.revision; b.values.quests.at(id) = {20, true}; b.values.history.push_back({id, "different-info", 20});
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Conflict
+            || authorityMatches(registry.snapshot.entries.at(id), 1, a, a.values.history.back(), true)) return false;
+        reports.erase(1);
+        if (registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Conflict) return false;
+        ++b.revision; b.values = a.values;
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).owner != 2
+            || !authorityMatches(registry.snapshot.entries.at(id), 2, b, b.values.history.back(), true)) return false;
+        reports.clear();
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Frozen) return false;
+        return !registry.snapshot.entries.at(id).rewardObserved && validQuestAuthority(registry.snapshot);
+    }
+
     bool journalCodecTest()
     {
         using namespace mwmp;
@@ -1880,6 +1921,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!questAuthorityTest()) return 65;
+        std::cout << "MT_QUEST_AUTHORITY_PLAN_OK" << std::endl;
         if (!questRewardTest()) return 65;
         std::cout << "MT_QUEST_REWARD_PLAN_OK" << std::endl;
         if (!journalCodecTest()) return 65;
@@ -1989,6 +2032,7 @@ namespace
         bool inventoryInitial = false, inventoryChanged = false;
         bool inventoryRemoved = false, inventoryAck = false;
         bool journalInitial = false, journalChanged = false, journalFinal = false, journalAck = false;
+        bool authoritySeen = false;
         bool dialogueOpened = false, dialogueTopicSeen = false, dialogueTopicChanged = false, dialogueClosed = false, dialogueAck = false;
         bool dialogueChoiceOffered = false, dialogueChoiceSelected = false, dialogueChoiceAck = false;
         auto inventoryStarted = deadline;
@@ -2294,6 +2338,14 @@ namespace
                 journalInitial |= journal.values == journalFixture(!first, 0);
                 journalChanged |= journalInitial && journal.values == journalFixture(!first, 1);
                 journalFinal |= journalChanged && journal.values == journalFixture(!first, 2);
+                const auto expected = journalFixture(!first, 2);
+                if (journal.values == expected && !expected.history.empty())
+                {
+                    const auto& stage = expected.history.back();
+                    const auto authority = session.questAuthority().entries.find(stage.quest);
+                    authoritySeen |= authority != session.questAuthority().entries.end() && authority->second.rewardObserved
+                        && session.authorizesQuestStage(guid, journal, stage, true);
+                }
             }
             journalAck |= session.acknowledgedJournal().values == journalFixture(first, 2);
             const auto& accepted = session.acknowledgedInventory();
@@ -2302,7 +2354,7 @@ namespace
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -2323,12 +2375,13 @@ namespace
                 std::cout << "MT_DIALOGUE_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_JOURNAL_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_QUEST_REWARD_ROUNDTRIP_OK B" << std::endl;
+                std::cout << "MT_QUEST_AUTHORITY_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
             if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
                 std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
@@ -2350,6 +2403,7 @@ namespace
                 std::cout << "MT_DIALOGUE_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_JOURNAL_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_QUEST_REWARD_ROUNDTRIP_OK A" << std::endl;
+                std::cout << "MT_QUEST_AUTHORITY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
                 session.disconnect();
