@@ -1,0 +1,131 @@
+#pragma once
+#include <components/openmw-mp/PlayerJournal.hpp>
+#include <components/openmw-mp/PlayerSnapshot.hpp>
+#include <algorithm>
+#include <optional>
+
+namespace mwmp
+{
+    inline constexpr unsigned maxAuthorityQuests = 128;
+    enum class QuestAuthorityStatus : std::uint8_t { Frozen, Active, Conflict };
+    struct QuestAuthorityEntry
+    {
+        RemotePlayerId owner = 0;
+        std::uint32_t journalRevision = 0;
+        JournalRecord stage;
+        bool finished = false;
+        QuestAuthorityStatus status = QuestAuthorityStatus::Frozen;
+        bool rewardObserved = false;
+        bool operator==(const QuestAuthorityEntry&) const = default;
+    };
+    using QuestAuthorities = std::map<std::string, QuestAuthorityEntry>;
+    struct QuestAuthoritySnapshot
+    {
+        std::uint64_t revision = 0;
+        QuestAuthorities entries;
+    };
+    inline bool validQuestAuthority(const QuestAuthoritySnapshot& snapshot)
+    {
+        if (!snapshot.revision || snapshot.entries.size() > maxAuthorityQuests) return false;
+        for (const auto& [id, e] : snapshot.entries)
+            if (id != e.stage.quest || !validJournalId(id) || !validJournalId(e.stage.info) || e.stage.index <= 0
+                || static_cast<unsigned>(e.status) > 2
+                || (e.status == QuestAuthorityStatus::Active ? (!e.owner || !e.journalRevision)
+                    : (e.journalRevision || e.rewardObserved))) return false;
+        return true;
+    }
+    struct AuthorityPath
+    {
+        std::vector<JournalRecord> history;
+        bool finished = false;
+    };
+    inline std::optional<AuthorityPath> questAuthorityPath(const JournalValues& values, const std::string& id)
+    {
+        if (!values.historyComplete) return std::nullopt;
+        const auto quest = values.quests.find(id);
+        if (quest == values.quests.end()) return std::nullopt;
+        AuthorityPath path;
+        for (const auto& record : values.history)
+        {
+            if (record.quest != id) continue;
+            if (record.index <= 0 || (!path.history.empty() && record.index <= path.history.back().index)) return std::nullopt;
+            path.history.push_back(record);
+        }
+        if (path.history.empty() || path.history.back().index != quest->second.index) return std::nullopt;
+        path.finished = quest->second.finished;
+        return path;
+    }
+    inline bool authorityPrefix(const AuthorityPath& a, const AuthorityPath& b)
+    {
+        if (a.history.size() > b.history.size() || !std::equal(a.history.begin(), a.history.end(), b.history.begin())) return false;
+        if (a.history.size() == b.history.size()) return a.finished == b.finished;
+        return !a.finished;
+    }
+    inline bool authorityMatches(const QuestAuthorityEntry& entry, RemotePlayerId owner,
+        const PlayerJournal& journal, const JournalRecord& next, bool finished)
+    {
+        if (entry.status != QuestAuthorityStatus::Active || entry.owner != owner
+            || entry.journalRevision != journal.revision || entry.stage != next || entry.finished != finished) return false;
+        const auto path = questAuthorityPath(journal.values, next.quest);
+        return path && path->history.back() == next && path->finished == finished;
+    }
+    // Server process lifetime only: no rollback or arbitrary owner change on disconnect.
+    struct QuestAuthorityRegistry
+    {
+        struct Track { RemotePlayerId owner; AuthorityPath committed; };
+        std::map<std::string, Track> tracks;
+        QuestAuthoritySnapshot snapshot{1, {}};
+        bool refresh(const std::map<RemotePlayerId, const PlayerJournal*>& journals)
+        {
+            using Reports = std::map<RemotePlayerId, AuthorityPath>;
+            std::map<std::string, Reports> reports;
+            for (const auto& [owner, journal] : journals)
+                if (owner && journal && validJournal(*journal))
+                    for (const auto& [id, state] : journal->values.quests)
+                        if (auto path = questAuthorityPath(journal->values, id))
+                            reports[id].emplace(owner, std::move(*path));
+            for (const auto& [id, candidates] : reports)
+            {
+                if (tracks.contains(id) || tracks.size() >= maxAuthorityQuests) continue;
+                tracks.emplace(id, Track{candidates.begin()->first, candidates.begin()->second});
+            }
+            QuestAuthorities next;
+            for (auto& [id, track] : tracks)
+            {
+                const auto& candidates = reports[id];
+                auto source = candidates.find(track.owner);
+                // Only an exact matching path may replace a departed owner.
+                if (!journals.contains(track.owner))
+                    for (auto it = candidates.begin(); it != candidates.end(); ++it)
+                        if (authorityPrefix(track.committed, it->second) && authorityPrefix(it->second, track.committed))
+                        { track.owner = it->first; source = it; break; }
+                bool conflict = false;
+                for (const auto& [owner, path] : candidates)
+                    if (!authorityPrefix(path, track.committed) && !authorityPrefix(track.committed, path)) conflict = true;
+                if (source != candidates.end() && !authorityPrefix(track.committed, source->second))
+                    conflict = true; // reject owner rollback as well as a changed branch
+                if (!conflict && source != candidates.end())
+                {
+                    for (const auto& [owner, path] : candidates)
+                        if (!authorityPrefix(path, source->second) && !authorityPrefix(source->second, path)) conflict = true;
+                    if (!conflict) track.committed = source->second;
+                }
+                QuestAuthorityEntry entry;
+                entry.owner = track.owner; entry.stage = track.committed.history.back(); entry.finished = track.committed.finished;
+                entry.status = conflict ? QuestAuthorityStatus::Conflict : QuestAuthorityStatus::Frozen;
+                if (!conflict && source != candidates.end())
+                {
+                    const auto& journal = *journals.at(track.owner);
+                    entry.status = QuestAuthorityStatus::Active;
+                    entry.journalRevision = journal.revision;
+                    entry.rewardObserved = std::any_of(journal.values.rewards.begin(), journal.values.rewards.end(),
+                        [&](const auto& reward) { return reward.stage == entry.stage; });
+                }
+                next.emplace(id, std::move(entry));
+            }
+            if (next == snapshot.entries) return false;
+            snapshot.entries = std::move(next); ++snapshot.revision;
+            return true;
+        }
+    };
+}
