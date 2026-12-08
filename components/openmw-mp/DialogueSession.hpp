@@ -5,6 +5,23 @@
 
 namespace mwmp
 {
+    inline constexpr unsigned maxDialogueChoices = 32;
+    struct DialogueChoiceState
+    {
+        bool awaiting = false;
+        bool complete = true;
+        std::vector<std::int32_t> offered;
+        std::uint32_t selection = 0;
+        std::int32_t selected = 0;
+        bool operator==(const DialogueChoiceState&) const = default;
+    };
+    inline bool validDialogueChoices(const DialogueChoiceState& c)
+    {
+        if ((!c.selection && c.selected != 0) || c.offered.size() > maxDialogueChoices) return false;
+        if (!c.awaiting && (!c.offered.empty() || !c.complete)) return false;
+        if (!c.complete && c.offered.size() != maxDialogueChoices) return false;
+        return std::set<std::int32_t>(c.offered.begin(), c.offered.end()).size() == c.offered.size();
+    }
     struct DialogueValues
     {
         bool active = false;
@@ -14,6 +31,7 @@ namespace mwmp
         std::string baseId;
         // Last observed topic of this conversation, not a remote script command.
         std::string topicId;
+        DialogueChoiceState choices;
         bool operator==(const DialogueValues&) const = default;
     };
     struct DialogueSession
@@ -32,6 +50,6 @@ namespace mwmp
         if (!d.active) return d == DialogueValues{};
         return validCell(d.cell) && d.cell.kind != CellKind::Unavailable
             && d.contentFile >= 0 && d.contentFile < 1000 && d.reference && validJournalId(d.baseId)
-            && (d.topicId.empty() || validJournalId(d.topicId));
+            && (d.topicId.empty() || validJournalId(d.topicId)) && validDialogueChoices(d.choices);
     }
 }
