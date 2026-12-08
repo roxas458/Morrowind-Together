@@ -1925,6 +1925,52 @@ namespace
             {"mt_shared_float", {'f', 0.25 + 0.5 * stage}}};
     }
 
+    bool cellProgressTest()
+    {
+        using namespace mwmp;
+        CellProgressRegistry registry;
+        const auto cell = PlayerCell::interior("mt-progress");
+        const auto neighbor = PlayerCell::exterior("sys::default", 1, 2);
+        if (registry.visit({}) || !registry.visit(cell) || !registry.visit(cell)
+            || registry.cells.at(cell).visits != 2 || registry.cells.at(cell).revision != 2) return false;
+        ObjectState door{0, 77, "fixture-door", ObjectKind::Door};
+        ObjectState item{0, 88, "fixture-item", ObjectKind::GroundItem};
+        ObjectState activation{0, 99, "fixture-switch", ObjectKind::Activator};
+        activation.activationRevision = 3;
+        ObjectState generated{-1, 100, "fixture-drop", ObjectKind::GroundItem};
+        ObjectBatch full{1, cell, {door, item, activation, generated}, true};
+        if (!registry.observe(full) || registry.observe(full)) return false;
+        const auto& initial = registry.cells.at(cell);
+        if (!initial.archive || initial.archive->objects.size() != 3 || !initial.archive->complete
+            || initial.archive->objects.back().activationRevision) return false;
+        item.count = 0;
+        ObjectBatch partial{2, cell, {item}, false};
+        if (!registry.observe(partial) || registry.observe(partial)
+            || registry.observe({3, cell, {}, false})) return false;
+        const auto& retained = registry.cells.at(cell);
+        if (retained.archive->complete || retained.archive->objects.size() != 3
+            || retained.archive->objects[1].count != 0 || retained.visits != 2) return false;
+        auto invalid = item; invalid.baseId = "different-item";
+        if (registry.observe({4, cell, {invalid}, false})) return false;
+        if (!registry.visit(neighbor) || registry.cells.at(cell).archive->objects.size() != 3) return false;
+        RakNet::BitStream packet;
+        const RakNet::RakNetGUID server{};
+        unsigned char type{}; RakNet::RakNetGUID guid; CellProgress decoded;
+        if (!writeCellProgress(packet, server, retained) || !packet.Read(type) || type != ID_MT_CELL_PROGRESS
+            || !packet.Read(guid) || !readCellProgress(packet, guid, decoded)
+            || decoded.cell != cell || decoded.revision != retained.revision || decoded.visits != 2
+            || !decoded.archive || decoded.archive->objects != retained.archive->objects) return false;
+        RakNet::BitStream trailing;
+        if (!writeCellProgress(trailing, server, retained)) return false;
+        trailing.Write(static_cast<unsigned char>(0));
+        if (!trailing.Read(type) || !trailing.Read(guid) || readCellProgress(trailing, guid, decoded)) return false;
+        if (!registry.observe({5, cell, {door}, true}) || registry.cells.at(cell).archive->objects.size() != 1) return false;
+        CellProgressRegistry bounded;
+        for (unsigned i = 0; i < maxProgressCells; ++i)
+            if (!bounded.visit(PlayerCell::interior("cell-" + std::to_string(i)))) return false;
+        return !bounded.visit(PlayerCell::interior("overflow")) && bounded.cells.size() == maxProgressCells;
+    }
+
     bool globalSyncTest()
     {
         using namespace mwmp;
@@ -2279,6 +2325,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!cellProgressTest()) return 65;
+        std::cout << "MT_CELL_PROGRESS_PLAN_OK" << std::endl;
         if (!globalSyncTest()) return 65;
         std::cout << "MT_GLOBAL_SYNC_PLAN_OK" << std::endl;
         if (!regionalWeatherTest()) return 65;
@@ -2404,6 +2452,7 @@ namespace
         bool worldSeen = false;
         bool regionWeatherSeen = false;
         bool globalSyncSeen = false;
+        bool cellProgressSeen = false;
         bool dialogueOpened = false, dialogueTopicSeen = false, dialogueTopicChanged = false, dialogueClosed = false, dialogueAck = false;
         bool dialogueChoiceOffered = false, dialogueChoiceSelected = false, dialogueChoiceAck = false;
         auto inventoryStarted = deadline;
@@ -2732,6 +2781,19 @@ namespace
             regionWeatherSeen |= weatherA != weather.end() && weatherB != weather.end()
                 && weatherA->second.target == 4 && weatherB->second.target == 6;
             globalSyncSeen |= session.sharedGlobals().revision && session.sharedGlobals().values == globalFixture(2);
+            const auto& progress = session.cellProgress();
+            const auto historical = progress.find(mwmp::PlayerCell::interior("MT-probe-cell"));
+            if (historical != progress.end() && historical->second.visits >= 4 && historical->second.archive
+                && progress.contains(mwmp::PlayerCell::exterior("sys::default", -2, 5))
+                && progress.contains(mwmp::PlayerCell::exterior("sys::default", 3, 5)))
+            {
+                const auto& objects = historical->second.archive->objects;
+                cellProgressSeen |= objects.size() == 4 && std::all_of(objects.begin(), objects.end(), [](const auto& value) {
+                    return value.contentFile >= 0 && !value.activationRevision;
+                }) && std::any_of(objects.begin(), objects.end(), [](const auto& value) {
+                    return value.reference == 99 && value.count == 0;
+                });
+            }
             const auto& sharedWorld = session.sharedWorld();
             worldSeen |= sharedWorld.revision && sharedWorld.owner && sharedWorld.values == mwmp::WorldValues{13, 6.f, 30.f, 1, 2, 0.25f};
             journalAck |= session.acknowledgedJournal().values == journalFixture(first, 2);
@@ -2741,7 +2803,7 @@ namespace
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && globalSyncSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && globalSyncSeen && cellProgressSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -2766,12 +2828,13 @@ namespace
                 std::cout << "MT_WORLD_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_REGION_WEATHER_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_GLOBAL_SYNC_ROUNDTRIP_OK B" << std::endl;
+                std::cout << "MT_CELL_PROGRESS_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
             if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && globalSyncSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && globalSyncSeen && cellProgressSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
                 std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
@@ -2797,6 +2860,7 @@ namespace
                 std::cout << "MT_WORLD_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_REGION_WEATHER_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_GLOBAL_SYNC_ROUNDTRIP_OK A" << std::endl;
+                std::cout << "MT_CELL_PROGRESS_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
                 session.disconnect();
