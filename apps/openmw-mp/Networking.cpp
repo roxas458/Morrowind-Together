@@ -437,9 +437,11 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         }
         RakNet::BitStream fence;
         const WorldReplay replayFence{worldRecovered, sharedWorld.checkpoint.revision, sharedGlobals.checkpoint.revision,
-            static_cast<std::uint16_t>(regionalWeather.states.size()), static_cast<std::uint16_t>(cellProgress.cells.size())};
-        if (writeWorldReplay(fence, peer->GetMyGUID(), replayFence))
-            peer->Send(&fence, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+            static_cast<std::uint16_t>(regionalWeather.states.size()), static_cast<std::uint16_t>(cellProgress.cells.size()),
+            questAuthority.snapshot.revision};
+        if (writeWorldReplay(fence, peer->GetMyGUID(), replayFence)
+            && peer->Send(&fence, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false))
+            pendingWorldReplay.insert_or_assign(packet->guid, replayFence);
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
     }
     const bool newVisit = joined || value.cell != existing->second.value.cell;
@@ -506,7 +508,7 @@ void Networking::refreshQuestAuthority()
     for (const auto& [guid, participant] : previewPlayers)
     {
         const auto entry = previewJournals.find(guid);
-        const bool available = participant.value.cell.kind != CellKind::Unavailable && entry != previewJournals.end()
+        const bool available = authorityParticipant(guid, now) && entry != previewJournals.end()
             && journalFresh(entry->second.received, now);
         journals.emplace(guid.g, available ? &entry->second.value : nullptr);
     }
@@ -528,6 +530,7 @@ void Networking::processPreviewJournal(RakNet::Packet* packet)
     if (!input.Read(id) || id != ID_MT_PLAYER_JOURNAL || !input.Read(claimed)
         || claimed != packet->guid || !readJournal(input, value)) return;
     const auto now = std::chrono::steady_clock::now();
+    if (!authorityParticipant(packet->guid, now)) return;
     const auto old = previewJournals.find(packet->guid);
     if (old != previewJournals.end() && (!journalRevisionAcceptable(old->second.value, value)
         || now - old->second.received < std::chrono::milliseconds(400))) return;
@@ -569,6 +572,43 @@ void Networking::broadcastRegionWeather(const RegionWeatherState& value)
     for (const auto& [guid, entry] : previewPlayers) sendRegionWeather(guid, value);
 }
 
+bool Networking::authorityParticipant(RakNet::RakNetGUID guid, std::chrono::steady_clock::time_point now) const
+{
+    const auto participant = previewPlayers.find(guid);
+    return acknowledgedWorldReplay.contains(guid) && participant != previewPlayers.end()
+        && authorityPresenceFresh(participant->second.value.cell, participant->second.received, now);
+}
+
+void Networking::processWorldReplayAck(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    const auto expected = pendingWorldReplay.find(packet->guid);
+    if (!player || !player->isHandshaked() || !previewPlayers.contains(packet->guid)
+        || expected == pendingWorldReplay.end() || packet->length > maxWorldReplayPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{}; RakNet::RakNetGUID claimed; WorldReplay ack;
+    if (!input.Read(id) || id != ID_MT_WORLD_REPLAY_ACK || !input.Read(claimed)
+        || claimed != packet->guid || !readWorldReplay(input, ack) || ack != expected->second) return;
+    acknowledgedWorldReplay.insert(packet->guid);
+    pendingWorldReplay.erase(expected);
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_WORLD_REPLAY_ACK_OK");
+}
+
+void Networking::reconcileWorldAuthority(std::chrono::steady_clock::time_point now)
+{
+    // Do not elect a different owner merely because a peer is connected: it must
+    // submit a compatible proposal after its own replay acknowledgement.
+    for (const auto& [guid, participant] : previewPlayers)
+    {
+        if (authorityParticipant(guid, now)) continue;
+        if (sharedWorld.release(guid.g)) broadcastSharedWorld();
+        regionalWeather.releaseOwner(guid.g, {}, [this](const auto& weather) { broadcastRegionWeather(weather); });
+    }
+    expireNpcAuthority(now);
+    expireObjectAuthority(now);
+    refreshQuestAuthority();
+}
+
 void Networking::processRegionWeather(RakNet::Packet* packet)
 {
     auto* player = Players::getPlayer(packet->guid);
@@ -580,6 +620,7 @@ void Networking::processRegionWeather(RakNet::Packet* packet)
     if (!input.Read(id) || id != ID_MT_REGION_WEATHER_PROPOSAL || !input.Read(claimed)
         || claimed != packet->guid || !readRegionWeather(input, value)) return;
     const auto now = std::chrono::steady_clock::now();
+    if (!authorityParticipant(packet->guid, now)) return;
     const auto notify = [this](const auto& weather) { broadcastRegionWeather(weather); };
     regionalWeather.expire(now, notify);
     regionalWeather.accept(packet->guid.g, value, participant->second.value.cell, now, notify);
@@ -625,6 +666,7 @@ void Networking::processGlobalProposal(RakNet::Packet* packet)
     if (!input.Read(id) || id != ID_MT_GLOBAL_PROPOSAL || !input.Read(claimed)
         || claimed != packet->guid || !readGlobals(input, value)) return;
     const auto now = std::chrono::steady_clock::now();
+    if (!authorityParticipant(packet->guid, now)) return;
     if (sharedWorld.expire(now)) broadcastSharedWorld();
     const auto owner = sharedWorld.checkpoint.owner;
     if (packet->guid.g != owner) return;
@@ -646,8 +688,10 @@ void Networking::processWorldProposal(RakNet::Packet* packet)
     if (!input.Read(id) || id != ID_MT_WORLD_PROPOSAL || !input.Read(claimed)
         || claimed != packet->guid || !readWorldProposal(input, value)) return;
     const auto now = std::chrono::steady_clock::now();
+    if (!authorityParticipant(packet->guid, now)) return;
     if (sharedWorld.expire(now)) broadcastSharedWorld();
-    if (recoveredClock && !sharedWorld.checkpoint.owner && !recoveredClockCompatible(sharedWorld.checkpoint, value.values)) return;
+    if (sharedWorld.checkpoint.revision && !sharedWorld.checkpoint.owner
+        && !recoveredClockCompatible(sharedWorld.checkpoint, value.values)) return;
     const auto revision = sharedWorld.checkpoint.revision;
     if (sharedWorld.accept(packet->guid.g, value, now) && sharedWorld.checkpoint.revision != revision)
         broadcastSharedWorld();
@@ -740,7 +784,7 @@ void Networking::expireNpcAuthority(std::chrono::steady_clock::time_point now)
 {
     for (auto it = previewNpcs.begin(); it != previewNpcs.end();)
     {
-        if (!npcLeaseFresh(it->second.received, now))
+        if (!npcLeaseFresh(it->second.received, now) || !authorityParticipant(it->first.first, now))
         {
             it = previewNpcs.erase(it);
             LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_EXPIRED");
@@ -763,6 +807,7 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
         || claimed != packet->guid || !readNpcBatch(input, value) || !npcCellInScope(participant->second.value.cell, value.cell)) return;
     // First valid publisher owns the cell while renewing its lease.
     const auto now = std::chrono::steady_clock::now();
+    if (!authorityParticipant(packet->guid, now)) return;
     expireNpcAuthority(now);
     for (const auto& [key, entry] : previewNpcs)
         if (key.first != packet->guid && entry.value.cell == value.cell)
@@ -798,7 +843,7 @@ void Networking::releaseObjectAuthority(RakNet::RakNetGUID owner, const PlayerCe
 void Networking::expireObjectAuthority(std::chrono::steady_clock::time_point now)
 {
     std::erase_if(previewObjects, [&](const auto& entry) {
-        if (objectLeaseFresh(entry.second.received, now)) return false;
+        if (objectLeaseFresh(entry.second.received, now) && authorityParticipant(entry.first.first, now)) return false;
         releaseObjectAuthority(entry.first.first, entry.first.second, entry.second.value.sequence);
         return true;
     });
@@ -818,6 +863,7 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
         || claimed != packet->guid || !readObjectBatch(input, value)
         || !npcCellInScope(participant->second.value.cell, value.cell)) return;
     const auto now = std::chrono::steady_clock::now();
+    if (!authorityParticipant(packet->guid, now)) return;
     expireObjectAuthority(now);
     for (const auto& [key, entry] : previewObjects)
         if (key.first != packet->guid && key.second == value.cell)
@@ -850,6 +896,8 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
 void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
 {
     std::erase_if(previewNpcs, [&](const auto& entry) { return entry.first.first == guid; });
+    pendingWorldReplay.erase(guid);
+    acknowledgedWorldReplay.erase(guid);
     previewNpcSequences.erase(guid);
     std::erase_if(previewObjects, [&](const auto& entry) {
         if (entry.first.first != guid) return false;
@@ -880,6 +928,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
 {
     if (packet->data[0] == ID_MT_PLAYER_SNAPSHOT)
         processPreviewSnapshot(packet);
+    else if (packet->data[0] == ID_MT_WORLD_REPLAY_ACK)
+        processWorldReplayAck(packet);
     else if (packet->data[0] == ID_MT_DIALOGUE_SESSION)
         processDialogueSession(packet);
     else if (packet->data[0] == ID_MT_REGION_WEATHER_PROPOSAL)
@@ -1120,7 +1170,6 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
             throw std::runtime_error("No valid matching world storage generation; refusing to overwrite");
     }
     worldRecovered = primary == Status::Valid || worldStorageDirty;
-    recoveredClock = loaded.world.revision != 0;
     for (const auto& [cell, progress] : loaded.cells)
         if (progress.archive) recoveredCells.insert(cell);
     if (!questAuthority.restore(loaded.quests)) throw std::runtime_error("Invalid persisted quest archive");
@@ -1180,7 +1229,7 @@ int Networking::mainLoop(bool headless)
         }
         if (questNow >= nextQuestAuthorityRefresh)
         {
-            refreshQuestAuthority();
+            reconcileWorldAuthority(questNow);
             regionalWeather.expire(questNow, [this](const auto& weather) { broadcastRegionWeather(weather); });
             nextQuestAuthorityRefresh = questNow + std::chrono::seconds(1);
         }
