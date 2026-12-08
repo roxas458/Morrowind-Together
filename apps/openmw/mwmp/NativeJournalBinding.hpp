@@ -10,8 +10,7 @@ namespace mwmp
     inline std::optional<std::int32_t> nativeJournalIndex(std::string_view quest, std::string_view info)
     {
         if (!validJournalId(quest) || !validJournalId(info)) return std::nullopt;
-        const auto* store = MWBase::Environment::get().getESMStore();
-        if (!store) return std::nullopt;
+        const auto store = MWBase::Environment::get().getESMStore();
         const auto* dialogue = store->get<ESM::Dialogue>().search(ESM::RefId::stringRefId(quest));
         if (!dialogue || dialogue->mType != ESM::Dialogue::Journal) return std::nullopt;
         const auto id = ESM::RefId::stringRefId(info);

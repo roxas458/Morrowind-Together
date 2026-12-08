@@ -3,6 +3,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
+#include <components/openmw-mp/QuestStageSync.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
@@ -1638,8 +1639,36 @@ namespace
         return !validJournal(invalid);
     }
 
+    bool questStageTest()
+    {
+        using namespace mwmp;
+        const std::string id = "mt-quest-a";
+        JournalValues local, remote;
+        local.quests.emplace(id, QuestProgress{10, false});
+        local.history.push_back({id, "info-10", 10});
+        remote = local;
+        remote.quests.at(id).index = 20;
+        const JournalRecord next{id, "info-20", 20};
+        remote.history.push_back(next);
+        if (planQuestStage(local, remote, id, next) != next) return false;
+        auto invalid = remote; invalid.quests.at(id).finished = true;
+        if (planQuestStage(local, invalid, id, next)) return false;
+        invalid = remote; invalid.historyComplete = false;
+        if (planQuestStage(local, invalid, id, next)) return false;
+        invalid = remote; invalid.history.front().info = "different-path";
+        if (planQuestStage(local, invalid, id, next)) return false;
+        invalid = remote; invalid.history.insert(invalid.history.begin() + 1, {id, "info-15", 15});
+        if (planQuestStage(local, invalid, id, next)) return false;
+        invalid = local; invalid.quests.at(id).index = 20; invalid.history.push_back(next);
+        if (planQuestStage(invalid, remote, id, next) || planQuestStage(remote, local, id, local.history[0])) return false;
+        invalid = local; invalid.quests.clear();
+        return !planQuestStage(invalid, remote, id, next);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!questStageTest()) return 67;
+        std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
         if (!journalCodecTest()) return 65;

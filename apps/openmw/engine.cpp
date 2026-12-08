@@ -1403,8 +1403,8 @@ void OMW::Engine::go()
                 }
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextJournal)
                 {
-                    const auto* journal = MWBase::Environment::get().getJournal();
-                    if (journal) mMtSession->publishJournal(mwmp::captureJournal(*journal));
+                    const auto journal = MWBase::Environment::get().getJournal();
+                    mMtSession->publishJournal(mwmp::captureJournal(*journal));
                     mtNextJournal = now + std::chrono::seconds(1);
                 }
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextStatistics)

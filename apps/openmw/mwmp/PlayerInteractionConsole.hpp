@@ -1,6 +1,7 @@
 #pragma once
 #include "ClientSession.hpp"
 #include "PlayerJournalCapture.hpp"
+#include "NativeQuestStage.hpp"
 #include "../mwgui/windowmanagerimp.hpp"
 #include <charconv>
 #include <string_view>
@@ -78,10 +79,69 @@ namespace mwmp
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
         }
+        else if (command == "/mt queststages")
+        {
+            if (!session.isConnected() || MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_Running)
+            { print("Join a session with a loaded game first."); return true; }
+            const auto journal = MWBase::Environment::get().getJournal();
+            const auto local = captureJournal(*journal);
+            unsigned proposals = 0;
+            for (const auto& [owner, snapshot] : session.remoteJournals())
+            {
+                const auto person = session.roster().find(owner);
+                if (person == session.roster().end()) continue;
+                for (const auto& [id, progress] : snapshot.values.quests)
+                {
+                    const auto next = prepareNativeQuestStage(*journal, local, snapshot.values, id);
+                    if (!next) continue;
+                    ++proposals;
+                    print("/mt questapply " + std::to_string(person->second.slot) + " "
+                        + std::to_string(snapshot.revision) + " " + std::to_string(local.quests.at(id).index)
+                        + " " + std::to_string(next->index) + " " + id);
+                }
+            }
+            if (!proposals) print("No eligible one-stage advances. Both journals must have a common preceding entry.");
+            else print("Experimental: back up your save before applying a listed command. This does not synchronize quest world effects.");
+        }
+        else if (command.starts_with("/mt questapply "))
+        {
+            if (!session.isConnected() || MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_Running)
+            { print("Join a session with a loaded game first."); return true; }
+            auto args = command.substr(std::string_view("/mt questapply ").size());
+            const auto take = [&]() {
+                const auto end = args.find(' ');
+                const auto token = args.substr(0, end);
+                args = end == std::string_view::npos ? std::string_view{} : args.substr(end + 1);
+                return token;
+            };
+            const auto number = [&](auto& value) {
+                const auto token = take();
+                if (token.empty()) return false;
+                const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), value);
+                return error == std::errc{} && end == token.data() + token.size();
+            };
+            std::uint16_t slot{}; std::uint32_t revision{}; std::int32_t from{}, to{};
+            if (!number(slot) || !number(revision) || !number(from) || !number(to) || !revision || !validJournalId(args))
+            { print("Use /mt queststages for an exact /mt questapply command."); return true; }
+            const auto id = std::string(args);
+            for (const auto& [owner, snapshot] : session.remoteJournals())
+            {
+                const auto person = session.roster().find(owner);
+                if (person == session.roster().end() || person->second.slot != slot) continue;
+                if (snapshot.revision != revision) { print("Remote journal changed; refresh /mt queststages."); return true; }
+                const auto result = applyNativeQuestStage(*MWBase::Environment::get().getJournal(), snapshot.values, id, from, to);
+                print(result == QuestStageApply::Applied ? "Quest journal stage advanced."
+                    : result == QuestStageApply::Refused ? "Stage refused; refresh /mt queststages."
+                    : "Stage application failed; inspect your journal and restore the backup if needed.");
+                return true;
+            }
+            print("Remote player journal unavailable.");
+        }
         else if (command == "/mt journal")
         {
-            const auto* native = MWBase::Environment::get().getJournal();
-            if (!native) { print("Local journal unavailable."); return true; }
+            if (MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_Running)
+            { print("Load a game first."); return true; }
+            const auto native = MWBase::Environment::get().getJournal();
             const auto local = captureJournal(*native);
             for (const auto& [owner, journal] : session.remoteJournals())
             {
@@ -147,7 +207,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
