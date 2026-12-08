@@ -1898,6 +1898,56 @@ namespace
         return !registry.snapshot.entries.at(id).rewardObserved && validQuestAuthority(registry.snapshot);
     }
 
+    mwmp::SharedGlobals globalFixture(unsigned stage)
+    {
+        return {{"mt_shared_short", {'s', static_cast<double>(stage + 1)}},
+            {"mt_shared_long", {'l', 1000000000.0 + stage}},
+            {"mt_shared_float", {'f', 0.25 + 0.5 * stage}}};
+    }
+
+    bool globalSyncTest()
+    {
+        using namespace mwmp;
+        using Clock = std::chrono::steady_clock;
+        const auto now = Clock::time_point{} + std::chrono::seconds(60);
+        GlobalRegistry registry;
+        GlobalProposal first{1, 0, globalFixture(0)};
+        if (registry.accept(2, 1, first, now) || !registry.accept(1, 1, first, now)
+            || registry.checkpoint.revision != 1) return false;
+        GlobalProposal next{2, 1, globalFixture(1)};
+        if (registry.accept(1, 1, next, now + std::chrono::milliseconds(100))
+            || !registry.accept(1, 1, next, now + std::chrono::seconds(1))) return false;
+        if (registry.accept(1, 1, next, now + std::chrono::seconds(2))) return false;
+        GlobalProposal bad{3, 2, next.values};
+        bad.values.at("mt_shared_short").value = 32768.0;
+        if (validGlobalProposal(bad)) return false;
+        bad.values = next.values; bad.values.at("mt_shared_long").type = 'f';
+        if (validGlobalProposal(bad)) return false;
+        bad.values = next.values; bad.values.at("mt_shared_float").value = std::numeric_limits<double>::quiet_NaN();
+        if (validGlobalProposal(bad)) return false;
+        bad.values = next.values; bad.values.emplace("gamehour", SharedGlobalValue{'f', 8.0});
+        if (validGlobalProposal(bad)) return false;
+        bad.values = next.values; bad.values.erase("mt_shared_long");
+        if (registry.accept(1, 1, bad, now + std::chrono::seconds(2))) return false;
+        if (!registry.reconcileOwner(2) || registry.checkpoint.owner || registry.checkpoint.values != next.values) return false;
+        GlobalProposal takeover{1, 3, globalFixture(2)};
+        if (registry.accept(2, 2, takeover, now + std::chrono::seconds(3))) return false;
+        takeover.values = next.values;
+        if (!registry.accept(2, 2, takeover, now + std::chrono::seconds(3))
+            || registry.checkpoint.owner != 2 || registry.checkpoint.revision != 4) return false;
+        RakNet::BitStream out;
+        if (!writeGlobals(out, RakNet::RakNetGUID{}, takeover)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; GlobalProposal decoded;
+        if (!out.Read(type) || type != ID_MT_GLOBAL_PROPOSAL || !out.Read(guid)
+            || !readGlobals(out, decoded) || decoded.sequence != takeover.sequence
+            || decoded.baseRevision != takeover.baseRevision || decoded.values != takeover.values) return false;
+        RakNet::BitStream reply;
+        GlobalCheckpoint state;
+        return writeGlobals(reply, RakNet::RakNetGUID{}, registry.checkpoint)
+            && reply.Read(type) && type == ID_MT_GLOBAL_STATE && reply.Read(guid)
+            && readGlobals(reply, state) && state == registry.checkpoint;
+    }
+
     bool regionalWeatherTest()
     {
         using namespace mwmp;
@@ -2209,6 +2259,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!globalSyncTest()) return 65;
+        std::cout << "MT_GLOBAL_SYNC_PLAN_OK" << std::endl;
         if (!regionalWeatherTest()) return 65;
         std::cout << "MT_REGION_WEATHER_PLAN_OK" << std::endl;
         if (!worldTimeTest()) return 65;
@@ -2331,6 +2383,7 @@ namespace
         bool authoritySeen = false;
         bool worldSeen = false;
         bool regionWeatherSeen = false;
+        bool globalSyncSeen = false;
         bool dialogueOpened = false, dialogueTopicSeen = false, dialogueTopicChanged = false, dialogueClosed = false, dialogueAck = false;
         bool dialogueChoiceOffered = false, dialogueChoiceSelected = false, dialogueChoiceAck = false;
         auto inventoryStarted = deadline;
@@ -2389,6 +2442,13 @@ namespace
                 if (!session.publishJournal(journalFixture(first, stage))) return 65;
                 if (!session.publishWorld({stage ? 13 : 12, stage == 0 ? 23.f : stage == 1 ? 0.f : 6.f, 30.f, 1, 2, 0.25f})) return 65;
                 if (cell.kind == mwmp::CellKind::Exterior && !session.publishRegionWeather(cell, first ? "mt-region-a" : "mt-region-b", first ? 4 : 6)) return 65;
+                const auto& globalState = session.sharedGlobals();
+                if (session.sharedWorld().owner && session.isLocalPlayer(session.sharedWorld().owner)
+                    && (!globalState.owner || session.isLocalPlayer(globalState.owner)))
+                {
+                    const auto values = globalState.revision && !globalState.owner ? globalState.values : globalFixture(stage);
+                    if (!session.publishGlobals(values)) return 65;
+                }
                 mwmp::DialogueValues dialogue;
                 if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
                     age < std::chrono::milliseconds(1300) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b"), {}};
@@ -2651,6 +2711,7 @@ namespace
             const auto weatherA = weather.find("mt-region-a"), weatherB = weather.find("mt-region-b");
             regionWeatherSeen |= weatherA != weather.end() && weatherB != weather.end()
                 && weatherA->second.target == 4 && weatherB->second.target == 6;
+            globalSyncSeen |= session.sharedGlobals().revision && session.sharedGlobals().values == globalFixture(2);
             const auto& sharedWorld = session.sharedWorld();
             worldSeen |= sharedWorld.revision && sharedWorld.owner && sharedWorld.values == mwmp::WorldValues{13, 6.f, 30.f, 1, 2, 0.25f};
             journalAck |= session.acknowledgedJournal().values == journalFixture(first, 2);
@@ -2660,7 +2721,7 @@ namespace
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && globalSyncSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -2684,12 +2745,13 @@ namespace
                 std::cout << "MT_QUEST_AUTHORITY_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_WORLD_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_REGION_WEATHER_ROUNDTRIP_OK B" << std::endl;
+                std::cout << "MT_GLOBAL_SYNC_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
             if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && globalSyncSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
                 std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
@@ -2714,6 +2776,7 @@ namespace
                 std::cout << "MT_QUEST_AUTHORITY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_WORLD_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_REGION_WEATHER_ROUNDTRIP_OK A" << std::endl;
+                std::cout << "MT_GLOBAL_SYNC_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
                 session.disconnect();
