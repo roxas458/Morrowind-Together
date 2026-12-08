@@ -2,6 +2,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
+#include <components/openmw-mp/Packets/Player/QuestAuthority.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
 #include <components/openmw-mp/QuestStageSync.hpp>
@@ -84,6 +85,7 @@ struct mwmp::ClientSession::Impl
     std::unique_ptr<RakNet::RakPeerInterface, PeerDeleter> peer;
     RakNet::SystemAddress server;
     bool connected = false;
+    QuestAuthoritySnapshot questAuthority;
     std::uint32_t sequence = 0;
     std::uint32_t npcSequence = 0, objectSequence = 0;
     std::map<NpcOwnerCell, ObjectBatch> objects;
@@ -177,6 +179,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcSent.clear();
     mImpl->npcReceived.clear();
     mImpl->inventories.clear();
+    mImpl->questAuthority = {};
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
     mImpl->dialogues.clear(); mImpl->dialogueReceived.clear(); mImpl->sentDialogue = {}; mImpl->acceptedDialogue = {}; mImpl->lastDialogueSend = {};
     mImpl->sentInventory = {};
@@ -593,6 +596,14 @@ bool mwmp::ClientSession::publishJournal(const JournalValues& values)
 const mwmp::PlayerJournal& mwmp::ClientSession::acknowledgedJournal() const { return mImpl->acceptedJournal; }
 const std::map<mwmp::RemotePlayerId, mwmp::PlayerJournal>& mwmp::ClientSession::remoteJournals() const { return mImpl->journals; }
 
+const mwmp::QuestAuthoritySnapshot& mwmp::ClientSession::questAuthority() const { return mImpl->questAuthority; }
+bool mwmp::ClientSession::authorizesQuestStage(RemotePlayerId owner, const PlayerJournal& journal, const JournalRecord& next, bool finished) const
+{
+    if (!isConnected() || !mImpl->remote.contains(owner)) return false;
+    const auto found = mImpl->questAuthority.entries.find(next.quest);
+    return found != mImpl->questAuthority.entries.end() && authorityMatches(found->second, owner, journal, next, finished);
+}
+
 bool mwmp::ClientSession::publishInventory(const InventoryItems& items)
 {
     if (!mImpl->connected || !mImpl->peer || !mImpl->sequence) return false;
@@ -649,6 +660,7 @@ bool mwmp::ClientSession::poll()
         const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
+            : id == ID_MT_QUEST_AUTHORITY ? maxQuestAuthorityPacketBytes
             : id == ID_MT_PLAYER_JOURNAL ? maxJournalPacketBytes
             : id == ID_MT_PLAYER_INVENTORY ? maxInventoryPacketBytes
             : id == ID_MT_PLAYER_STATISTICS ? maxStatisticsPacketBytes
@@ -656,11 +668,18 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION) continue;
+            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_QUEST_AUTHORITY)
+        {
+            QuestAuthoritySnapshot value;
+            if (guid == packet->guid && readQuestAuthority(input, value) && value.revision > mImpl->questAuthority.revision)
+                mImpl->questAuthority = std::move(value);
+            continue;
+        }
         if (type == ID_MT_OBJECT_RELEASE)
         {
             PlayerCell cell; std::uint32_t sequence{};
