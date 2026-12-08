@@ -52,7 +52,7 @@ namespace mwmp
         bool complete = true;
         bool record(const QuestRewardObservation& reward)
         {
-            if (!validRewardObservation(reward)) return false;
+            if (!validRewardObservation(reward)) { complete = false; return false; }
             const auto existing = std::find_if(entries.begin(), entries.end(), [&](const auto& entry) {
                 return entry.stage.quest == reward.stage.quest && entry.stage.info == reward.stage.info;
             });
@@ -65,6 +65,17 @@ namespace mwmp
             entries.push_back(reward);
             return true;
         }
-        void attach(JournalValues& values) const { values.rewards = entries; values.rewardHistoryComplete = complete; }
+        void attach(JournalValues& values) const
+        {
+            values.rewards.clear(); values.rewardHistoryComplete = complete;
+            for (const auto& entry : entries)
+            {
+                const auto quest = values.quests.find(entry.stage.quest);
+                if (quest == values.quests.end() || quest->second.index < entry.stage.index
+                    || std::find(values.history.begin(), values.history.end(), entry.stage) == values.history.end())
+                { values.rewardHistoryComplete = false; continue; }
+                values.rewards.push_back(entry);
+            }
+        }
     };
 }
