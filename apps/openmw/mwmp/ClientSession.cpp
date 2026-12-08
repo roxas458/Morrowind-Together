@@ -1859,6 +1859,49 @@ namespace
         return !registry.snapshot.entries.at(id).rewardObserved && validQuestAuthority(registry.snapshot);
     }
 
+    bool regionalWeatherTest()
+    {
+        using namespace mwmp;
+        using Clock = std::chrono::steady_clock;
+        const auto now = Clock::time_point{} + std::chrono::seconds(60);
+        RegionalWeatherRegistry registry;
+        unsigned changes = 0;
+        auto notify = [&](const RegionWeatherState&) { ++changes; };
+        const auto a = PlayerCell::exterior("sys::default", 1, 2);
+        const auto b = PlayerCell::exterior("sys::default", 3, 4);
+        RegionWeatherProposal first{1, a, "bitter coast region", 4};
+        RegionWeatherProposal second{1, b, "ashlands region", 6};
+        if (!registry.accept(1, first, a, now, notify) || !registry.accept(2, second, b, now, notify)
+            || changes != 2 || registry.states.size() != 2) return false;
+        if (registry.accept(2, first, a, now + std::chrono::seconds(1), notify)
+            || registry.accept(1, first, b, now + std::chrono::seconds(1), notify)
+            || registry.accept(1, first, a, now + std::chrono::seconds(1), notify)) return false;
+        ++first.sequence;
+        if (!registry.accept(1, first, a, now + std::chrono::seconds(2), notify) || changes != 2) return false;
+        ++first.sequence; first.target = 5;
+        if (!registry.accept(1, first, a, now + std::chrono::seconds(3), notify) || changes != 3) return false;
+        registry.releaseOwner(1, PlayerCell::interior("inn"), notify);
+        if (registry.states.at(first.region).owner || registry.states.at(first.region).target != 5 || changes != 4) return false;
+        auto wrong = first; wrong.target = 0;
+        if (registry.accept(3, wrong, a, now + std::chrono::seconds(4), notify)
+            || !registry.accept(3, first, a, now + std::chrono::seconds(4), notify)) return false;
+        registry.expire(now + std::chrono::seconds(8), notify);
+        if (registry.states.at(second.region).owner || registry.states.at(first.region).owner != 3 || changes != 6) return false;
+        auto invalid = first; invalid.target = 10;
+        if (validRegionWeather(invalid)) return false;
+        RakNet::BitStream out;
+        if (!writeRegionWeather(out, RakNet::RakNetGUID{}, first)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; RegionWeatherProposal decoded;
+        if (!out.Read(type) || type != ID_MT_REGION_WEATHER_PROPOSAL || !out.Read(guid)
+            || !readRegionWeather(out, decoded) || decoded.region != first.region || decoded.cell != a
+            || decoded.target != first.target || decoded.sequence != first.sequence) return false;
+        RakNet::BitStream reply;
+        RegionWeatherState state;
+        return writeRegionWeather(reply, RakNet::RakNetGUID{}, registry.states.at(first.region))
+            && reply.Read(type) && type == ID_MT_REGION_WEATHER_STATE && reply.Read(guid)
+            && readRegionWeather(reply, state) && state == registry.states.at(first.region);
+    }
+
     bool worldTimeTest()
     {
         using namespace mwmp;
@@ -2127,6 +2170,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!regionalWeatherTest()) return 65;
+        std::cout << "MT_REGION_WEATHER_PLAN_OK" << std::endl;
         if (!worldTimeTest()) return 65;
         std::cout << "MT_WORLD_TIME_PLAN_OK" << std::endl;
         if (!worldFoundationTest()) return 65;
@@ -2246,6 +2291,7 @@ namespace
         bool journalInitial = false, journalChanged = false, journalFinal = false, journalAck = false;
         bool authoritySeen = false;
         bool worldSeen = false;
+        bool regionWeatherSeen = false;
         bool dialogueOpened = false, dialogueTopicSeen = false, dialogueTopicChanged = false, dialogueClosed = false, dialogueAck = false;
         bool dialogueChoiceOffered = false, dialogueChoiceSelected = false, dialogueChoiceAck = false;
         auto inventoryStarted = deadline;
@@ -2303,6 +2349,7 @@ namespace
                 if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
                 if (!session.publishJournal(journalFixture(first, stage))) return 65;
                 if (!session.publishWorld({stage ? 13 : 12, stage == 0 ? 23.f : stage == 1 ? 0.f : 6.f, 30.f, 1, 2, 0.25f})) return 65;
+                if (cell.kind == mwmp::CellKind::Exterior && !session.publishRegionWeather(cell, first ? "mt-region-a" : "mt-region-b", first ? 4 : 6)) return 65;
                 mwmp::DialogueValues dialogue;
                 if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
                     age < std::chrono::milliseconds(1300) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b"), {}};
@@ -2561,6 +2608,10 @@ namespace
                         && session.authorizesQuestStage(guid, journal, stage, true);
                 }
             }
+            const auto& weather = session.regionalWeather();
+            const auto weatherA = weather.find("mt-region-a"), weatherB = weather.find("mt-region-b");
+            regionWeatherSeen |= weatherA != weather.end() && weatherB != weather.end()
+                && weatherA->second.target == 4 && weatherB->second.target == 6;
             const auto& sharedWorld = session.sharedWorld();
             worldSeen |= sharedWorld.revision && sharedWorld.owner && sharedWorld.values == mwmp::WorldValues{13, 6.f, 30.f, 1, 2, 0.25f};
             journalAck |= session.acknowledgedJournal().values == journalFixture(first, 2);
@@ -2570,7 +2621,7 @@ namespace
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -2593,12 +2644,13 @@ namespace
                 std::cout << "MT_QUEST_REWARD_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_QUEST_AUTHORITY_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_WORLD_ROUNDTRIP_OK B" << std::endl;
+                std::cout << "MT_REGION_WEATHER_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
             if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
                 std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
@@ -2622,6 +2674,7 @@ namespace
                 std::cout << "MT_QUEST_REWARD_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_QUEST_AUTHORITY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_WORLD_ROUNDTRIP_OK A" << std::endl;
+                std::cout << "MT_REGION_WEATHER_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;
                 session.disconnect();
