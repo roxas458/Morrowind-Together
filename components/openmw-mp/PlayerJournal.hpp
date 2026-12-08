@@ -3,6 +3,7 @@
 #include <set>
 #include <vector>
 #include <utility>
+#include <chrono>
 
 namespace mwmp
 {
@@ -44,11 +45,19 @@ namespace mwmp
         std::uint32_t revision = 0;
         JournalValues values;
     };
+    inline constexpr auto journalHeartbeat = std::chrono::seconds(5);
+    inline constexpr auto journalTimeout = std::chrono::seconds(15);
+    inline bool journalFresh(std::chrono::steady_clock::time_point received, std::chrono::steady_clock::time_point now)
+    { return received != std::chrono::steady_clock::time_point{} && now >= received && now - received < journalTimeout; }
     inline bool validJournalId(std::string_view id)
     {
         if (id.empty() || id.size() > 128 || id != canonicalInventoryId(id)) return false;
         for (unsigned char c : id) if (c < 32 || c == 127) return false;
         return true;
+    }
+    inline bool journalRevisionAcceptable(const PlayerJournal& old, const PlayerJournal& incoming)
+    {
+        return incoming.revision > old.revision || (incoming.revision == old.revision && incoming.values == old.values);
     }
     inline bool validRewardObservation(const QuestRewardObservation& reward)
     {
