@@ -402,6 +402,7 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         }
         sendQuestAuthority(packet->guid);
         sendSharedWorld(packet->guid);
+        for (const auto& [id, weather] : regionalWeather.states) sendRegionWeather(packet->guid, weather);
         for (const auto& [guid, entry] : previewInventories)
         {
             RakNet::BitStream out;
@@ -435,6 +436,7 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
     }
     previewPlayers.insert_or_assign(packet->guid, SnapshotEntry{value, now});
+    regionalWeather.releaseOwner(packet->guid.g, value.cell, [this](const auto& weather) { broadcastRegionWeather(weather); });
     if (value.cell.kind == CellKind::Unavailable)
     {
         if (sharedWorld.release(packet->guid.g)) broadcastSharedWorld();
@@ -537,6 +539,34 @@ void Networking::sendSharedWorld(RakNet::RakNetGUID target)
 void Networking::broadcastSharedWorld()
 {
     for (const auto& [guid, entry] : previewPlayers) sendSharedWorld(guid);
+}
+
+void Networking::sendRegionWeather(RakNet::RakNetGUID target, const RegionWeatherState& value)
+{
+    RakNet::BitStream out;
+    if (writeRegionWeather(out, peer->GetMyGUID(), value))
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
+}
+
+void Networking::broadcastRegionWeather(const RegionWeatherState& value)
+{
+    for (const auto& [guid, entry] : previewPlayers) sendRegionWeather(guid, value);
+}
+
+void Networking::processRegionWeather(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    const auto participant = previewPlayers.find(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || packet->length > maxRegionWeatherPacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{}; RakNet::RakNetGUID claimed; RegionWeatherProposal value;
+    if (!input.Read(id) || id != ID_MT_REGION_WEATHER_PROPOSAL || !input.Read(claimed)
+        || claimed != packet->guid || !readRegionWeather(input, value)) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto notify = [this](const auto& weather) { broadcastRegionWeather(weather); };
+    regionalWeather.expire(now, notify);
+    regionalWeather.accept(packet->guid.g, value, participant->second.value.cell, now, notify);
 }
 
 void Networking::processWorldProposal(RakNet::Packet* packet)
@@ -769,6 +799,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     }
     refreshQuestAuthority();
     if (sharedWorld.release(guid.g)) broadcastSharedWorld();
+    regionalWeather.releaseOwner(guid.g, {}, [this](const auto& weather) { broadcastRegionWeather(weather); });
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_LEAVE");
 }
 
@@ -778,6 +809,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processPreviewSnapshot(packet);
     else if (packet->data[0] == ID_MT_DIALOGUE_SESSION)
         processDialogueSession(packet);
+    else if (packet->data[0] == ID_MT_REGION_WEATHER_PROPOSAL)
+        processRegionWeather(packet);
     else if (packet->data[0] == ID_MT_WORLD_PROPOSAL)
         processWorldProposal(packet);
     else if (packet->data[0] == ID_MT_PLAYER_JOURNAL)
@@ -793,7 +826,7 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE
-        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE)
+        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE || packet->data[0] == ID_MT_REGION_WEATHER_STATE)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
     {
@@ -1008,6 +1041,7 @@ int Networking::mainLoop(bool headless)
         if (questNow >= nextQuestAuthorityRefresh)
         {
             refreshQuestAuthority();
+            regionalWeather.expire(questNow, [this](const auto& weather) { broadcastRegionWeather(weather); });
             nextQuestAuthorityRefresh = questNow + std::chrono::seconds(1);
         }
 #ifndef _WIN32
