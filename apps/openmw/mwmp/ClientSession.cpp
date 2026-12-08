@@ -2,6 +2,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
+#include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
 #include <components/openmw-mp/QuestStageSync.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
@@ -120,6 +121,10 @@ struct mwmp::ClientSession::Impl
     std::map<RemotePlayerId, PlayerSnapshot> remote;
     std::map<RemotePlayerId, PlayerInventory> inventories;
     std::map<RemotePlayerId, PlayerJournal> journals;
+    std::map<RemotePlayerId, DialogueSession> dialogues;
+    std::map<RemotePlayerId, std::chrono::steady_clock::time_point> dialogueReceived;
+    DialogueSession sentDialogue, acceptedDialogue;
+    std::chrono::steady_clock::time_point lastDialogueSend{};
     PlayerJournal sentJournal, acceptedJournal;
     std::chrono::steady_clock::time_point lastJournalSend{};
     PlayerInventory sentInventory, acceptedInventory;
@@ -172,6 +177,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcReceived.clear();
     mImpl->inventories.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
+    mImpl->dialogues.clear(); mImpl->dialogueReceived.clear(); mImpl->sentDialogue = {}; mImpl->acceptedDialogue = {}; mImpl->lastDialogueSend = {};
     mImpl->sentInventory = {};
     mImpl->acceptedInventory = {};
     mImpl->lastInventorySend = {};
@@ -540,6 +546,34 @@ const std::map<mwmp::RemotePlayerId, mwmp::PlayerStatistics>& mwmp::ClientSessio
     return mImpl->statistics;
 }
 
+bool mwmp::ClientSession::publishDialogue(const DialogueValues& values)
+{
+    if (!isConnected() || !mImpl->sequence || (values.active && !npcCellInScope(mImpl->publishedCell, values.cell))) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (mImpl->sentDialogue.revision && mImpl->acceptedDialogue.revision == mImpl->sentDialogue.revision
+        && mImpl->acceptedDialogue.values == values
+        && (!values.active || now - mImpl->lastDialogueSend < dialogueHeartbeat)) return true;
+    if (now - mImpl->lastDialogueSend < std::chrono::milliseconds(200)) return true;
+    if (mImpl->sentDialogue.revision == std::numeric_limits<std::uint32_t>::max()) return false;
+    DialogueSession value{mImpl->sentDialogue.revision + 1, values};
+    RakNet::BitStream out;
+    if (!writeDialogueSession(out, mImpl->peer->GetMyGUID(), value)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->sentDialogue = std::move(value); mImpl->lastDialogueSend = now;
+    return true;
+}
+const mwmp::DialogueSession& mwmp::ClientSession::acknowledgedDialogue() const { return mImpl->acceptedDialogue; }
+const std::map<mwmp::RemotePlayerId, mwmp::DialogueSession>& mwmp::ClientSession::remoteDialogues() const { return mImpl->dialogues; }
+bool mwmp::ClientSession::isDialogueFresh(RemotePlayerId owner) const
+{
+    const auto value = mImpl->dialogues.find(owner);
+    const auto stamp = mImpl->dialogueReceived.find(owner);
+    const auto player = mImpl->remote.find(owner);
+    return isConnected() && value != mImpl->dialogues.end() && value->second.values.active
+        && stamp != mImpl->dialogueReceived.end() && dialogueFresh(stamp->second, std::chrono::steady_clock::now())
+        && player != mImpl->remote.end() && npcCellInScope(player->second.cell, value->second.values.cell);
+}
+
 bool mwmp::ClientSession::publishJournal(const JournalValues& values)
 {
     if (!isConnected() || !mImpl->sequence) return false;
@@ -613,6 +647,7 @@ bool mwmp::ClientSession::poll()
         const auto id = packet->data[0];
         const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
+            : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
             : id == ID_MT_PLAYER_JOURNAL ? maxJournalPacketBytes
             : id == ID_MT_PLAYER_INVENTORY ? maxInventoryPacketBytes
             : id == ID_MT_PLAYER_STATISTICS ? maxStatisticsPacketBytes
@@ -620,7 +655,7 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL) continue;
+            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
@@ -736,6 +771,27 @@ bool mwmp::ClientSession::poll()
             }
             continue;
         }
+        if (type == ID_MT_DIALOGUE_SESSION)
+        {
+            DialogueSession value;
+            if (!readDialogueSession(input, value)) continue;
+            if (isLocalPlayer(guid.g))
+            {
+                if (value.revision == mImpl->sentDialogue.revision && value.values == mImpl->sentDialogue.values
+                    && value.revision > mImpl->acceptedDialogue.revision)
+                    mImpl->acceptedDialogue = std::move(value);
+            }
+            else if (mImpl->remote.contains(guid.g))
+            {
+                const auto old = mImpl->dialogues.find(guid.g);
+                if (old == mImpl->dialogues.end() || old->second.revision < value.revision)
+                {
+                    mImpl->dialogues.insert_or_assign(guid.g, std::move(value));
+                    mImpl->dialogueReceived.insert_or_assign(guid.g, std::chrono::steady_clock::now());
+                }
+            }
+            continue;
+        }
         if (type == ID_MT_PLAYER_JOURNAL)
         {
             PlayerJournal value;
@@ -782,6 +838,7 @@ bool mwmp::ClientSession::poll()
                 mImpl->objectWatermarks.erase(guid.g);
                 mImpl->inventories.erase(guid.g);
                 mImpl->journals.erase(guid.g);
+                mImpl->dialogues.erase(guid.g); mImpl->dialogueReceived.erase(guid.g);
                 mImpl->statistics.erase(guid.g);
                 const auto person = mImpl->roster.find(guid.g);
                 if (person != mImpl->roster.end())
@@ -803,6 +860,9 @@ bool mwmp::ClientSession::poll()
             {
                 mImpl->pruneNpcOwner(guid.g, value.cell);
                 mImpl->pruneObjectOwner(guid.g, value.cell);
+                const auto dialogue = mImpl->dialogues.find(guid.g);
+                if (dialogue != mImpl->dialogues.end() && !npcCellInScope(value.cell, dialogue->second.values.cell))
+                    mImpl->dialogueReceived.erase(guid.g);
             }
             mImpl->remote.insert_or_assign(guid.g, std::move(value));
         }
@@ -1696,8 +1756,33 @@ namespace
         return !plan(invalid, remote);
     }
 
+    bool dialogueSessionTest()
+    {
+        using namespace mwmp;
+        DialogueSession value{1, {true, PlayerCell::interior("mt-probe-cell"), 0, 42, "fixture-npc"}};
+        RakNet::BitStream packet;
+        if (!writeDialogueSession(packet, RakNet::RakNetGUID{}, value)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; DialogueSession decoded;
+        if (!packet.Read(type) || type != ID_MT_DIALOGUE_SESSION || !packet.Read(guid)
+            || !readDialogueSession(packet, decoded) || decoded.revision != 1 || decoded.values != value.values) return false;
+        auto invalid = value; invalid.values.contentFile = -1;
+        if (validDialogueSession(invalid)) return false;
+        invalid = value; invalid.values.active = false;
+        if (validDialogueSession(invalid)) return false;
+        invalid = value; invalid.values.cell = {};
+        if (validDialogueSession(invalid)) return false;
+        RakNet::BitStream close;
+        if (!writeDialogueSession(close, RakNet::RakNetGUID{}, {2, {}})
+            || !close.Read(type) || !close.Read(guid) || !readDialogueSession(close, decoded)
+            || decoded.revision != 2 || decoded.values != DialogueValues{}) return false;
+        const auto now = std::chrono::steady_clock::now();
+        return dialogueFresh(now, now) && !dialogueFresh(now, now + dialogueTimeout);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!dialogueSessionTest()) return 69;
+        std::cout << "MT_DIALOGUE_CODEC_OK" << std::endl;
         if (!questCompletionTest()) return 68;
         std::cout << "MT_QUEST_COMPLETION_PLAN_OK" << std::endl;
         if (!questStageTest()) return 67;
@@ -1811,6 +1896,7 @@ namespace
         bool inventoryInitial = false, inventoryChanged = false;
         bool inventoryRemoved = false, inventoryAck = false;
         bool journalInitial = false, journalChanged = false, journalFinal = false, journalAck = false;
+        bool dialogueOpened = false, dialogueClosed = false, dialogueAck = false;
         auto inventoryStarted = deadline;
         const std::string ownItem = first ? "mt-item-a" : "mt-item-b";
         const std::string peerItem = first ? "mt-item-b" : "mt-item-a";
@@ -1865,6 +1951,9 @@ namespace
                     : age < std::chrono::milliseconds(3600) ? 1u : 2u;
                 if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
                 if (!session.publishJournal(journalFixture(first, stage))) return 65;
+                mwmp::DialogueValues dialogue;
+                if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b"};
+                if (!session.publishDialogue(dialogue)) return 69;
                 if (first && stage == 1 && !neighborSent)
                 {
                     neighborSent = session.publishNpcs(npcExterior, {}, true)
@@ -2083,6 +2172,12 @@ namespace
             }
             const auto& acceptedStats = session.acknowledgedStatistics();
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
+            for (const auto& [guid, dialogue] : session.remoteDialogues())
+            {
+                dialogueOpened |= session.isDialogueFresh(guid) && dialogue.values.reference == (first ? 43u : 42u);
+                dialogueClosed |= dialogueOpened && !dialogue.values.active && dialogue.revision > 1;
+            }
+            dialogueAck |= session.acknowledgedDialogue().revision > 1 && !session.acknowledgedDialogue().values.active;
             for (const auto& [guid, journal] : session.remoteJournals())
             {
                 journalInitial |= journal.values == journalFixture(!first, 0);
@@ -2096,7 +2191,7 @@ namespace
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
-                && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -2114,14 +2209,15 @@ namespace
                 std::cout << "MT_INTERACTION_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_CELL_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_STATISTICS_ROUNDTRIP_OK B" << std::endl;
+                std::cout << "MT_DIALOGUE_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_JOURNAL_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK B" << std::endl;
                 session.disconnect();
                 return 0;
             }
             if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
-                && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
-                && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty())
+                && dialogueOpened && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
                 std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK A" << std::endl;
@@ -2139,6 +2235,7 @@ namespace
                 std::cout << "MT_INTERACTION_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_CELL_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_STATISTICS_ROUNDTRIP_OK A" << std::endl;
+                std::cout << "MT_DIALOGUE_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_JOURNAL_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_INVENTORY_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_PLAYER_REMOTE_LEAVE_OK A" << std::endl;

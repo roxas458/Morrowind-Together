@@ -4,6 +4,7 @@
 #include "mwmp/PlayerMotionCapture.hpp"
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerJournalCapture.hpp"
+#include "mwmp/DialogueCapture.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
 #include "mwmp/NpcCapture.hpp"
@@ -1392,6 +1393,8 @@ void OMW::Engine::go()
                     mtPublishedLocation = true;
                     mtLastPublishedCell = cell;
                 }
+                if (!mMtRemoteValidation)
+                    mMtSession->publishDialogue(haveLocal ? mwmp::captureDialogue(mWindowManager->mtDialogueActor(), cell) : mwmp::DialogueValues{});
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextInventory)
                 {
                     const auto inventory = mwmp::captureInventory(mWorld->getPlayerPtr());

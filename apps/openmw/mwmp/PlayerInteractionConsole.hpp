@@ -169,6 +169,23 @@ namespace mwmp
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
         }
+        else if (command == "/mt dialogues")
+        {
+            unsigned active = 0;
+            for (const auto& [owner, dialogue] : session.remoteDialogues())
+            {
+                if (!session.isDialogueFresh(owner)) continue;
+                const auto person = session.roster().find(owner);
+                const auto name = person == session.roster().end() ? std::string("Remote player") : person->second.name;
+                const auto& actor = dialogue.values;
+                print(name + " is talking to " + actor.baseId + " (ref "
+                    + std::to_string(actor.contentFile) + ":" + std::to_string(actor.reference)
+                    + ", cell " + actor.cell.id + (actor.cell.kind == CellKind::Exterior
+                    ? " [" + std::to_string(actor.cell.x) + "," + std::to_string(actor.cell.y) + "]" : "") + ")");
+                ++active;
+            }
+            if (!active) print("No active remote dialogue sessions.");
+        }
         else if (command == "/mt topics")
         {
             for (const auto& [owner, journal] : session.remoteJournals())
@@ -214,7 +231,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)

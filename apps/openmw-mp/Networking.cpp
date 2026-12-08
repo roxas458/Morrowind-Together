@@ -363,6 +363,15 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             if (npcLeaseFresh(entry.received, now) && writeNpcBatch(out, key.first, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
+        for (const auto& [guid, entry] : previewDialogues)
+        {
+            const auto player = previewPlayers.find(guid);
+            RakNet::BitStream out;
+            if (entry.value.values.active && dialogueFresh(entry.received, now) && player != previewPlayers.end()
+                && npcCellInScope(player->second.value.cell, entry.value.values.cell)
+                && writeDialogueSession(out, guid, entry.value))
+                peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+        }
         for (const auto& [guid, entry] : previewJournals)
         {
             RakNet::BitStream out;
@@ -409,6 +418,30 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         if (writeSnapshot(out, packet->guid, value))
             peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     }
+}
+
+void Networking::processDialogueSession(RakNet::Packet* packet)
+{
+    auto* player = Players::getPlayer(packet->guid);
+    const auto participant = previewPlayers.find(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || packet->length > maxDialoguePacketBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char id{}; RakNet::RakNetGUID claimed; DialogueSession value;
+    if (!input.Read(id) || id != ID_MT_DIALOGUE_SESSION || !input.Read(claimed)
+        || claimed != packet->guid || !readDialogueSession(input, value)
+        || (value.values.active && !npcCellInScope(participant->second.value.cell, value.values.cell))) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto old = previewDialogues.find(packet->guid);
+    if (old != previewDialogues.end() && (value.revision <= old->second.value.revision
+        || now - old->second.received < std::chrono::milliseconds(100))) return;
+    const bool changed = old == previewDialogues.end() || old->second.value.values != value.values;
+    RakNet::BitStream out;
+    if (!writeDialogueSession(out, packet->guid, value)) return;
+    previewDialogues.insert_or_assign(packet->guid, DialogueEntry{value, now});
+    for (const auto& [guid, entry] : previewPlayers)
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    if (changed) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, value.values.active ? "MT_DIALOGUE_OPEN" : "MT_DIALOGUE_CLOSED");
 }
 
 void Networking::processPreviewJournal(RakNet::Packet* packet)
@@ -634,6 +667,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     previewStatistics.erase(guid);
     previewInventories.erase(guid);
     previewJournals.erase(guid);
+    previewDialogues.erase(guid);
     if (!previewPlayers.erase(guid)) return;
     for (const auto& [target, entry] : previewPlayers)
     {
@@ -649,6 +683,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
 {
     if (packet->data[0] == ID_MT_PLAYER_SNAPSHOT)
         processPreviewSnapshot(packet);
+    else if (packet->data[0] == ID_MT_DIALOGUE_SESSION)
+        processDialogueSession(packet);
     else if (packet->data[0] == ID_MT_PLAYER_JOURNAL)
         processPreviewJournal(packet);
     else if (packet->data[0] == ID_MT_PLAYER_INVENTORY)

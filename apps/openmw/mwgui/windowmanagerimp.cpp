@@ -1778,6 +1778,11 @@ namespace MWGui
         allowMouse();
     }
 
+    MWWorld::Ptr WindowManager::mtDialogueActor() const
+    {
+        return mDialogueWindow && containsMode(GM_Dialogue) ? mDialogueWindow->mtDialogueActor() : MWWorld::Ptr{};
+    }
+
     bool WindowManager::containsMode(GuiMode mode) const
     {
         if (mGuiModes.empty())

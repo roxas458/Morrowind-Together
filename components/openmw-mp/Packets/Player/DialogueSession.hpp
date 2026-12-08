@@ -1,0 +1,34 @@
+#pragma once
+#include <components/openmw-mp/DialogueSession.hpp>
+#include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
+
+namespace mwmp
+{
+    static_assert(ID_MT_DIALOGUE_SESSION <= 255);
+    inline constexpr unsigned maxDialoguePacketBytes = 512;
+    inline bool writeDialogueSession(RakNet::BitStream& out, RakNet::RakNetGUID guid, const DialogueSession& value)
+    {
+        if (!validDialogueSession(value)) return false;
+        out.Write(static_cast<unsigned char>(ID_MT_DIALOGUE_SESSION));
+        out.Write(guid); out.Write(value.revision);
+        out.Write(static_cast<std::uint8_t>(value.values.active));
+        if (value.values.active)
+        {
+            writeCell(out, value.values.cell);
+            out.Write(value.values.contentFile); out.Write(value.values.reference);
+            writeAppearanceId(out, value.values.baseId);
+        }
+        return true;
+    }
+    inline bool readDialogueSession(RakNet::BitStream& in, DialogueSession& result)
+    {
+        DialogueSession next;
+        std::uint8_t active{};
+        if (!in.Read(next.revision) || !in.Read(active) || active > 1) return false;
+        next.values.active = active != 0;
+        if (next.values.active && (!readCell(in, next.values.cell) || !in.Read(next.values.contentFile)
+            || !in.Read(next.values.reference) || !readAppearanceId(in, next.values.baseId))) return false;
+        if (in.GetNumberOfUnreadBits() != 0 || !validDialogueSession(next)) return false;
+        result = std::move(next); return true;
+    }
+}

@@ -147,6 +147,7 @@ namespace MWGui
         void notifyLinkClicked(TypesetBook::InteractiveId link);
 
         void setPtr(const MWWorld::Ptr& actor) override;
+        MWWorld::Ptr mtDialogueActor() const { return mPtr; }
 
         /// @return true if stale keywords were updated successfully
         bool setKeywords(const std::list<std::string>& keyWord);

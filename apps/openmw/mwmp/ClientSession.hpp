@@ -8,6 +8,7 @@
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/PlayerInventory.hpp>
 #include <components/openmw-mp/PlayerJournal.hpp>
+#include <components/openmw-mp/DialogueSession.hpp>
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
 #include <map>
@@ -79,6 +80,10 @@ namespace mwmp
         bool publishStatistics(const StatisticsValues& values);
         const PlayerStatistics& acknowledgedStatistics() const;
         const std::map<RemotePlayerId, PlayerStatistics>& remoteStatistics() const;
+        bool publishDialogue(const DialogueValues& values);
+        const DialogueSession& acknowledgedDialogue() const;
+        const std::map<RemotePlayerId, DialogueSession>& remoteDialogues() const;
+        bool isDialogueFresh(RemotePlayerId owner) const;
         bool publishJournal(const JournalValues& values);
         const PlayerJournal& acknowledgedJournal() const;
         const std::map<RemotePlayerId, PlayerJournal>& remoteJournals() const;

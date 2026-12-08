@@ -73,6 +73,7 @@ try {
                     if ($logA -notmatch 'MT_JOURNAL_BINDING_OK' -or $logB -notmatch 'MT_JOURNAL_BINDING_OK') { throw 'Missing journal binding validation markers' }
                     if ($logA -notmatch 'MT_QUEST_STAGE_PLAN_OK' -or $logB -notmatch 'MT_QUEST_STAGE_PLAN_OK') { throw 'Missing quest stage plan validation markers' }
                     if ($logA -notmatch 'MT_QUEST_COMPLETION_PLAN_OK' -or $logB -notmatch 'MT_QUEST_COMPLETION_PLAN_OK') { throw 'Missing quest completion validation markers' }
+                    if ($logA -notmatch 'MT_DIALOGUE_CODEC_OK' -or $logB -notmatch 'MT_DIALOGUE_CODEC_OK' -or $logA -notmatch 'MT_DIALOGUE_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_DIALOGUE_ROUNDTRIP_OK B') { throw 'Missing dialogue session validation markers' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }

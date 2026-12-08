@@ -160,6 +160,7 @@ namespace MWGui
 
         GuiMode getMode() const override;
         bool containsMode(GuiMode mode) const override;
+        MWWorld::Ptr mtDialogueActor() const;
 
         bool isGuiMode() const override;
 
