@@ -80,7 +80,7 @@ struct mwmp::ClientSession::Impl
     std::uint32_t npcSequence = 0, objectSequence = 0;
     std::map<NpcOwnerCell, ObjectBatch> objects;
     ObjectBindingSummary objectBinding;
-    unsigned doorsChanged = 0, containersChanged = 0, objectTransformsChanged = 0;
+    unsigned doorsChanged = 0, containersChanged = 0, objectTransformsChanged = 0, objectReplicaCount = 0;
     std::map<NpcOwnerCell, std::chrono::steady_clock::time_point> objectReceived;
     void pruneObjectOwner(RemotePlayerId owner, const PlayerCell& center)
     {
@@ -145,7 +145,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
     mImpl->objectBinding = {};
-    mImpl->doorsChanged = mImpl->containersChanged = mImpl->objectTransformsChanged = 0;
+    mImpl->doorsChanged = mImpl->containersChanged = mImpl->objectTransformsChanged = mImpl->objectReplicaCount = 0;
     mImpl->publishedCell = {};
     mImpl->npcs.clear();
     mImpl->npcBinding = {};
@@ -343,6 +343,8 @@ void mwmp::ClientSession::setContainersChanged(unsigned count) { mImpl->containe
 unsigned mwmp::ClientSession::containersChanged() const { return mImpl->containersChanged; }
 void mwmp::ClientSession::setObjectTransformsChanged(unsigned count) { mImpl->objectTransformsChanged = count; }
 unsigned mwmp::ClientSession::objectTransformsChanged() const { return mImpl->objectTransformsChanged; }
+void mwmp::ClientSession::setObjectReplicaCount(unsigned count) { mImpl->objectReplicaCount = count; }
+unsigned mwmp::ClientSession::objectReplicaCount() const { return mImpl->objectReplicaCount; }
 
 bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
 {
@@ -1322,7 +1324,8 @@ namespace
         if (validObjectState(cell, invalid)) return false;
         invalid = dropped; invalid.kind = ObjectKind::Door;
         if (validObjectState(cell, invalid)) return false;
-        return !validObjectState(PlayerCell::exterior("sys::default", 0, 0), dropped);
+        return validObjectState(PlayerCell::exterior("sys::default", 0, 0), dropped)
+            && !validObjectState(PlayerCell::exterior("sys::default", 1, 0), dropped);
     }
 
     bool activationSnapshotTest()
@@ -1386,8 +1389,40 @@ namespace
             && !correctObjectTransform(cell, current, target, std::numeric_limits<float>::infinity());
     }
 
+    bool objectLifecycleTest()
+    {
+        using namespace mwmp;
+        const auto first = PlayerCell::exterior("sys::default", -1, 0);
+        const auto second = PlayerCell::exterior("sys::default", 0, 0);
+        ObjectState dropped{-1, 100, "fixture-item", ObjectKind::GroundItem, true, 3};
+        dropped.position = {-1.f, 1.f, 0.f};
+        ObjectBatch source{1, first, {dropped}, true};
+        dropped.position[0] = 1.f;
+        ObjectBatch destination{2, second, {dropped}, true};
+        if (!validObjectBatch(source) || !validObjectBatch(destination)) return false;
+        RakNet::BitStream packet;
+        if (!writeObjectBatch(packet, RakNet::RakNetGUID{}, source)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; ObjectBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !packet.Read(guid)
+            || !readObjectBatch(packet, decoded) || decoded.objects != source.objects) return false;
+        GroundItemClaims claims;
+        claims.add(1, source); claims.add(2, destination);
+        if (claims.ambiguous(1, 100) || claims.ambiguous(2, 100)) return false;
+        claims.add(1, destination);
+        if (!claims.ambiguous(1, 100) || claims.ambiguous(2, 100)) return false;
+        source.objects.clear(); source.complete = false;
+        if (groundReplicaGone(source, 100, dropped.baseId)) return false;
+        source.complete = true;
+        if (!groundReplicaGone(source, 100, dropped.baseId)) return false;
+        GroundItemClaims after;
+        after.add(1, source); after.add(1, destination);
+        return !after.ambiguous(1, 100);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!objectLifecycleTest()) return 62;
+        std::cout << "MT_OBJECT_LIFECYCLE_OK" << std::endl;
         if (!objectTransformTest()) return 61;
         std::cout << "MT_OBJECT_TRANSFORM_OK" << std::endl;
         if (!activationSnapshotTest()) return 60;
@@ -1449,6 +1484,7 @@ namespace
         chestChanged.position = {80.f, 12.f, 4.f};
         chestChanged.rotation = {0.f, 0.f, 1.25f};
         bool objectTransformSeen = false;
+        bool objectDespawnSent = false, objectDespawnSeen = false;
         mwmp::ActivationObservations activationTracker;
         bool activationSeen = false;
         mwmp::ObjectState object{0, 77, "mt-object-fixture", mwmp::ObjectKind::Door, true, 1, {10.f,20.f,30.f}};
@@ -1548,6 +1584,8 @@ namespace
                     objectSent = session.publishObjects(cell, {object, chest, ground, activator}, true);
                 else if (first && objectSent && !objectChangedSent && age >= std::chrono::milliseconds(4300))
                     objectChangedSent = session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, dropped, activated}, true);
+                else if (first && objectChangedSent && !objectDespawnSent && age >= std::chrono::milliseconds(5200))
+                    objectDespawnSent = session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, activated}, true);
                 if (first && stage == 2 && !npcSent)
                     npcSent = session.publishNpcs(cell, {npc});
                 else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
@@ -1643,6 +1681,8 @@ namespace
                     objectChangedSeen |= matched && chestMatched && groundMatched && summary.matched == 4 && summary.different == 4
                         && !mwmp::groundReplicaGone(batch, dropped.reference, dropped.baseId)
                         && batch.objects == std::vector<mwmp::ObjectState>{objectChanged, chestChanged, groundTaken, dropped, activated};
+                    objectDespawnSeen |= objectChangedSeen && mwmp::groundReplicaGone(batch, dropped.reference, dropped.baseId)
+                        && batch.objects == std::vector<mwmp::ObjectState>{objectChanged, chestChanged, groundTaken, activated};
                 }
             for (const auto& [key, batch] : session.npcSnapshots())
                 if (batch.cell == npcExterior && session.npcSnapshots().contains({key.first, npcNeighbor}))
@@ -1726,12 +1766,13 @@ namespace
             if (acceptedStats.revision >= 3 && acceptedStats.values == statisticsFixture(first, 2)) statisticsAck = true;
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
+            if (!first && seen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_OBJECT_LIFECYCLE_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_OBJECT_TRANSFORM_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_ACTIVATION_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_GROUND_ITEM_ROUNDTRIP_OK B" << std::endl;
@@ -1749,10 +1790,11 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (first && seen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_OBJECT_LIFECYCLE_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_OBJECT_TRANSFORM_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_ACTIVATION_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_GROUND_ITEM_ROUNDTRIP_OK A" << std::endl;

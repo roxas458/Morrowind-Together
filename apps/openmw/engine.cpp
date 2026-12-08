@@ -1224,8 +1224,16 @@ void OMW::Engine::go()
             const auto& cell = visibility.local;
             if (!mMtRemoteValidation)
             {
-                if (!haveLocal || !mMtSession->isConnected() || !mMtSession->hasRemoteObjectAuthority(cell))
+                if (!haveLocal || !mMtSession->isConnected())
                     mtGroundItems.clear(*mWorld);
+                else
+                {
+                    const auto loaded = mwmp::activeNpcCells(mWorld->getPlayerPtr(), mWorld->getWorldScene());
+                    mtGroundItems.prune(*mWorld, [&](mwmp::RemotePlayerId owner, const mwmp::PlayerCell& replicaCell) {
+                        return loaded.contains(replicaCell) && mMtSession->isObjectSnapshotFresh({owner, replicaCell})
+                            && !mMtSession->isLocalPlayer(owner);
+                    });
+                }
                 std::set<mwmp::PlayerCell> ownedContainerCells;
                 for (const auto& [key, batch] : mMtSession->objectSnapshots())
                     if (mMtSession->isLocalPlayer(key.first) && mMtSession->isObjectSnapshotFresh(key))
@@ -1241,6 +1249,7 @@ void OMW::Engine::go()
                     mMtSession->setDoorsChanged(0);
                     mMtSession->setContainersChanged(0);
                     mMtSession->setObjectTransformsChanged(0);
+                    mMtSession->setObjectReplicaCount(0);
                     mtPreviousObjectBinding = now;
                     mtObjectBindingCell = {};
                 }
@@ -1256,15 +1265,23 @@ void OMW::Engine::go()
                             && mMtSession->isObjectSnapshotFresh({owner, observedCell});
                     });
                     mwmp::ObjectCellClaims claims;
+                    mwmp::GroundItemClaims groundClaims;
                     for (const auto& [key, batch] : mMtSession->objectSnapshots())
-                        if (cells.contains(batch.cell) && mMtSession->isObjectSnapshotFresh(key)) claims.add(batch);
+                        if (cells.contains(batch.cell) && mMtSession->isObjectSnapshotFresh(key))
+                        {
+                            claims.add(batch);
+                            if (!mMtSession->isLocalPlayer(key.first))
+                            {
+                                groundClaims.add(key.first, batch);
+                                mtGroundItems.reconcileMissing(*mWorld, key.first, batch);
+                            }
+                        }
                     for (const auto& [key, batch] : mMtSession->objectSnapshots())
                     {
                         const auto store = cells.find(batch.cell);
                         if (store == cells.end() || mMtSession->isLocalPlayer(key.first)
                             || !mMtSession->isObjectSnapshotFresh(key)) continue;
-                        if (batch.cell == cell && cell.kind == mwmp::CellKind::Interior)
-                            transformsChanged += mtGroundItems.update(*mWorld, mWorld->getPlayerPtr(), key.first, batch, objectElapsed);
+                        transformsChanged += mtGroundItems.update(*mWorld, store->second, key.first, batch, groundClaims, objectElapsed);
                         summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
                                 if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, 0.25f)) ++doorsChanged;
@@ -1296,6 +1313,7 @@ void OMW::Engine::go()
                     mMtSession->setDoorsChanged(doorsChanged);
                     mMtSession->setContainersChanged(containersChanged);
                     mMtSession->setObjectTransformsChanged(transformsChanged);
+                    mMtSession->setObjectReplicaCount(static_cast<unsigned>(mtGroundItems.count()));
                     mtPreviousObjectBinding = now;
                     mtObjectBindingCell = cell;
                     mtNextObjectBinding = now + std::chrono::milliseconds(250);
@@ -1409,7 +1427,8 @@ void OMW::Engine::go()
                     {
                         if (mMtSession->hasRemoteObjectAuthority(objectCell)) continue;
                         bool complete = false;
-                        const auto objects = mwmp::captureObjects(store, complete);
+                        const auto objects = mwmp::captureObjects(store, complete,
+                            [&](const MWWorld::Ptr& ptr) { return mtGroundItems.isReplica(ptr); });
                         mMtSession->publishObjects(objectCell, objects, complete);
                     }
                     mtNextObject = now + std::chrono::seconds(1);

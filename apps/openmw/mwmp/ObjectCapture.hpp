@@ -36,7 +36,7 @@ namespace mwmp
         const auto base = ptr.getCellRef().getRefId();
         if (!kind || !base.is<ESM::StringRefId>()) return std::nullopt;
         if (!ref.hasContentFile() && (*kind != ObjectKind::GroundItem || ref.mContentFile != -1
-            || cell.kind != CellKind::Interior || !ptr.getRefData().isEnabled()
+            || !ptr.getRefData().isEnabled()
             || ptr.getCellRef().getCount(false) <= 0)) return std::nullopt;
         const auto& pos = ptr.getRefData().getPosition();
         ObjectState value{ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()), *kind,
@@ -74,7 +74,8 @@ namespace mwmp
     }
 
     // Read-only capture of native, content-backed interactive ESM3 objects.
-    inline std::vector<ObjectState> captureObjects(MWWorld::CellStore* store, bool& complete)
+    template<class Excluded>
+    inline std::vector<ObjectState> captureObjects(MWWorld::CellStore* store, bool& complete, Excluded&& excluded)
     {
         complete = false;
         std::vector<ObjectState> objects;
@@ -84,10 +85,11 @@ namespace mwmp
         bool incomplete = false;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         const bool visited = store->forEach([&](const MWWorld::Ptr& ptr) {
+            if (excluded(ptr)) return true;
             const auto kind = nativeObjectKind(ptr);
             if (!kind) return true;
             if (!ptr.getCellRef().hasContentFile() && (*kind != ObjectKind::GroundItem
-                || cell.kind != CellKind::Interior || !ptr.getRefData().isEnabled()
+                || !ptr.getRefData().isEnabled()
                 || ptr.getCellRef().getCount(false) <= 0)) return true;
             auto value = captureObjectState(ptr, cell);
             if (!value || !ids.emplace(value->contentFile, value->reference).second || objects.size() >= maxObjectStates)

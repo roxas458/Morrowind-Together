@@ -34,7 +34,7 @@ namespace mwmp
     inline bool validObjectState(const PlayerCell& cell, const ObjectState& value)
     {
         if (value.contentFile < -1 || value.contentFile >= 1000 || !value.reference
-            || (value.contentFile == -1 && (value.kind != ObjectKind::GroundItem || cell.kind != CellKind::Interior
+            || (value.contentFile == -1 && (value.kind != ObjectKind::GroundItem
                 || !value.enabled || !value.count))
             || value.baseId.empty() || value.baseId.size() > 128 || value.baseId.find('\0') != std::string::npos
             || static_cast<unsigned>(value.kind) > static_cast<unsigned>(ObjectKind::GroundItem)

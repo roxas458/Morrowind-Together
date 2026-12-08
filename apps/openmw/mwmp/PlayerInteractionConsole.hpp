@@ -56,7 +56,8 @@ namespace mwmp
                 + ", different state: " + std::to_string(status.different)
                 + ", doors updated: " + std::to_string(session.doorsChanged())
                 + ", containers updated: " + std::to_string(session.containersChanged())
-                + ", object transforms updated: " + std::to_string(session.objectTransformsChanged()));
+                + ", object transforms updated: " + std::to_string(session.objectTransformsChanged())
+                + ", generated object replicas: " + std::to_string(session.objectReplicaCount()));
         }
         else if (command == "/mt objects")
         {

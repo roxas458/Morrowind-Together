@@ -21,7 +21,7 @@ namespace mwmp
         if (verifiedReplica)
         {
             if (target.kind != ObjectKind::GroundItem || target.contentFile != -1
-                || local->contentFile != -1 || cell.kind != CellKind::Interior) return false;
+                || local->contentFile != -1) return false;
         }
         else if (target.contentFile < 0 || objectKey(*local) != objectKey(target)) return false;
 

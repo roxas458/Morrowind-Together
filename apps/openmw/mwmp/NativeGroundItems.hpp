@@ -17,24 +17,23 @@ namespace mwmp
         return true;
     }
 
-    // Generated IDs are owner-local. Never promote remote replicas into locally published objects.
+    // Generated IDs are owner-local; replicas are never published as local objects.
     class NativeGroundItems
     {
+        using Key = std::pair<RemotePlayerId, std::uint32_t>;
         struct Replica
         {
             ESM::RefNum local;
             std::string base;
             const MWWorld::LiveCellRefBase* identity;
+            PlayerCell cell;
         };
-        std::map<std::uint32_t, Replica> mReplicas;
-        RemotePlayerId mOwner{};
-        PlayerCell mCell;
+        std::map<Key, Replica> mReplicas;
         MWWorld::Ptr resolve(const Replica& replica) const
         {
             const auto ptr = MWBase::Environment::get().getWorldModel()->getPtr(replica.local);
             if (ptr.isEmpty() || ptr.mRef != replica.identity || !ptr.isInCell()
                 || ptr.getCellRef().hasContentFile() || ptr.getCellRef().getCount() <= 0
-                || captureCell(*ptr.getCell()->getCell()) != mCell
                 || canonicalCellId(ptr.getCellRef().getRefId().toString()) != canonicalCellId(replica.base))
                 return {};
             return ptr;
@@ -45,41 +44,66 @@ namespace mwmp
             if (!ptr.isEmpty()) world.deleteObject(ptr);
         }
     public:
+        bool isReplica(const MWWorld::Ptr& ptr) const
+        {
+            if (ptr.isEmpty()) return false;
+            for (const auto& [key, replica] : mReplicas)
+                if (replica.identity == ptr.mRef && replica.local == ptr.getCellRef().getRefNum()) return true;
+            return false;
+        }
         void clear(MWBase::World& world)
         {
-            for (const auto& [id, replica] : mReplicas) remove(world, replica);
-            mReplicas.clear(); mOwner = {}; mCell = {};
+            for (const auto& [key, replica] : mReplicas) remove(world, replica);
+            mReplicas.clear();
         }
-        unsigned update(MWBase::World& world, const MWWorld::Ptr& player, RemotePlayerId owner, const ObjectBatch& batch, float elapsed)
+        template<class Keep> void prune(MWBase::World& world, Keep&& keep)
         {
-            if (player.isEmpty() || !player.isInCell() || batch.cell.kind != CellKind::Interior
-                || captureCell(*player.getCell()->getCell()) != batch.cell)
-            { clear(world); return 0; }
-            if (mCell != batch.cell || mOwner != owner)
-            { clear(world); mCell = batch.cell; mOwner = owner; }
             for (auto it = mReplicas.begin(); it != mReplicas.end();)
             {
-                if (groundReplicaGone(batch, it->first, it->second.base))
-                { remove(world, it->second); it = mReplicas.erase(it); }
+                if (!keep(it->first.first, it->second.cell))
+                {
+                    remove(world, it->second);
+                    it = mReplicas.erase(it);
+                }
                 else if (resolve(it->second).isEmpty()) it = mReplicas.erase(it);
                 else ++it;
             }
+        }
+        void reconcileMissing(MWBase::World& world, RemotePlayerId owner, const ObjectBatch& batch)
+        {
+            if (!validObjectBatch(batch)) return;
+            for (auto it = mReplicas.begin(); it != mReplicas.end();)
+            {
+                if (it->first.first == owner && it->second.cell == batch.cell
+                    && groundReplicaGone(batch, it->first.second, it->second.base))
+                {
+                    remove(world, it->second);
+                    it = mReplicas.erase(it);
+                }
+                else ++it;
+            }
+        }
+        unsigned update(MWBase::World& world, MWWorld::CellStore* store, RemotePlayerId owner,
+            const ObjectBatch& batch, const GroundItemClaims& claims, float elapsed)
+        {
+            if (!store || captureCell(*store->getCell()) != batch.cell || !validObjectBatch(batch)) return 0;
             unsigned transforms = 0;
             for (const auto& value : batch.objects)
             {
                 if (value.contentFile != -1 || value.kind != ObjectKind::GroundItem
-                    || !validObjectState(batch.cell, value)) continue;
-                auto it = mReplicas.find(value.reference);
+                    || claims.ambiguous(owner, value.reference)) continue;
+                const Key key{owner, value.reference};
+                auto it = mReplicas.find(key);
+                if (it != mReplicas.end() && (it->second.cell != batch.cell
+                    || canonicalCellId(it->second.base) != canonicalCellId(value.baseId))) continue;
                 if (it == mReplicas.end())
                 {
-                    if (mReplicas.size() >= maxObjectStates) continue;
+                    if (mReplicas.size() >= 9 * maxObjectStates) continue;
                     bool conflict = false;
-                    player.getCell()->forEach([&](const MWWorld::Ptr& ptr) {
+                    store->forEach([&](const MWWorld::Ptr& ptr) {
                         if (ptr.getCellRef().hasContentFile() || ptr.getCellRef().getCount() <= 0
-                            || canonicalCellId(ptr.getCellRef().getRefId().toString()) != canonicalCellId(value.baseId))
-                            return true;
-                        for (const auto& [id, replica] : mReplicas)
-                            if (replica.identity == ptr.mRef) return true;
+                            || canonicalCellId(ptr.getCellRef().getRefId().toString()) != canonicalCellId(value.baseId)
+                            || isReplica(ptr)) return true;
                         conflict = true; return false;
                     });
                     if (conflict) continue;
@@ -88,16 +112,16 @@ namespace mwmp
                     MWWorld::ManualRef source(world.getStore(), id, static_cast<int>(value.count));
                     ESM::Position pos{};
                     for (unsigned i = 0; i < 3; ++i) { pos.pos[i] = value.position[i]; pos.rot[i] = value.rotation[i]; }
-                    const auto ptr = world.placeObject(source.getPtr(), player.getCell(), pos);
+                    const auto ptr = world.placeObject(source.getPtr(), store, pos);
                     if (ptr.isEmpty() || ptr.getCellRef().hasContentFile()) continue;
                     MWBase::Environment::get().getWorldModel()->registerPtr(ptr);
-                    it = mReplicas.emplace(value.reference, Replica{ptr.getCellRef().getRefNum(), value.baseId, ptr.mRef}).first;
+                    it = mReplicas.emplace(key, Replica{ptr.getCellRef().getRefNum(), value.baseId, ptr.mRef, batch.cell}).first;
                 }
                 const auto ptr = resolve(it->second);
-                if (!ptr.isEmpty() && ptr.getCellRef().getCount() != static_cast<int>(value.count))
+                if (ptr.isEmpty() || captureCell(*ptr.getCell()->getCell()) != batch.cell) continue;
+                if (ptr.getCellRef().getCount() != static_cast<int>(value.count))
                     ptr.getCellRef().setCount(static_cast<int>(value.count));
-                if (!ptr.isEmpty() && applyNativeObjectTransform(world, ptr, batch.cell, value, elapsed, true))
-                    ++transforms;
+                if (applyNativeObjectTransform(world, ptr, batch.cell, value, elapsed, true)) ++transforms;
             }
             return transforms;
         }
