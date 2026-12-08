@@ -1,0 +1,9 @@
+# 0.7.7 Quest Rewards Synchronization
+
+Protocol 39 carries bounded, observational reward candidates in the revisioned journal snapshot. When connected with a running game, capture surrounds successful native dialogue result script execution with journal and inventory snapshots. A candidate requires one new unambiguous forward journal record and positive net item gains. Gold is the standard gold_001 item. Unrelated inventory changes outside that execution, ambiguous stage transitions, unsupported inventories, losses and empty gains are not credited.
+
+The local ledger retains up to 16 distinct quest/INFO entries, up to 8 distinct items per candidate. Repeated observations of the same key never accumulate; conflicting observations or overflow mark the ledger incomplete. Capture resets on connection/state change and dialogue-manager clear. Server validates authenticated journal publisher, revision, bounded records and item quantities using the existing journal transport; clients receive replacement snapshots, including late join. Packet cap increases to 60000 bytes. /mt questrewards displays peer observations.
+
+Observational only: correlation is not proof of reward provenance. No inventory mutation, payout, shared entitlement, persistent claim ledger, or remote script execution. Rewards without a new journal record in the same synchronous dialogue result script (including later independent scripts, many mod scripts, skill or reputation rewards) are not captured. Partial inventory/history and simultaneous stage changes may prevent attribution. Duplicate suppression is session-local, not anti-cheat or persistent protection against repeated native payouts. Quest Authority is the next planned step.
+
+Pure reward planning/ledger fixtures and journal codec/A-B fixtures are included but not run. Native integration is not compiled or playtested. Both client and server require protocol 39.
