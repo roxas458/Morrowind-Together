@@ -798,6 +798,8 @@ namespace MWGui
 
     void DialogueWindow::onGoodbyeActivated()
     {
+        mMtDialogueTopic.clear();
+        mMtChoiceState = {};
         MWBase::Environment::get().getDialogueManager()->goodbyeSelected();
         MWBase::Environment::get().getWindowManager()->removeGuiMode(MWGui::GM_Dialogue);
         resetReference();
@@ -854,6 +856,8 @@ namespace MWGui
 
     void DialogueWindow::onReferenceUnavailable()
     {
+        mMtDialogueTopic.clear();
+        mMtChoiceState = {};
         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Dialogue);
     }
 
