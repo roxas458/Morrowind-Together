@@ -765,7 +765,7 @@ namespace MWGui
     {
         auto state = mMtChoiceState;
         if (mPtr.isEmpty()) return {};
-        const auto* manager = MWBase::Environment::get().getDialogueManager();
+        const auto manager = MWBase::Environment::get().getDialogueManager();
         state.awaiting = manager->isInChoice() && !manager->isGoodbye();
         if (!state.awaiting) return state;
         for (const auto& choice : manager->getChoices())
@@ -784,7 +784,7 @@ namespace MWGui
             onGoodbyeActivated();
             return;
         }
-        auto* manager = MWBase::Environment::get().getDialogueManager();
+        const auto manager = MWBase::Environment::get().getDialogueManager();
         const auto& choices = manager->getChoices();
         if (!mPtr.isEmpty() && manager->isInChoice() && !manager->isGoodbye()
             && std::any_of(choices.begin(), choices.end(), [id](const auto& choice) { return choice.second == id; }))
