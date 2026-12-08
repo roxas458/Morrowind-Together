@@ -61,13 +61,18 @@ namespace mwmp
                 object.activationRevision = 0;
                 observed.emplace(objectKey(object), std::move(object));
             }
+            if (!batch.complete && observed.empty()) return nullptr;
             auto old = cells.find(batch.cell);
             if (!batch.complete && old != cells.end() && old->second.archive)
             {
                 // Incomplete observations do not imply absence. Keep the last known
                 // records for missing static IDs, including explicit count-zero tombstones.
                 for (const auto& value : old->second.archive->objects)
-                    observed.try_emplace(objectKey(value), value);
+                {
+                    const auto [it, inserted] = observed.try_emplace(objectKey(value), value);
+                    if (!inserted && (canonicalCellId(it->second.baseId) != canonicalCellId(value.baseId)
+                        || it->second.kind != value.kind)) return nullptr;
+                }
             }
             if (observed.size() > maxObjectStates || (!batch.complete && observed.empty())) return nullptr;
             ObjectBatch archive{1, batch.cell, {}, batch.complete};
