@@ -1,0 +1,5 @@
+# 0.7.5 Dialogue Topics Synchronization
+
+Protocol 37 extends the revisioned dialogue session with the last observed topic ID. Native GUI topic activation captures the topic from the list, text link or controller path; new conversations and real closes clear it. Capture canonicalizes IDs, limits them to 128 bytes and omits invalid topics. Existing authenticated server validation, scope checks, revision filtering, acknowledgements, active heartbeats and late-join replay carry the extended state. Packet cap is 768 bytes. /mt dialogues and /mt dialoguetopics display the last selected topic of fresh remote sessions; /mt topics remains the journal topic list.
+
+This is observational state, not a reliable history of every click. Rapid or repeated selections can be coalesced. No remote GUI opening, response text, dialogue choices, script execution or quest side effects. Generated NPC references remain unsupported. Codec fixture now tests topics and invalid IDs; A/B fixture requires an initial topic, changed topic and cleared close. No build or gameplay validation has been run. Both server and clients require protocol 37.
