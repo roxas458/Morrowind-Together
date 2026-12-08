@@ -12,6 +12,7 @@
 #include <components/openmw-mp/WorldSync.hpp>
 #include <components/openmw-mp/RegionalWeather.hpp>
 #include <components/openmw-mp/GlobalSync.hpp>
+#include <components/openmw-mp/CellProgress.hpp>
 #include <components/openmw-mp/DialogueSession.hpp>
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
@@ -92,6 +93,7 @@ namespace mwmp
         const RegionalWeather& regionalWeather() const;
         bool publishGlobals(const SharedGlobals& values);
         const GlobalCheckpoint& sharedGlobals() const;
+        const CellProgressMap& cellProgress() const;
         bool publishWorld(const WorldValues& values);
         const SharedWorld& sharedWorld() const;
         bool publishJournal(const JournalValues& values);
