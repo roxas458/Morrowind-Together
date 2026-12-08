@@ -379,6 +379,8 @@ namespace MWBase
 
         /// open or close a non-teleport door (depending on current state)
         virtual bool mtContainerAccessAllowed(const MWWorld::Ptr&) const { return true; }
+        virtual bool mtGroundItemAccessAllowed(const MWWorld::Ptr&) const { return true; }
+        virtual bool mtGroundDropAllowed() const { return true; }
         virtual void activateDoor(const MWWorld::Ptr& door) = 0;
         /// update movement state of a non-teleport door as specified
         /// @param state see MWClass::setDoorState

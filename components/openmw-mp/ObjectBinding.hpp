@@ -51,7 +51,8 @@ namespace mwmp
     public:
         void add(const ObjectBatch& batch)
         {
-            for (const auto& value : batch.objects) ++mClaims[objectKey(value)];
+            for (const auto& value : batch.objects)
+                if (value.contentFile >= 0) ++mClaims[objectKey(value)];
         }
         bool ambiguous(const ObjectState& value) const
         {
@@ -88,6 +89,7 @@ namespace mwmp
             return summary;
         for (const auto& value : batch.objects)
         {
+            if (value.contentFile < 0) continue; // owner-scoped generated items have a separate resolver
             if (claims.ambiguous(value)) { ++summary.ambiguous; continue; }
             const auto [result, handle] = index.find(value);
             switch (result)

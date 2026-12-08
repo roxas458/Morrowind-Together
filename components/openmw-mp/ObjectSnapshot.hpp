@@ -7,7 +7,7 @@
 
 namespace mwmp
 {
-    enum class ObjectKind : std::uint8_t { Door, Container, Activator };
+    enum class ObjectKind : std::uint8_t { Door, Container, Activator, GroundItem };
     struct ObjectState
     {
         std::int32_t contentFile = -1;
@@ -32,12 +32,16 @@ namespace mwmp
     };
     inline bool validObjectState(const PlayerCell& cell, const ObjectState& value)
     {
-        if (value.contentFile < 0 || value.contentFile >= 1000 || !value.reference
+        if (value.contentFile < -1 || value.contentFile >= 1000 || !value.reference
+            || (value.contentFile == -1 && (value.kind != ObjectKind::GroundItem || cell.kind != CellKind::Interior
+                || !value.enabled || !value.count))
             || value.baseId.empty() || value.baseId.size() > 128 || value.baseId.find('\0') != std::string::npos
-            || static_cast<unsigned>(value.kind) > static_cast<unsigned>(ObjectKind::Activator)
+            || static_cast<unsigned>(value.kind) > static_cast<unsigned>(ObjectKind::GroundItem)
             || value.count > 1000000 || !std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f
             || !npcPositionInCell(cell, value.position)) return false;
         for (auto v : value.rotation) if (!std::isfinite(v) || std::abs(v) > 1000.f) return false;
+        if (value.kind == ObjectKind::GroundItem && (value.count > maxContainerItemCount
+            || std::abs(value.scale - 1.f) > 0.001f)) return false;
         return validDoorSnapshot(value.door) && (!value.door.present || value.kind == ObjectKind::Door)
             && validContainerSnapshot(value.container) && (!value.container.present || value.kind == ObjectKind::Container);
     }

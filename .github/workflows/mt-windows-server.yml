@@ -1,8 +1,6 @@
-name: Morrowind Together - Windows container synchronization validation
+name: Morrowind Together - Windows manual validation
 on:
   workflow_dispatch:
-  push:
-    branches: [container-sync-0.6.3]
 permissions:
   contents: read
 concurrency:

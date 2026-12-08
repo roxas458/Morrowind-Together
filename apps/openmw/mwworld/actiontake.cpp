@@ -19,6 +19,7 @@ namespace MWWorld
 
     void ActionTake::executeImp(const Ptr& actor)
     {
+        if (!MWBase::Environment::get().getWorld()->mtGroundItemAccessAllowed(getTarget())) return;
         // When in GUI mode, we should use drag and drop
         if (actor == MWBase::Environment::get().getWorld()->getPlayerPtr())
         {

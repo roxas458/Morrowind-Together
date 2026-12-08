@@ -11,7 +11,7 @@ mark("MT_LUA_SCRIPT_LOADED")
 function OnServerInit()
     assert(tes3mp.GetAttributeCount() == 8)
     assert(tes3mp.GetSkillCount() == 27)
-    assert(tonumber(tes3mp.GetProtocolVersion()) == 29)
+    assert(tonumber(tes3mp.GetProtocolVersion()) == 30)
     mark("MT_LUA_INIT_OK")
 end
 

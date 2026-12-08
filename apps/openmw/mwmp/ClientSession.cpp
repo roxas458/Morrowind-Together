@@ -5,6 +5,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
 #include <components/openmw-mp/Packets/Object/ObjectSnapshot.hpp>
+#include <components/openmw-mp/GroundItemSync.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/NpcLifecycle.hpp>
 #include <components/openmw-mp/NpcStability.hpp>
@@ -1294,8 +1295,36 @@ namespace
         return !validObjectBatch(batch);
     }
 
+    bool groundItemTest()
+    {
+        using namespace mwmp;
+        const auto cell = PlayerCell::interior("test");
+        ObjectState placed{0, 99, "fixture-item", ObjectKind::GroundItem};
+        ObjectState taken = placed; taken.count = 0;
+        ObjectState dropped{-1, 100, "fixture-item", ObjectKind::GroundItem, true, 3};
+        ObjectBatch batch{1, cell, {taken, dropped}, true};
+        RakNet::BitStream packet;
+        if (!writeObjectBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; ObjectBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !packet.Read(guid)
+            || !readObjectBatch(packet, decoded) || decoded.objects != batch.objects) return false;
+        if (!staticGroundCountAllowed(placed, taken) || staticGroundCountAllowed(taken, placed)
+            || staticGroundCountAllowed(placed, dropped) || groundReplicaGone(batch, 100, dropped.baseId)) return false;
+        batch.objects.pop_back();
+        if (!groundReplicaGone(batch, 100, dropped.baseId)) return false;
+        batch.complete = false;
+        if (groundReplicaGone(batch, 100, dropped.baseId)) return false;
+        auto invalid = dropped; invalid.count = 0;
+        if (validObjectState(cell, invalid)) return false;
+        invalid = dropped; invalid.kind = ObjectKind::Door;
+        if (validObjectState(cell, invalid)) return false;
+        return !validObjectState(PlayerCell::exterior("sys::default", 0, 0), dropped);
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!groundItemTest()) return 59;
+        std::cout << "MT_GROUND_ITEM_CODEC_OK" << std::endl;
         if (!containerSnapshotTest()) return 58;
         std::cout << "MT_CONTAINER_CODEC_DELTA_OK" << std::endl;
         if (!doorSnapshotTest()) return 57;
@@ -1343,6 +1372,9 @@ namespace
         mwmp::ObjectState chest{0, 88, "mt-container-fixture", mwmp::ObjectKind::Container};
         chest.container = {true, {{"mt-item-a", 5}, {"mt-item-b", 2}}};
         auto chestChanged = chest; chestChanged.container = {true, {{"mt-item-a", 2}, {"mt-item-c", 4}}};
+        mwmp::ObjectState ground{0, 99, "mt-ground-fixture", mwmp::ObjectKind::GroundItem};
+        auto groundTaken = ground; groundTaken.count = 0;
+        mwmp::ObjectState dropped{-1, 100, "mt-drop-fixture", mwmp::ObjectKind::GroundItem, true, 2};
         mwmp::ObjectState object{0, 77, "mt-object-fixture", mwmp::ObjectKind::Door, true, 1, {10.f,20.f,30.f}};
         object.door = {true, false, true, 50, mwmp::DoorMotion::Idle, 0.f};
         auto objectChanged = object; objectChanged.rotation[2] = 1.f;
@@ -1437,9 +1469,9 @@ namespace
                     suppressionSeen = session.npcSuppressedCount() > 0;
                 }
                 if (first && stage == 2 && !objectSent)
-                    objectSent = session.publishObjects(cell, {object, chest}, true);
+                    objectSent = session.publishObjects(cell, {object, chest, ground}, true);
                 else if (first && objectSent && !objectChangedSent && age >= std::chrono::milliseconds(4300))
-                    objectChangedSent = session.publishObjects(cell, {objectChanged, chestChanged}, true);
+                    objectChangedSent = session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, dropped}, true);
                 if (first && stage == 2 && !npcSent)
                     npcSent = session.publishNpcs(cell, {npc});
                 else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
@@ -1490,8 +1522,9 @@ namespace
                     mwmp::ObjectBindingIndex<int> index;
                     index.add(object.contentFile, object.reference, object.baseId, object.kind, 17);
                     index.add(chest.contentFile, chest.reference, chest.baseId, chest.kind, 18);
+                    index.add(ground.contentFile, ground.reference, ground.baseId, ground.kind, 19);
                     mwmp::ObjectCellClaims claims; claims.add(batch);
-                    bool matched = false, chestMatched = false;
+                    bool matched = false, chestMatched = false, groundMatched = false;
                     const auto summary = mwmp::bindObjectBatch(batch.cell, batch, index, claims,
                         [&](int handle, const mwmp::ObjectState& value) {
                             if (handle == 17)
@@ -1506,12 +1539,18 @@ namespace
                                     && *plan == mwmp::ContainerDelta{{"mt-item-a", -3}, {"mt-item-b", -2}, {"mt-item-c", 4}}));
                                 return !mwmp::sameObjectState(chest, value);
                             }
+                            if (handle == 19)
+                            {
+                                groundMatched = mwmp::staticGroundCountAllowed(ground, value);
+                                return value != ground;
+                            }
                             return true;
                         });
-                    objectSeen |= matched && chestMatched && summary.matched == 2 && summary.different == 0
-                        && batch.objects == std::vector<mwmp::ObjectState>{object, chest};
-                    objectChangedSeen |= matched && chestMatched && summary.matched == 2 && summary.different == 2
-                        && batch.objects == std::vector<mwmp::ObjectState>{objectChanged, chestChanged};
+                    objectSeen |= matched && chestMatched && groundMatched && summary.matched == 3 && summary.different == 0
+                        && batch.objects == std::vector<mwmp::ObjectState>{object, chest, ground};
+                    objectChangedSeen |= matched && chestMatched && groundMatched && summary.matched == 3 && summary.different == 3
+                        && !mwmp::groundReplicaGone(batch, dropped.reference, dropped.baseId)
+                        && batch.objects == std::vector<mwmp::ObjectState>{objectChanged, chestChanged, groundTaken, dropped};
                 }
             for (const auto& [key, batch] : session.npcSnapshots())
                 if (batch.cell == npcExterior && session.npcSnapshots().contains({key.first, npcNeighbor}))
@@ -1601,6 +1640,7 @@ namespace
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_GROUND_ITEM_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_CONTAINER_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_DOOR_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_OBJECT_ROUNDTRIP_OK B" << std::endl;
@@ -1619,6 +1659,7 @@ namespace
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_GROUND_ITEM_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_CONTAINER_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_DOOR_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_OBJECT_ROUNDTRIP_OK A" << std::endl;

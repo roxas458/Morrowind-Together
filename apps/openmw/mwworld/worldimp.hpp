@@ -482,6 +482,8 @@ namespace MWWorld
         bool syncMtDoorAngle(const MWWorld::Ptr& door, float target, float elapsed);
         void setMtContainerAuthority(bool active, std::set<mwmp::PlayerCell> cells);
         bool mtContainerAccessAllowed(const MWWorld::Ptr& ptr) const override;
+        bool mtGroundItemAccessAllowed(const MWWorld::Ptr& ptr) const override;
+        bool mtGroundDropAllowed() const override;
 
         void getActorsStandingOn(const MWWorld::ConstPtr& object,
             std::vector<MWWorld::Ptr>& actors) override; ///< get a list of actors standing on \a object

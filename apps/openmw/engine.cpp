@@ -10,6 +10,7 @@
 #include "mwmp/NativeNpcCells.hpp"
 #include "mwmp/NativeDoorSync.hpp"
 #include "mwmp/NativeContainerSync.hpp"
+#include "mwmp/NativeGroundItems.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1121,6 +1122,7 @@ void OMW::Engine::go()
     auto mtPreviousNpcBinding = mtNextSnapshot;
     mwmp::PlayerCell mtBindingCell;
     mwmp::NativeNpcLifecycle mtNpcLifecycle;
+    mwmp::NativeGroundItems mtGroundItems;
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
     bool mtWasConnected = mMtSession && mMtSession->isConnected();
@@ -1218,6 +1220,8 @@ void OMW::Engine::go()
             const auto& cell = visibility.local;
             if (!mMtRemoteValidation)
             {
+                if (!haveLocal || !mMtSession->isConnected() || !mMtSession->hasRemoteObjectAuthority(cell))
+                    mtGroundItems.clear(*mWorld);
                 std::set<mwmp::PlayerCell> ownedContainerCells;
                 for (const auto& [key, batch] : mMtSession->objectSnapshots())
                     if (mMtSession->isLocalPlayer(key.first) && mMtSession->isObjectSnapshotFresh(key))
@@ -1246,11 +1250,14 @@ void OMW::Engine::go()
                         const auto store = cells.find(batch.cell);
                         if (store == cells.end() || mMtSession->isLocalPlayer(key.first)
                             || !mMtSession->isObjectSnapshotFresh(key)) continue;
+                        if (batch.cell == cell && cell.kind == mwmp::CellKind::Interior)
+                            mtGroundItems.update(*mWorld, mWorld->getPlayerPtr(), key.first, batch);
                         summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
                                 if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, 0.25f)) ++doorsChanged;
                                 if (!mWindowManager->containsMode(MWGui::GM_Container)
                                     && mwmp::applyNativeContainer(ptr, batch.cell, remote)) ++containersChanged;
+                                mwmp::applyStaticGroundItem(*mWorld, ptr, batch.cell, remote);
                                 const auto local = mwmp::captureObjectState(ptr, batch.cell);
                                 return !local || !mwmp::sameObjectState(*local, remote);
                             }));
@@ -1509,6 +1516,7 @@ void OMW::Engine::go()
 #ifdef MT_CLIENT_INTEGRATION
     mViewer->stopThreading();
     if (mMtSession) mWindowManager->setInteractiveConsoleHandler({});
+    mtGroundItems.clear(*mWorld);
     mtNpcLifecycle.clear(*mWorld);
     mMtRemoteView.reset();
     mMtSession.reset();

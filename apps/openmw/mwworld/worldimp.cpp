@@ -2365,6 +2365,22 @@ namespace MWWorld
         return ptr.isInCell() && mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
     }
 
+    bool World::mtGroundItemAccessAllowed(const Ptr& ptr) const
+    {
+        if (!mMtContainerAuthorityActive || ptr.isEmpty() || !ptr.isInCell()) return true;
+        const auto type = ptr.getType();
+        if (type != ESM::REC_ALCH && type != ESM::REC_INGR && type != ESM::REC_MISC) return true;
+        return mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
+    }
+
+    bool World::mtGroundDropAllowed() const
+    {
+        if (!mMtContainerAuthorityActive) return true;
+        const auto player = getPlayerPtr();
+        return !player.isEmpty() && player.isInCell()
+            && mMtOwnedContainerCells.contains(mwmp::captureCell(*player.getCell()->getCell()));
+    }
+
     bool World::syncMtDoorAngle(const Ptr& door, float target, float elapsed)
     {
         if (door.isEmpty() || !door.isInCell() || !door.getClass().isDoor()

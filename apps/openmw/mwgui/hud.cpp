@@ -162,6 +162,7 @@ namespace MWGui
 
     void HUD::dropDraggedItem(float mouseX, float mouseY)
     {
+        if (!MWBase::Environment::get().getWorld()->mtGroundDropAllowed()) return;
         if (!mDragAndDrop->mIsOnDragAndDrop)
             return;
 
@@ -179,6 +180,7 @@ namespace MWGui
         MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
         if (mDragAndDrop->mIsOnDragAndDrop)
         {
+            if (!MWBase::Environment::get().getWorld()->mtGroundDropAllowed()) return;
             const MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
             const MyGUI::IntPoint cursorPosition = MyGUI::InputManager::getInstance().getMousePosition();
             const float cursorX = cursorPosition.left / static_cast<float>(viewSize.width);

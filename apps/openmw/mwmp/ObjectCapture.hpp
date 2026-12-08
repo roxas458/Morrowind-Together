@@ -17,6 +17,12 @@ namespace mwmp
             case ESM::REC_DOOR: return ObjectKind::Door;
             case ESM::REC_CONT: return ObjectKind::Container;
             case ESM::REC_ACTI: return ObjectKind::Activator;
+            case ESM::REC_ALCH:
+            case ESM::REC_INGR:
+            case ESM::REC_MISC:
+                if (simpleContainerItem(ptr) && std::abs(ptr.getCellRef().getScale() - 1.f) <= 0.001f
+                    && !ptr.getRefData().isDeletedByContentFile()) return ObjectKind::GroundItem;
+                return std::nullopt;
             default: return std::nullopt;
         }
     }
@@ -27,7 +33,10 @@ namespace mwmp
         const auto kind = nativeObjectKind(ptr);
         const auto ref = ptr.getCellRef().getRefNum();
         const auto base = ptr.getCellRef().getRefId();
-        if (!kind || !ref.hasContentFile() || !base.is<ESM::StringRefId>()) return std::nullopt;
+        if (!kind || !base.is<ESM::StringRefId>()) return std::nullopt;
+        if (!ref.hasContentFile() && (*kind != ObjectKind::GroundItem || ref.mContentFile != -1
+            || cell.kind != CellKind::Interior || !ptr.getRefData().isEnabled()
+            || ptr.getCellRef().getCount(false) <= 0)) return std::nullopt;
         const auto& pos = ptr.getRefData().getPosition();
         ObjectState value{ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()), *kind,
             ptr.getRefData().isEnabled(), static_cast<std::uint32_t>(std::max(0, ptr.getCellRef().getCount())),
@@ -55,6 +64,7 @@ namespace mwmp
                 }
             }
         }
+        if (*kind == ObjectKind::GroundItem && ptr.getCellRef().getCount(false) < 0) return std::nullopt;
         if (*kind == ObjectKind::Container) value.container = captureNativeContainer(ptr);
         if (!validObjectState(cell, value)) return std::nullopt;
         return value;
@@ -71,7 +81,11 @@ namespace mwmp
         bool incomplete = false;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         const bool visited = store->forEach([&](const MWWorld::Ptr& ptr) {
-            if (!nativeObjectKind(ptr) || !ptr.getCellRef().hasContentFile()) return true;
+            const auto kind = nativeObjectKind(ptr);
+            if (!kind) return true;
+            if (!ptr.getCellRef().hasContentFile() && (*kind != ObjectKind::GroundItem
+                || cell.kind != CellKind::Interior || !ptr.getRefData().isEnabled()
+                || ptr.getCellRef().getCount(false) <= 0)) return true;
             auto value = captureObjectState(ptr, cell);
             if (!value || !ids.emplace(value->contentFile, value->reference).second || objects.size() >= maxObjectStates)
             { incomplete = true; return true; }

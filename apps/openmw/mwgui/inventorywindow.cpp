@@ -803,6 +803,7 @@ namespace MWGui
 
     void InventoryWindow::pickUpObject(MWWorld::Ptr object)
     {
+        if (!MWBase::Environment::get().getWorld()->mtGroundItemAccessAllowed(object)) return;
         // If the inventory is not yet enabled, don't pick anything up
         if (!MWBase::Environment::get().getWindowManager()->isAllowed(GW_Inventory))
             return;
