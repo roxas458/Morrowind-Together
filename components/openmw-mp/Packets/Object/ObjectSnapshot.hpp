@@ -20,6 +20,7 @@ namespace mwmp
             for (float v : value.position) out.Write(v);
             for (float v : value.rotation) out.Write(v);
             out.Write(value.scale);
+            out.Write(value.activationRevision);
             out.Write(static_cast<std::uint8_t>(value.door.present));
             if (value.door.present)
             {
@@ -58,7 +59,7 @@ namespace mwmp
             for (auto& v : value.position) if (!in.Read(v)) return false;
             for (auto& v : value.rotation) if (!in.Read(v)) return false;
             std::uint8_t present{};
-            if (!in.Read(value.scale) || !in.Read(present) || present > 1) return false;
+            if (!in.Read(value.scale) || !in.Read(value.activationRevision) || !in.Read(present) || present > 1) return false;
             value.door.present = present != 0;
             if (value.door.present)
             {

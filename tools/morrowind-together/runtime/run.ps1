@@ -64,6 +64,7 @@ try {
                     if ($logA -notmatch 'MT_DOOR_CODEC_STEP_OK' -or $logB -notmatch 'MT_DOOR_CODEC_STEP_OK' -or $logA -notmatch 'MT_DOOR_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_DOOR_ROUNDTRIP_OK B') { throw 'Missing door synchronization marker' }
                     if ($logA -notmatch 'MT_CONTAINER_CODEC_DELTA_OK' -or $logB -notmatch 'MT_CONTAINER_CODEC_DELTA_OK' -or $logA -notmatch 'MT_CONTAINER_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_CONTAINER_ROUNDTRIP_OK B') { throw 'Missing container synchronization marker' }
                     if ($logA -notmatch 'MT_GROUND_ITEM_CODEC_OK' -or $logB -notmatch 'MT_GROUND_ITEM_CODEC_OK' -or $logA -notmatch 'MT_GROUND_ITEM_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_GROUND_ITEM_ROUNDTRIP_OK B') { throw 'Missing ground item synchronization marker' }
+                    if ($logA -notmatch 'MT_ACTIVATION_CODEC_OK' -or $logB -notmatch 'MT_ACTIVATION_CODEC_OK' -or $logA -notmatch 'MT_ACTIVATION_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_ACTIVATION_ROUNDTRIP_OK B') { throw 'Missing activator synchronization marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }

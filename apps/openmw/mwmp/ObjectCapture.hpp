@@ -6,6 +6,7 @@
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/doorstate.hpp"
+#include "../mwbase/world.hpp"
 #include <optional>
 
 namespace mwmp
@@ -66,6 +67,8 @@ namespace mwmp
         }
         if (*kind == ObjectKind::GroundItem && ptr.getCellRef().getCount(false) < 0) return std::nullopt;
         if (*kind == ObjectKind::Container) value.container = captureNativeContainer(ptr);
+        if (*kind == ObjectKind::Activator)
+            value.activationRevision = MWBase::Environment::get().getWorld()->mtActivatorRevision(ptr);
         if (!validObjectState(cell, value)) return std::nullopt;
         return value;
     }

@@ -204,6 +204,11 @@ namespace MWWorld
         if (!toActivate.getClass().hasToolTip(toActivate))
             return;
 
+        if (!MWBase::Environment::get().getWorld()->mtRecordActivatorUse(toActivate))
+        {
+            MWBase::Environment::get().getWindowManager()->messageBox("Morrowind Together: activator controlled by cell owner.");
+            return;
+        }
         MWBase::Environment::get().getLuaManager()->objectActivated(toActivate, player);
     }
 

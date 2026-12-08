@@ -137,6 +137,7 @@ namespace MWWorld
         std::map<MWWorld::Ptr, MWWorld::DoorState> mDoorStates;
         bool mMtContainerAuthorityActive = false;
         std::set<mwmp::PlayerCell> mMtOwnedContainerCells;
+        std::map<std::pair<std::int32_t, std::uint32_t>, std::uint32_t> mMtActivatorRevisions;
         ///< only holds doors that are currently moving. 1 = opening, 2 = closing
 
         uint32_t mRandomSeed{};
@@ -484,6 +485,8 @@ namespace MWWorld
         bool mtContainerAccessAllowed(const MWWorld::Ptr& ptr) const override;
         bool mtGroundItemAccessAllowed(const MWWorld::Ptr& ptr) const override;
         bool mtGroundDropAllowed() const override;
+        bool mtRecordActivatorUse(const MWWorld::Ptr& ptr) override;
+        std::uint32_t mtActivatorRevision(const MWWorld::Ptr& ptr) const override;
 
         void getActorsStandingOn(const MWWorld::ConstPtr& object,
             std::vector<MWWorld::Ptr>& actors) override; ///< get a list of actors standing on \a object

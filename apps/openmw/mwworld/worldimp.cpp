@@ -1,5 +1,7 @@
 #include "worldimp.hpp"
 #include <components/openmw-mp/DoorSnapshot.hpp>
+#include <components/openmw-mp/ObjectActivation.hpp>
+#include <limits>
 #include "../mwmp/PlayerCellCapture.hpp"
 
 #include <charconv>
@@ -373,6 +375,7 @@ namespace MWWorld
 
         mDoorStates.clear();
         mMtOwnedContainerCells.clear();
+        mMtActivatorRevisions.clear();
 
         mGoToJail = false;
         mTeleportEnabled = true;
@@ -2354,6 +2357,7 @@ namespace MWWorld
 
     void World::setMtContainerAuthority(bool active, std::set<mwmp::PlayerCell> cells)
     {
+        if (!active || !mMtContainerAuthorityActive) mMtActivatorRevisions.clear();
         mMtContainerAuthorityActive = active;
         mMtOwnedContainerCells = std::move(cells);
     }
@@ -2379,6 +2383,32 @@ namespace MWWorld
         const auto player = getPlayerPtr();
         return !player.isEmpty() && player.isInCell()
             && mMtOwnedContainerCells.contains(mwmp::captureCell(*player.getCell()->getCell()));
+    }
+
+    bool World::mtRecordActivatorUse(const Ptr& ptr)
+    {
+        if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_ACTI
+            || !ptr.getCellRef().hasContentFile()) return true;
+        if (!ptr.isInCell() || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0
+            || !mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()))) return false;
+        const auto ref = ptr.getCellRef().getRefNum();
+        const auto key = std::make_pair(ref.mContentFile, ref.mIndex);
+        auto it = mMtActivatorRevisions.find(key);
+        if (it == mMtActivatorRevisions.end())
+        {
+            if (mMtActivatorRevisions.size() >= mwmp::maxActivationRecords) return true;
+            it = mMtActivatorRevisions.emplace(key, 0).first;
+        }
+        if (it->second != std::numeric_limits<std::uint32_t>::max()) ++it->second;
+        return true;
+    }
+
+    std::uint32_t World::mtActivatorRevision(const Ptr& ptr) const
+    {
+        if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_ACTI) return 0;
+        const auto ref = ptr.getCellRef().getRefNum();
+        const auto it = mMtActivatorRevisions.find({ref.mContentFile, ref.mIndex});
+        return it == mMtActivatorRevisions.end() ? 0 : it->second;
     }
 
     bool World::syncMtDoorAngle(const Ptr& door, float target, float elapsed)

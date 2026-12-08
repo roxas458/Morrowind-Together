@@ -11,6 +11,7 @@
 #include "mwmp/NativeDoorSync.hpp"
 #include "mwmp/NativeContainerSync.hpp"
 #include "mwmp/NativeGroundItems.hpp"
+#include "mwmp/NativeObjectActivation.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
 #endif
 #include "engine.hpp"
@@ -1123,6 +1124,7 @@ void OMW::Engine::go()
     mwmp::PlayerCell mtBindingCell;
     mwmp::NativeNpcLifecycle mtNpcLifecycle;
     mwmp::NativeGroundItems mtGroundItems;
+    mwmp::ActivationObservations mtActivations;
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
     bool mtWasConnected = mMtSession && mMtSession->isConnected();
@@ -1163,6 +1165,7 @@ void OMW::Engine::go()
                         MWBase::WindowManager::sConsoleColor_Info);
                 }
                 mtPublishedLocation = false;
+                mtActivations.clear();
                 mtBindingCell = {};
                 mMtSession->setNpcBindingSummary({});
                 mMtSession->setNpcAppliedCount(0);
@@ -1232,6 +1235,7 @@ void OMW::Engine::go()
             {
                 if (!haveLocal || !mMtSession->isConnected() || mMtSession->objectSnapshots().empty())
                 {
+                    mtActivations.clear();
                     mMtSession->setObjectBindingSummary({});
                     mMtSession->setDoorsChanged(0);
                     mMtSession->setContainersChanged(0);
@@ -1242,6 +1246,10 @@ void OMW::Engine::go()
                     mwmp::ObjectBindingSummary summary;
                     unsigned doorsChanged = 0, containersChanged = 0;
                     const auto cells = mwmp::activeNpcCells(mWorld->getPlayerPtr(), mWorld->getWorldScene());
+                    mtActivations.prune([&](mwmp::RemotePlayerId owner, const mwmp::PlayerCell& observedCell) {
+                        return cells.contains(observedCell) && !mMtSession->isLocalPlayer(owner)
+                            && mMtSession->isObjectSnapshotFresh({owner, observedCell});
+                    });
                     mwmp::ObjectCellClaims claims;
                     for (const auto& [key, batch] : mMtSession->objectSnapshots())
                         if (cells.contains(batch.cell) && mMtSession->isObjectSnapshotFresh(key)) claims.add(batch);
@@ -1258,6 +1266,20 @@ void OMW::Engine::go()
                                 if (!mWindowManager->containsMode(MWGui::GM_Container)
                                     && mwmp::applyNativeContainer(ptr, batch.cell, remote)) ++containersChanged;
                                 mwmp::applyStaticGroundItem(*mWorld, ptr, batch.cell, remote);
+                                if (remote.kind == mwmp::ObjectKind::Activator)
+                                {
+                                    const auto delta = mtActivations.observe(key.first, batch.cell, remote);
+                                    if (delta)
+                                    {
+                                        const auto name = mMtSession->roster().find(key.first);
+                                        const auto label = name == mMtSession->roster().end()
+                                            ? std::string("Remote player") : name->second.name;
+                                        mWindowManager->printToConsole("[MT] " + label + " used activator "
+                                            + remote.baseId + " (" + std::to_string(delta) + ")\n",
+                                            MWBase::WindowManager::sConsoleColor_Info);
+                                    }
+                                    mwmp::applyNativeActivatorState(*mWorld, ptr, batch.cell, remote);
+                                }
                                 const auto local = mwmp::captureObjectState(ptr, batch.cell);
                                 return !local || !mwmp::sameObjectState(*local, remote);
                             }));
