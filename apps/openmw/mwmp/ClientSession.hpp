@@ -10,6 +10,7 @@
 #include <components/openmw-mp/PlayerJournal.hpp>
 #include <components/openmw-mp/QuestAuthority.hpp>
 #include <components/openmw-mp/WorldSync.hpp>
+#include <components/openmw-mp/RegionalWeather.hpp>
 #include <components/openmw-mp/DialogueSession.hpp>
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
@@ -86,6 +87,8 @@ namespace mwmp
         const DialogueSession& acknowledgedDialogue() const;
         const std::map<RemotePlayerId, DialogueSession>& remoteDialogues() const;
         bool isDialogueFresh(RemotePlayerId owner) const;
+        bool publishRegionWeather(const PlayerCell& cell, const std::string& region, std::int32_t target);
+        const RegionalWeather& regionalWeather() const;
         bool publishWorld(const WorldValues& values);
         const SharedWorld& sharedWorld() const;
         bool publishJournal(const JournalValues& values);
