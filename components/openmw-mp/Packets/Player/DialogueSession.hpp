@@ -5,7 +5,7 @@
 namespace mwmp
 {
     static_assert(ID_MT_DIALOGUE_SESSION <= 255);
-    inline constexpr unsigned maxDialoguePacketBytes = 512;
+    inline constexpr unsigned maxDialoguePacketBytes = 768;
     inline bool writeDialogueSession(RakNet::BitStream& out, RakNet::RakNetGUID guid, const DialogueSession& value)
     {
         if (!validDialogueSession(value)) return false;
@@ -17,6 +17,7 @@ namespace mwmp
             writeCell(out, value.values.cell);
             out.Write(value.values.contentFile); out.Write(value.values.reference);
             writeAppearanceId(out, value.values.baseId);
+            writeAppearanceId(out, value.values.topicId);
         }
         return true;
     }
@@ -27,7 +28,8 @@ namespace mwmp
         if (!in.Read(next.revision) || !in.Read(active) || active > 1) return false;
         next.values.active = active != 0;
         if (next.values.active && (!readCell(in, next.values.cell) || !in.Read(next.values.contentFile)
-            || !in.Read(next.values.reference) || !readAppearanceId(in, next.values.baseId))) return false;
+            || !in.Read(next.values.reference) || !readAppearanceId(in, next.values.baseId)
+            || !readAppearanceId(in, next.values.topicId))) return false;
         if (in.GetNumberOfUnreadBits() != 0 || !validDialogueSession(next)) return false;
         result = std::move(next); return true;
     }
