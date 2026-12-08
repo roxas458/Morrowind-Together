@@ -1260,6 +1260,8 @@ namespace
                 && session.remoteSnapshots().empty() && session.remoteInventories().empty()
                 && session.remoteStatistics().empty() && session.acknowledgedInventory().revision == 0
                 && session.acknowledgedStatistics().revision == 0 && session.takeInteractionEvents().empty()
+                && !session.worldReplayReady() && !session.worldWasRecovered() && session.cellProgress().empty()
+                && session.regionalWeather().empty() && !session.sharedWorld().revision && !session.sharedGlobals().revision
                 && !session.sendChat("offline");
         };
         if (!clean() || session.reconnect() == 0) return 40;
@@ -1290,7 +1292,7 @@ namespace
                     if (event.kind == Kind::Chat && event.identity.name == "SessionProbe"
                         && event.text == "Session check") ownChat = true;
                 }
-                if (roster.size() == 1 && joins == 1 && ownChat
+                if (session.worldReplayReady() && roster.size() == 1 && joins == 1 && ownChat
                     && session.acknowledgedInventory().revision == 1 && session.acknowledgedInventory().items == items
                     && session.acknowledgedStatistics().revision == 1 && session.acknowledgedStatistics().values == stats
                     && session.remoteSnapshots().empty() && session.remoteInventories().empty()
@@ -2338,6 +2340,90 @@ namespace
         return dialogueFresh(now, now) && !dialogueFresh(now, now + dialogueTimeout);
     }
 
+    bool worldRecoveryTest()
+    {
+        using namespace mwmp;
+        const WorldReplay fence{true, 8, 3, 2, 4};
+        if (!worldReplayMatches(fence, 8, 3, 2, 4) || worldReplayMatches(fence, 8, 3, 1, 4)) return false;
+        RakNet::BitStream wire;
+        if (!writeWorldReplay(wire, RakNet::RakNetGUID{}, fence)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; WorldReplay decoded;
+        if (!wire.Read(type) || type != ID_MT_WORLD_REPLAY || !wire.Read(guid) || !readWorldReplay(wire, decoded)
+            || !decoded.recovered || !worldReplayMatches(decoded, 8, 3, 2, 4)) return false;
+        SharedWorld world{8, 0, {13, 6.f, 30.f, 1, 2, 0.25f}};
+        auto time = world.values;
+        if (!recoveredClockCompatible(world, time)) return false;
+        time.hour = 5.f;
+        if (recoveredClockCompatible(world, time)) return false;
+        time = world.values; time.daysPassed += 3;
+        if (recoveredClockCompatible(world, time)) return false;
+        const auto cell = PlayerCell::interior("recovery");
+        ObjectState item{0, 99, "fixture-item", ObjectKind::GroundItem, true, 0};
+        ObjectBatch batch{1, cell, {item}, true};
+        CellProgress progress{2, cell, 1, batch};
+        if (!recoveredCellCompatible(progress, batch)) return false;
+        batch.objects.front().count = 1;
+        if (recoveredCellCompatible(progress, batch)) return false;
+        batch.objects.clear();
+        if (recoveredCellCompatible(progress, batch)) return false;
+        batch = *progress.archive; batch.complete = false;
+        if (recoveredCellCompatible(progress, batch)) return false;
+        return true;
+    }
+
+    int runWorldRecoveryProbe(unsigned short port)
+    {
+        using namespace mwmp;
+        ClientSession session;
+        const ClientManifest manifest{{"MT-test.esm", 3421780262u}};
+        const auto cell = PlayerCell::interior("MT-probe-cell");
+        if (session.connect(port, manifest, "RecoveryProbe") != 0
+            || !session.publishSnapshot(cell, {1.f, 2.f, 3.f}, {0.f, 0.f, 0.f})) return 80;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(6);
+        while (!session.worldReplayReady() && std::chrono::steady_clock::now() < deadline)
+        {
+            if (!session.poll()) return 81;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        const auto entry = session.cellProgress().find(cell);
+        if (!session.worldWasRecovered() || !session.sharedWorld().revision || session.sharedWorld().owner
+            || session.sharedWorld().values != WorldValues{13, 6.f, 30.f, 1, 2, 0.25f}
+            || !session.sharedGlobals().revision || session.sharedGlobals().owner
+            || session.sharedGlobals().values != globalFixture(2) || session.regionalWeather().size() != 2
+            || entry == session.cellProgress().end() || !entry->second.archive || entry->second.visits < 4
+            || !session.objectSnapshots().empty() || session.hasLocalObjectAuthority(cell)) return 82;
+        for (const auto& [id, weather] : session.regionalWeather()) if (weather.owner) return 82;
+        const auto archive = *entry->second.archive;
+        const auto tombstone = std::find_if(archive.objects.begin(), archive.objects.end(),
+            [](const auto& object) { return object.reference == 99 && object.count == 0; });
+        if (tombstone == archive.objects.end()) return 83;
+        auto stale = archive.objects;
+        stale[static_cast<std::size_t>(tombstone - archive.objects.begin())].count = 1;
+        if (!session.publishObjects(cell, stale, true)) return 84;
+        const auto blockedUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
+        while (std::chrono::steady_clock::now() < blockedUntil)
+        {
+            if (!session.poll() || session.hasLocalObjectAuthority(cell)) return 85;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if (!session.publishObjects(cell, archive.objects, true)) return 86;
+        const auto clock = session.sharedWorld().values;
+        if (!session.publishWorld(clock)) return 86;
+        deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (!session.poll()) return 87;
+            if (session.hasLocalObjectAuthority(cell) && session.isLocalPlayer(session.sharedWorld().owner))
+            {
+                std::cout << "MT_WORLD_RESTART_RECOVERY_OK" << std::endl;
+                session.disconnect();
+                return session.worldReplayReady() || !session.cellProgress().empty() ? 88 : 0;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return 89;
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
         if (!dialogueSessionTest()) return 69;
@@ -2348,6 +2434,8 @@ namespace
         std::cout << "MT_QUEST_STAGE_PLAN_OK" << std::endl;
         if (!journalBindingTest()) return 66;
         std::cout << "MT_JOURNAL_BINDING_OK" << std::endl;
+        if (!worldRecoveryTest()) return 65;
+        std::cout << "MT_WORLD_RECOVERY_PLAN_OK" << std::endl;
         if (!cellProgressTest()) return 65;
         std::cout << "MT_CELL_PROGRESS_PLAN_OK" << std::endl;
         if (!globalSyncTest()) return 65;
@@ -2910,6 +2998,7 @@ int mwmp::runClientConnectionCheck(int argc, char** argv)
             if (!parseNumber(argv[2], port)) return 1;
             const std::string_view role(argv[3]);
             if (role == "C") return runSessionProbe(port);
+            if (role == "D") return runWorldRecoveryProbe(port);
             if (role != "A" && role != "B") return 1;
             return runSnapshotProbe(port, role == "A");
         }
