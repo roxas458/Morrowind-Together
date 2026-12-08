@@ -23,6 +23,15 @@ namespace mwmp
         const auto cell = PlayerCell::interior("mt-storage-fixture");
         ObjectState item{0, 99, "fixture-item", ObjectKind::GroundItem, true, 0};
         state.cells.emplace(cell, CellProgress{2, cell, 1, ObjectBatch{1, cell, {item}, true}});
+        JournalValues quest;
+        quest.quests.emplace("fixture-quest", QuestProgress{20, true});
+        quest.history = {{"fixture-quest", "info-10", 10}, {"fixture-quest", "info-20", 20}};
+        quest.rewards.push_back({quest.history.back(), {{"gold_001", 100}}});
+        QuestAuthorityRegistry registry;
+        PlayerJournal report{1, quest};
+        requireWorldStorageTest(registry.refresh({{17, &report}}));
+        state.quests = registry.persistentQuests();
+        requireWorldStorageTest(state.quests.size() == 1 && state.quests.at("fixture-quest") == quest);
         PersistentWorld loaded;
         requireWorldStorageTest(readPersistentWorld(path, identity, loaded) == Status::Missing);
         savePersistentWorld(path, identity, state);
@@ -31,7 +40,33 @@ namespace mwmp
             && loaded.globals.revision == 2 && !loaded.globals.owner && loaded.globals.values == state.globals.values
             && loaded.weather.size() == 1 && !loaded.weather.begin()->second.owner && loaded.weather.begin()->second.target == 4
             && loaded.cells.size() == 1 && loaded.cells.at(cell).archive
-            && loaded.cells.at(cell).archive->objects == state.cells.at(cell).archive->objects);
+            && loaded.cells.at(cell).archive->objects == state.cells.at(cell).archive->objects
+            && loaded.quests == state.quests);
+        QuestAuthorityRegistry restored;
+        requireWorldStorageTest(restored.restore(loaded.quests));
+        const auto& frozen = restored.snapshot.entries.at("fixture-quest");
+        requireWorldStorageTest(!frozen.owner && !frozen.journalRevision && !frozen.rewardObserved
+            && frozen.status == QuestAuthorityStatus::Frozen && frozen.finished && frozen.stage.index == 20);
+        PlayerJournal stale{1, {}};
+        stale.values.quests.emplace("fixture-quest", QuestProgress{10, false});
+        stale.values.history.push_back(quest.history.front());
+        restored.refresh({{18, &stale}});
+        requireWorldStorageTest(restored.snapshot.entries.at("fixture-quest").status != QuestAuthorityStatus::Active
+            && restored.persistentQuests() == state.quests);
+        PlayerJournal compatible{2, quest};
+        compatible.values.rewards.clear();
+        requireWorldStorageTest(restored.refresh({{18, &compatible}}));
+        requireWorldStorageTest(restored.snapshot.entries.at("fixture-quest").owner == 18
+            && restored.snapshot.entries.at("fixture-quest").status == QuestAuthorityStatus::Active
+            && restored.persistentQuests() == state.quests);
+        ++compatible.revision;
+        compatible.values.rewards = quest.rewards;
+        compatible.values.rewards.front().gains.at("gold_001") = 101;
+        requireWorldStorageTest(restored.refresh({{18, &compatible}}));
+        const auto conflicting = restored.persistentQuests().at("fixture-quest");
+        requireWorldStorageTest(!conflicting.rewardHistoryComplete && conflicting.rewards == quest.rewards);
+        auto invalid = quest; invalid.rewards.front().stage.index = 30;
+        requireWorldStorageTest(!validPersistentQuest("fixture-quest", invalid));
         state.world.revision = 5; state.world.values.hour = 9.f;
         savePersistentWorld(path, identity, state);
         requireWorldStorageTest(readPersistentWorld(path, identity, loaded) == Status::Valid && loaded.world.values.hour == 9.f);
@@ -55,7 +90,16 @@ namespace mwmp
         bytes.back() ^= 1;
         requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::Invalid);
         requireWorldStorageTest(encodePersistentWorld(state, identity, bytes));
-        bytes[worldStorageMagic.size()] = 2;
+        // A v1 save has no quest records and remains readable.
+        auto legacy = state; legacy.quests.clear();
+        requireWorldStorageTest(encodePersistentWorld(legacy, identity, bytes));
+        bytes[worldStorageMagic.size()] = 1;
+        bytes.resize(bytes.size() - 4);
+        storageU32(bytes, worldStorageChecksum(bytes, bytes.size()));
+        requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::Valid
+            && loaded.quests.empty() && loaded.world.values == state.world.values);
+        requireWorldStorageTest(encodePersistentWorld(state, identity, bytes));
+        bytes[worldStorageMagic.size()] = 3;
         bytes.resize(bytes.size() - 4);
         storageU32(bytes, worldStorageChecksum(bytes, bytes.size()));
         requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::UnsupportedVersion);
