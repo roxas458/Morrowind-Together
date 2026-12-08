@@ -95,7 +95,7 @@ namespace mwmp
                 for (const auto& [id, progress] : snapshot.values.quests)
                 {
                     const auto next = prepareNativeQuestStage(*journal, local, snapshot.values, id, transition);
-                    if (!next) continue;
+                    if (!next || !session.authorizesQuestStage(owner, snapshot, *next, finishing)) continue;
                     ++proposals;
                     print(std::string(finishing ? "/mt questfinish " : "/mt questapply ") + std::to_string(person->second.slot) + " "
                         + std::to_string(snapshot.revision) + " " + std::to_string(local.quests.at(id).index)
@@ -136,6 +136,10 @@ namespace mwmp
                 const auto person = session.roster().find(owner);
                 if (person == session.roster().end() || person->second.slot != slot) continue;
                 if (snapshot.revision != revision) { print("Remote journal changed; refresh the proposal list."); return true; }
+                const auto* journal = MWBase::Environment::get().getJournal();
+                const auto next = prepareNativeQuestStage(*journal, captureJournal(*journal), snapshot.values, id, transition);
+                if (!next || next->index != to || !session.authorizesQuestStage(owner, snapshot, *next, finishing))
+                { print("Server authority unavailable, stale or conflicted; refresh the proposal list."); return true; }
                 const auto result = applyNativeQuestStage(*MWBase::Environment::get().getJournal(), snapshot.values, id, from, to, transition);
                 print(result == QuestStageApply::Applied ? (finishing ? "Quest completed in local journal." : "Quest journal stage advanced.")
                     : result == QuestStageApply::Refused ? "Transition refused; refresh the proposal list."
@@ -168,6 +172,20 @@ namespace mwmp
                 }
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
+        }
+        else if (command == "/mt questauthority")
+        {
+            for (const auto& [id, entry] : session.questAuthority().entries)
+            {
+                const auto owner = session.roster().find(entry.owner);
+                const auto name = owner == session.roster().end() ? std::string("unavailable") : owner->second.name;
+                const char* status = entry.status == QuestAuthorityStatus::Active ? "active"
+                    : entry.status == QuestAuthorityStatus::Conflict ? "conflict" : "frozen";
+                print(id + " : " + std::to_string(entry.stage.index) + " / " + entry.stage.info
+                    + " [" + status + "] owner " + name + (entry.finished ? " (finished)" : "")
+                    + (entry.rewardObserved ? " (reward evidence only)" : ""));
+            }
+            if (session.questAuthority().entries.empty()) print("No authoritative quest paths received.");
         }
         else if (command == "/mt questrewards")
         {
@@ -259,7 +277,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
