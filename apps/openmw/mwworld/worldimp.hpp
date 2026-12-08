@@ -316,6 +316,8 @@ namespace MWWorld
         bool toggleSky() override;
         ///< \return Resulting mode
 
+        int mtRegionWeatherTarget(const ESM::RefId& region) const;
+        bool mtApplyRegionWeather(const ESM::RefId& region, unsigned int target);
         void changeWeather(const ESM::RefId& region, const unsigned int id) override;
 
         void changeWeather(const ESM::RefId& region, const ESM::RefId& id) override;
