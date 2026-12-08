@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <string>
+#include <components/openmw-mp/DialogueSession.hpp>
 
 #include "referenceinterface.hpp"
 #include "windowbase.hpp"
@@ -150,6 +151,7 @@ namespace MWGui
         void setPtr(const MWWorld::Ptr& actor) override;
         MWWorld::Ptr mtDialogueActor() const { return mPtr; }
         const std::string& mtDialogueTopic() const { return mMtDialogueTopic; }
+        mwmp::DialogueChoiceState mtDialogueChoices() const;
 
         /// @return true if stale keywords were updated successfully
         bool setKeywords(const std::list<std::string>& keyWord);
@@ -159,7 +161,7 @@ namespace MWGui
         void addMessageBox(std::string_view text);
 
         void onFrame(float dt) override;
-        void clear() override { mMtDialogueTopic.clear(); resetReference(); }
+        void clear() override { mMtDialogueTopic.clear(); mMtChoiceState = {}; resetReference(); }
 
         void updateTopics();
 
@@ -195,6 +197,7 @@ namespace MWGui
         void redrawTopicsList();
 
         std::string mMtDialogueTopic;
+        mwmp::DialogueChoiceState mMtChoiceState;
         bool mIsCompanion;
         std::list<std::string> mKeywords;
 
