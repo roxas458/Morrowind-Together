@@ -403,6 +403,7 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         sendQuestAuthority(packet->guid);
         sendSharedWorld(packet->guid);
         sendGlobals(packet->guid);
+        for (const auto& [cell, progress] : cellProgress.cells) sendCellProgress(packet->guid, progress);
         for (const auto& [id, weather] : regionalWeather.states) sendRegionWeather(packet->guid, weather);
         for (const auto& [guid, entry] : previewInventories)
         {
@@ -436,7 +437,10 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         }
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_SNAPSHOT_JOIN %s", packet->systemAddress.ToString());
     }
+    const bool newVisit = joined || value.cell != existing->second.value.cell;
     previewPlayers.insert_or_assign(packet->guid, SnapshotEntry{value, now});
+    if (newVisit)
+        if (const auto* progress = cellProgress.visit(value.cell)) broadcastCellProgress(*progress);
     regionalWeather.releaseOwner(packet->guid.g, value.cell, [this](const auto& weather) { broadcastRegionWeather(weather); });
     if (value.cell.kind == CellKind::Unavailable)
     {
@@ -569,6 +573,21 @@ void Networking::processRegionWeather(RakNet::Packet* packet)
     const auto notify = [this](const auto& weather) { broadcastRegionWeather(weather); };
     regionalWeather.expire(now, notify);
     regionalWeather.accept(packet->guid.g, value, participant->second.value.cell, now, notify);
+}
+
+void Networking::sendCellProgress(RakNet::RakNetGUID target, const CellProgress& value)
+{
+    RakNet::BitStream out;
+    if (writeCellProgress(out, peer->GetMyGUID(), value))
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
+}
+
+void Networking::broadcastCellProgress(const CellProgress& value)
+{
+    RakNet::BitStream out;
+    if (!writeCellProgress(out, peer->GetMyGUID(), value)) return;
+    for (const auto& [guid, entry] : previewPlayers)
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
 }
 
 void Networking::sendGlobals(RakNet::RakNetGUID target)
@@ -803,6 +822,7 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     if (!writeObjectBatch(out, packet->guid, value)) return;
     previewObjects.insert_or_assign(key, ObjectEntry{value, now});
     previewObjectSequences.insert_or_assign(packet->guid, value.sequence);
+    if (const auto* progress = cellProgress.observe(value)) broadcastCellProgress(*progress);
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     if (acquiring) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_ACQUIRED");
@@ -863,7 +883,7 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE
-        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE || packet->data[0] == ID_MT_REGION_WEATHER_STATE || packet->data[0] == ID_MT_GLOBAL_STATE)
+        || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE || packet->data[0] == ID_MT_REGION_WEATHER_STATE || packet->data[0] == ID_MT_GLOBAL_STATE || packet->data[0] == ID_MT_CELL_PROGRESS)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
     {
