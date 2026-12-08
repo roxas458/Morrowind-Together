@@ -1,0 +1,9 @@
+# 0.8.1 World Time Synchronization
+
+Protocol 43 builds on the world observation registry. The normal engine frame loop uses a bounded world clock plan only during a loaded, connected, unpaused game. Clock adjustments use OpenMW's native incremental advanceTime path, updating GameHour, DaysPassed, local calendar rollover and native weather timing without the nonincremental fast-forward path (projectile clearing, bulk recharge, movement discard).
+
+A follower advances using the owner's reported time scale plus a bounded catch-up term (up to 0.25 additional game hours per real second). It never intentionally advances past the latest server-confirmed time through this frame path, and holds when ahead. No backwards calendar writes. Large positive discrepancies (over 48 game hours) fall back to the local clock; compatible saves are required. The local owner normally advances at its native rate. A frozen checkpoint can be approached without forcing a rollback and a compatible client may reacquire the lease. No state persists across server restarts yet.
+
+The effective automatic clock rate follows the server; the saved TimeScale global is deliberately not overwritten. The native calendar's absolute starting date is not transferred. This does not intercept every native script, rest, wait or travel time change. Paused/menu/offline behavior is preserved; graphics fixture behavior is unchanged. Regional weather remains observational. This is not a transactional world simulation or a guarantee of zero clock drift.
+
+New regression fixtures cover catch-up, hold, owner and frozen checkpoint, zero time scale, incompatible save gap, invalid frame interval and midnight progression. Existing two-client world roundtrip now crosses midnight and runtime validation requires MT_WORLD_TIME_PLAN_OK in both clients. These tests are authored, not executed. No automatic Windows build was started.
