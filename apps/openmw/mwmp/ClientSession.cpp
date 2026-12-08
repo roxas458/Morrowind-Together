@@ -3026,6 +3026,77 @@ namespace
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        // Preserve the full success criteria; report missing evidence at timeout.
+        std::cerr << "MT_SNAPSHOT_PROBE_TIMEOUT " << (first ? "A" : "B") << std::endl;
+        const auto require = [](const char* name, bool passed) {
+            if (!passed) std::cerr << "MT_SNAPSHOT_MISSING " << name << std::endl;
+        };
+        require("seen", seen);
+        require("objectHandoffSeen", objectHandoffSeen);
+        require("objectSpawnSeen", objectSpawnSeen);
+        require("objectDespawnSeen", objectDespawnSeen);
+        require("objectTransformSeen", objectTransformSeen);
+        require("activationSeen", activationSeen);
+        require("objectSeen", objectSeen);
+        require("objectChangedSeen", objectChangedSeen);
+        require("multiCellSeen", multiCellSeen);
+        require("npcSeen", npcSeen);
+        require("npcRunSeen", npcRunSeen);
+        require("handoffSeen", handoffSeen);
+        require("sawRoster", sawRoster);
+        require("sawPeerJoin", sawPeerJoin);
+        require("ownChat", ownChat);
+        require("peerChat", peerChat);
+        require("dialogueOpened", dialogueOpened);
+        require("dialogueTopicSeen", dialogueTopicSeen);
+        require("dialogueTopicChanged", dialogueTopicChanged);
+        require("dialogueChoiceOffered", dialogueChoiceOffered);
+        require("dialogueChoiceSelected", dialogueChoiceSelected);
+        require("dialogueChoiceAck", dialogueChoiceAck);
+        require("dialogueClosed", dialogueClosed);
+        require("dialogueAck", dialogueAck);
+        require("journalFinal", journalFinal);
+        require("journalAck", journalAck);
+        require("authoritySeen", authoritySeen);
+        require("worldSeen", worldSeen);
+        require("regionWeatherSeen", regionWeatherSeen);
+        require("globalSyncSeen", globalSyncSeen);
+        require("cellProgressSeen", cellProgressSeen);
+        require("sawInteriorReturn", sawInteriorReturn);
+        require("inventoryRemoved", inventoryRemoved);
+        require("inventoryAck", inventoryAck);
+        require("statisticsFinal", statisticsFinal);
+        require("statisticsAck", statisticsAck);
+        require("objectAuthorityReleases", session.objectAuthorityReleases() > 0);
+        if (first)
+        {
+            require("objectSuppressionSeen", objectSuppressionSeen);
+            require("suppressionSeen", suppressionSeen);
+            require("reclaimSeen", reclaimSeen);
+            require("sawPeerLeave", sawPeerLeave);
+            require("session.roster().size() == 1", session.roster().size() == 1);
+            require("session.remoteSnapshots().empty()", session.remoteSnapshots().empty());
+            require("session.remoteInventories().empty()", session.remoteInventories().empty());
+            require("session.remoteStatistics().empty()", session.remoteStatistics().empty());
+            require("session.remoteJournals().empty()", session.remoteJournals().empty());
+            require("session.remoteDialogues().empty()", session.remoteDialogues().empty());
+        }
+        else
+        {
+            require("objectConflictSent", objectConflictSent);
+            require("conflictSent", conflictSent);
+            require("session.npcExpiredCount() > 0", session.npcExpiredCount() > 0);
+            require("std::chrono::steady_clock::now() - objectHandoffAt > std::chrono::milliseconds(500)", std::chrono::steady_clock::now() - objectHandoffAt > std::chrono::milliseconds(500));
+            require("std::chrono::steady_clock::now() - handoffAt > std::chrono::milliseconds(500)", std::chrono::steady_clock::now() - handoffAt > std::chrono::milliseconds(500));
+            require("std::chrono::steady_clock::now() - inventoryStarted > std::chrono::milliseconds(4800)", std::chrono::steady_clock::now() - inventoryStarted > std::chrono::milliseconds(4800));
+        }
+        std::cerr << "MT_SNAPSHOT_STATE replay=" << session.worldReplayReady()
+            << " worldRevision=" << session.sharedWorld().revision
+            << " globalsRevision=" << session.sharedGlobals().revision
+            << " weatherRegions=" << session.regionalWeather().size()
+            << " progressCells=" << session.cellProgress().size()
+            << " questRevision=" << session.questAuthority().revision
+            << " questEntries=" << session.questAuthority().entries.size() << std::endl;
         return 23;
     }
 }
