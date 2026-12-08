@@ -96,6 +96,7 @@ namespace mwmp
         };
         std::map<std::string, Track> tracks;
         QuestAuthoritySnapshot snapshot{1, {}};
+        bool storageChanged = false;
         PersistentQuests persistentQuests() const
         {
             PersistentQuests result;
@@ -129,6 +130,7 @@ namespace mwmp
         }
         bool refresh(const std::map<RemotePlayerId, const PlayerJournal*>& journals)
         {
+            storageChanged = false;
             using Reports = std::map<RemotePlayerId, AuthorityPath>;
             std::map<std::string, Reports> reports;
             for (const auto& [owner, journal] : journals)
@@ -144,7 +146,11 @@ namespace mwmp
                 const bool disputed = std::any_of(candidates.begin(), candidates.end(), [&](const auto& candidate) {
                     return !authorityPrefix(initial, candidate.second) && !authorityPrefix(candidate.second, initial);
                 });
-                if (!disputed) tracks.emplace(id, Track{candidates.begin()->first, initial});
+                if (!disputed)
+                {
+                    tracks.emplace(id, Track{candidates.begin()->first, initial});
+                    storageChanged = true;
+                }
             }
             QuestAuthorities next;
             bool evidenceChanged = false;
@@ -166,7 +172,12 @@ namespace mwmp
                 {
                     for (const auto& [owner, path] : candidates)
                         if (!authorityPrefix(path, source->second) && !authorityPrefix(source->second, path)) conflict = true;
-                    if (!conflict) track.committed = source->second;
+                    if (!conflict && (track.committed.history != source->second.history
+                        || track.committed.finished != source->second.finished))
+                    {
+                        track.committed = source->second;
+                        storageChanged = true;
+                    }
                 }
                 QuestAuthorityEntry entry;
                 entry.owner = track.owner; entry.stage = track.committed.history.back(); entry.finished = track.committed.finished;
@@ -194,8 +205,10 @@ namespace mwmp
                             track.rewards.push_back(reward); evidenceChanged = true;
                         }
                 }
+                if (!track.evidenceConsistent) entry.rewardObserved = false;
                 next.emplace(id, std::move(entry));
             }
+            storageChanged |= evidenceChanged;
             if (next == snapshot.entries && !evidenceChanged) return false;
             snapshot.entries = std::move(next); ++snapshot.revision;
             return true;
