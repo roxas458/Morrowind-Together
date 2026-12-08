@@ -441,6 +441,7 @@ bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<
 {
     if (!isConnected() || !mImpl->sequence || !npcCellInScope(mImpl->publishedCell, cell)
         || mImpl->npcSequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    if (!worldReplayReady()) return false;
     NpcBatch value{mImpl->npcSequence + 1, cell, actors, complete};
     if (!validNpcBatch(value)) return false;
     const auto now = std::chrono::steady_clock::now();
@@ -661,7 +662,7 @@ bool mwmp::ClientSession::publishWorld(const WorldValues& values)
     if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable || !validWorldValues(values)) return false;
     if (!worldReplayReady()) return true;
     if (mImpl->world.owner && !isLocalPlayer(mImpl->world.owner)) return true;
-    if (mImpl->recoveredWorld && mImpl->world.revision && !mImpl->world.owner
+    if (mImpl->world.revision && !mImpl->world.owner
         && !recoveredClockCompatible(mImpl->world, values)) return true;
     if (mImpl->world.revision && worldHours(values) < worldHours(mImpl->world.values)) return true;
     const auto now = std::chrono::steady_clock::now();
@@ -681,6 +682,7 @@ bool mwmp::ClientSession::publishJournal(const JournalValues& values)
 {
     if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable) return false;
     const auto now = std::chrono::steady_clock::now();
+    if (!worldReplayReady()) return true;
     const bool unchanged = mImpl->sentJournal.revision && mImpl->sentJournal.values == values;
     const bool acknowledged = mImpl->acceptedJournal.revision == mImpl->sentJournal.revision;
     if (unchanged && acknowledged && now - mImpl->lastJournalSend < journalHeartbeat) return true;
@@ -699,7 +701,7 @@ const std::map<mwmp::RemotePlayerId, mwmp::PlayerJournal>& mwmp::ClientSession::
 const mwmp::QuestAuthoritySnapshot& mwmp::ClientSession::questAuthority() const { return mImpl->questAuthority; }
 bool mwmp::ClientSession::authorizesQuestStage(RemotePlayerId owner, const PlayerJournal& journal, const JournalRecord& next, bool finished) const
 {
-    if (!isConnected() || mImpl->publishedCell.kind == CellKind::Unavailable) return false;
+    if (!worldReplayReady() || mImpl->publishedCell.kind == CellKind::Unavailable) return false;
     const auto remote = mImpl->remote.find(owner);
     const auto stamp = mImpl->journalReceived.find(owner);
     const auto current = mImpl->journals.find(owner);
@@ -789,10 +791,15 @@ bool mwmp::ClientSession::poll()
             WorldReplay value;
             if (!mImpl->replayReady && guid == packet->guid && readWorldReplay(input, value)
                 && worldReplayMatches(value, mImpl->world.revision, mImpl->globals.revision,
-                    mImpl->weather.size(), mImpl->progress.size()))
+                    mImpl->weather.size(), mImpl->progress.size(), mImpl->questAuthority.revision))
             {
-                mImpl->recoveredWorld = value.recovered;
-                mImpl->replayReady = true;
+                RakNet::BitStream ack;
+                if (writeWorldReplay(ack, mImpl->peer->GetMyGUID(), value, true)
+                    && mImpl->peer->Send(&ack, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
+                {
+                    mImpl->recoveredWorld = value.recovered;
+                    mImpl->replayReady = true;
+                }
             }
             continue;
         }
@@ -2343,13 +2350,25 @@ namespace
     bool worldRecoveryTest()
     {
         using namespace mwmp;
-        const WorldReplay fence{true, 8, 3, 2, 4};
-        if (!worldReplayMatches(fence, 8, 3, 2, 4) || worldReplayMatches(fence, 8, 3, 1, 4)) return false;
+        const WorldReplay fence{true, 8, 3, 2, 4, 7};
+        if (!worldReplayMatches(fence, 8, 3, 2, 4, 7) || worldReplayMatches(fence, 8, 3, 1, 4, 7)
+            || worldReplayMatches(fence, 8, 3, 2, 4, 6)) return false;
         RakNet::BitStream wire;
         if (!writeWorldReplay(wire, RakNet::RakNetGUID{}, fence)) return false;
         unsigned char type{}; RakNet::RakNetGUID guid; WorldReplay decoded;
         if (!wire.Read(type) || type != ID_MT_WORLD_REPLAY || !wire.Read(guid) || !readWorldReplay(wire, decoded)
-            || !decoded.recovered || !worldReplayMatches(decoded, 8, 3, 2, 4)) return false;
+            || !decoded.recovered || !worldReplayMatches(decoded, 8, 3, 2, 4, 7)) return false;
+        RakNet::BitStream ack;
+        if (!writeWorldReplay(ack, RakNet::RakNetGUID{}, fence, true)
+            || !ack.Read(type) || type != ID_MT_WORLD_REPLAY_ACK || !ack.Read(guid)
+            || !readWorldReplay(ack, decoded) || decoded != fence) return false;
+        const auto now = std::chrono::steady_clock::time_point{} + std::chrono::seconds(60);
+        const auto presence = PlayerCell::interior("authority-fixture");
+        if (!authorityPresenceFresh(presence, now, now)
+            || authorityPresenceFresh({}, now, now)
+            || authorityPresenceFresh(presence, {}, now)
+            || authorityPresenceFresh(presence, now + std::chrono::seconds(1), now)
+            || authorityPresenceFresh(presence, now, now + authorityPresenceTimeout)) return false;
         SharedWorld world{8, 0, {13, 6.f, 30.f, 1, 2, 0.25f}};
         auto time = world.values;
         if (!recoveredClockCompatible(world, time)) return false;
