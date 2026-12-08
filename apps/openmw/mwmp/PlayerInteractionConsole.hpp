@@ -175,6 +175,21 @@ namespace mwmp
             }
             if (session.remoteJournals().empty()) print("No remote journals received.");
         }
+        else if (command == "/mt cells")
+        {
+            const auto& cells = session.cellProgress();
+            print("Recorded cells: " + std::to_string(cells.size()) + " / " + std::to_string(maxProgressCells));
+            for (const auto& [cell, progress] : cells)
+            {
+                const std::string location = cell.kind == CellKind::Exterior
+                    ? cell.id + " (" + std::to_string(cell.x) + ", " + std::to_string(cell.y) + ")" : cell.id;
+                print(location + " / visits " + std::to_string(progress.visits)
+                    + " / revision " + std::to_string(progress.revision)
+                    + (progress.archive ? " / objects " + std::to_string(progress.archive->objects.size())
+                        + (progress.archive->complete ? " (complete observation)" : " (partial observation)") : " / no archive"));
+            }
+            print("Historical state only; no automatic object restoration.");
+        }
         else if (command == "/mt globals")
         {
             const auto& globals = session.sharedGlobals();
@@ -327,7 +342,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority | /mt world | /mt weather | /mt globals");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority | /mt world | /mt weather | /mt globals | /mt cells");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
