@@ -5,6 +5,7 @@
 #include <components/openmw-mp/Packets/Player/QuestAuthority.hpp>
 #include <components/openmw-mp/Packets/Worldstate/WorldSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/RegionalWeather.hpp>
+#include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
 #include <components/openmw-mp/WorldTimeSync.hpp>
 #include <components/openmw-mp/Packets/Player/DialogueSession.hpp>
 #include <components/openmw-mp/JournalBinding.hpp>
@@ -90,6 +91,9 @@ struct mwmp::ClientSession::Impl
     bool connected = false;
     QuestAuthoritySnapshot questAuthority;
     SharedWorld world;
+    GlobalCheckpoint globals;
+    GlobalProposal sentGlobals;
+    std::chrono::steady_clock::time_point lastGlobalsSend{};
     RegionalWeather weather;
     RegionWeatherProposal sentWeather;
     std::chrono::steady_clock::time_point lastWeatherSend{};
@@ -191,6 +195,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->inventories.clear();
     mImpl->questAuthority = {};
     mImpl->world = {}; mImpl->sentWorld = {}; mImpl->lastWorldSend = {};
+    mImpl->globals = {}; mImpl->sentGlobals = {}; mImpl->lastGlobalsSend = {};
     mImpl->weather.clear(); mImpl->sentWeather = {}; mImpl->lastWeatherSend = {};
     mImpl->journalReceived.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
@@ -614,6 +619,32 @@ bool mwmp::ClientSession::publishRegionWeather(const PlayerCell& cell, const std
 }
 const mwmp::RegionalWeather& mwmp::ClientSession::regionalWeather() const { return mImpl->weather; }
 
+bool mwmp::ClientSession::publishGlobals(const SharedGlobals& values)
+{
+    if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable
+        || !validSharedGlobals(values)) return false;
+    const auto& checkpoint = mImpl->globals;
+    if (!mImpl->world.owner || !isLocalPlayer(mImpl->world.owner)) return true;
+    if (checkpoint.owner && !isLocalPlayer(checkpoint.owner)) return true;
+    if (checkpoint.revision && (!sameGlobalSchema(checkpoint.values, values)
+        || (!checkpoint.owner && checkpoint.values != values))) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - mImpl->lastGlobalsSend < std::chrono::milliseconds(500)) return true;
+    const auto& sent = mImpl->sentGlobals;
+    if (sent.sequence && sent.baseRevision == checkpoint.revision && sent.values == values
+        && now - mImpl->lastGlobalsSend < worldHeartbeat) return true;
+    // The global checkpoint has no independent timeout; the world lease governs authority.
+    if (checkpoint.owner && checkpoint.values == values) return true;
+    if (sent.sequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    GlobalProposal proposal{sent.sequence + 1, checkpoint.revision, values};
+    RakNet::BitStream out;
+    if (!writeGlobals(out, mImpl->peer->GetMyGUID(), proposal)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->sentGlobals = std::move(proposal); mImpl->lastGlobalsSend = now;
+    return true;
+}
+const mwmp::GlobalCheckpoint& mwmp::ClientSession::sharedGlobals() const { return mImpl->globals; }
+
 bool mwmp::ClientSession::publishWorld(const WorldValues& values)
 {
     if (!isConnected() || !mImpl->sequence || mImpl->publishedCell.kind == CellKind::Unavailable || !validWorldValues(values)) return false;
@@ -721,6 +752,7 @@ bool mwmp::ClientSession::poll()
         const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
+            : id == ID_MT_GLOBAL_STATE ? maxGlobalPacketBytes
             : id == ID_MT_REGION_WEATHER_STATE ? maxRegionWeatherPacketBytes
             : id == ID_MT_WORLD_STATE ? maxWorldPacketBytes
             : id == ID_MT_QUEST_AUTHORITY ? maxQuestAuthorityPacketBytes
@@ -731,11 +763,18 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE) continue;
+            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_GLOBAL_STATE)
+        {
+            GlobalCheckpoint value;
+            if (guid == packet->guid && readGlobals(input, value) && value.revision > mImpl->globals.revision)
+                mImpl->globals = std::move(value);
+            continue;
+        }
         if (type == ID_MT_REGION_WEATHER_STATE)
         {
             RegionWeatherState value;
