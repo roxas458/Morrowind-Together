@@ -477,6 +477,7 @@ namespace MWGui
         }
 
         mMtDialogueTopic.clear();
+        mMtChoiceState = {};
         bool sameActor = (mPtr == actor);
         if (!sameActor)
         {
@@ -551,6 +552,7 @@ namespace MWGui
         if (MWBase::Environment::get().getWindowManager()->containsMode(GM_Dialogue))
             return;
         mMtDialogueTopic.clear();
+        mMtChoiceState = {};
         // Reset history
         mHistoryContents.clear();
     }
@@ -751,9 +753,28 @@ namespace MWGui
 
         // Observe the native topic activation before the callback can change the GUI state.
         if (!mPtr.isEmpty() && !MWBase::Environment::get().getDialogueManager()->isInChoice())
+        {
             mMtDialogueTopic = topicId;
+            mMtChoiceState = {};
+        }
         MWBase::Environment::get().getDialogueManager()->keywordSelected(topicId, mCallback.get());
         updateTopics();
+    }
+
+    mwmp::DialogueChoiceState DialogueWindow::mtDialogueChoices() const
+    {
+        auto state = mMtChoiceState;
+        if (mPtr.isEmpty()) return {};
+        const auto* manager = MWBase::Environment::get().getDialogueManager();
+        state.awaiting = manager->isInChoice() && !manager->isGoodbye();
+        if (!state.awaiting) return state;
+        for (const auto& choice : manager->getChoices())
+        {
+            if (std::find(state.offered.begin(), state.offered.end(), choice.second) != state.offered.end()) continue;
+            if (state.offered.size() == mwmp::maxDialogueChoices) { state.complete = false; break; }
+            state.offered.push_back(choice.second);
+        }
+        return state;
     }
 
     void DialogueWindow::onChoiceActivated(int id)
@@ -763,7 +784,15 @@ namespace MWGui
             onGoodbyeActivated();
             return;
         }
-        MWBase::Environment::get().getDialogueManager()->questionAnswered(id, mCallback.get());
+        auto* manager = MWBase::Environment::get().getDialogueManager();
+        const auto& choices = manager->getChoices();
+        if (!mPtr.isEmpty() && manager->isInChoice() && !manager->isGoodbye()
+            && std::any_of(choices.begin(), choices.end(), [id](const auto& choice) { return choice.second == id; }))
+        {
+            if (++mMtChoiceState.selection == 0) ++mMtChoiceState.selection;
+            mMtChoiceState.selected = id;
+        }
+        manager->questionAnswered(id, mCallback.get());
         updateTopics();
     }
 
