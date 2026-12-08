@@ -1765,6 +1765,16 @@ namespace
         unsigned char type{}; RakNet::RakNetGUID guid; DialogueSession decoded;
         if (!packet.Read(type) || type != ID_MT_DIALOGUE_SESSION || !packet.Read(guid)
             || !readDialogueSession(packet, decoded) || decoded.revision != 1 || decoded.values != value.values) return false;
+        // Reject malformed wire flags as well as invalid decoded state.
+        RakNet::BitStream malformed;
+        malformed.Write(value.revision); malformed.Write(static_cast<std::uint8_t>(1));
+        writeCell(malformed, value.values.cell);
+        malformed.Write(value.values.contentFile); malformed.Write(value.values.reference);
+        writeAppearanceId(malformed, value.values.baseId); writeAppearanceId(malformed, value.values.topicId);
+        malformed.Write(static_cast<std::uint8_t>(4));
+        malformed.Write(static_cast<std::uint32_t>(0)); malformed.Write(static_cast<std::int32_t>(0));
+        malformed.Write(static_cast<std::uint8_t>(0));
+        if (readDialogueSession(malformed, decoded)) return false;
         auto badChoice = value;
         badChoice.values.choices.offered = {1, 1};
         if (validDialogueSession(badChoice)) return false;
@@ -1973,11 +1983,11 @@ namespace
                 if (!session.publishJournal(journalFixture(first, stage))) return 65;
                 mwmp::DialogueValues dialogue;
                 if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
-                    age < std::chrono::milliseconds(900) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b")};
+                    age < std::chrono::milliseconds(1300) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b"), {}};
                 if (stage == 0)
                 {
-                    if (age < std::chrono::milliseconds(900)) dialogue.choices = {true, true, {0, 7}, 0, 0};
-                    else dialogue.choices = {false, true, {}, 1, first ? 0 : 7};
+                    if (age < std::chrono::milliseconds(700)) dialogue.choices = {true, true, {0, 7}, 0, 0};
+                    else if (age < std::chrono::milliseconds(1300)) dialogue.choices = {false, true, {}, 1, first ? 0 : 7};
                 }
                 if (!session.publishDialogue(dialogue)) return 69;
                 if (first && stage == 1 && !neighborSent)
@@ -2204,7 +2214,8 @@ namespace
                 if (session.isDialogueFresh(guid) && dialogue.values.reference == (first ? 43u : 42u))
                 {
                     dialogueTopicSeen |= dialogue.values.topicId == (first ? "rumors-b" : "rumors-a");
-                    dialogueTopicChanged |= dialogueTopicSeen && dialogue.values.topicId == (first ? "advice-b" : "advice-a");
+                    dialogueTopicChanged |= dialogueTopicSeen && dialogue.values.topicId == (first ? "advice-b" : "advice-a")
+                        && dialogue.values.choices == mwmp::DialogueChoiceState{};
                     const auto& choice = dialogue.values.choices;
                     dialogueChoiceOffered |= choice.awaiting && choice.offered == std::vector<std::int32_t>{0, 7} && !choice.selection;
                     dialogueChoiceSelected |= dialogueChoiceOffered && !choice.awaiting && choice.selection == 1 && choice.selected == (first ? 7 : 0);
