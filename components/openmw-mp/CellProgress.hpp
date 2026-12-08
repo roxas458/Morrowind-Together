@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/ObjectBinding.hpp>
+#include <components/openmw-mp/Packets/Object/ObjectSnapshot.hpp>
 #include <limits>
 
 namespace mwmp
@@ -63,15 +64,16 @@ namespace mwmp
             }
             if (!batch.complete && observed.empty()) return nullptr;
             auto old = cells.find(batch.cell);
-            if (!batch.complete && old != cells.end() && old->second.archive)
+            if (old != cells.end() && old->second.archive)
             {
                 // Incomplete observations do not imply absence. Keep the last known
                 // records for missing static IDs, including explicit count-zero tombstones.
                 for (const auto& value : old->second.archive->objects)
                 {
-                    const auto [it, inserted] = observed.try_emplace(objectKey(value), value);
-                    if (!inserted && (canonicalCellId(it->second.baseId) != canonicalCellId(value.baseId)
+                    const auto it = observed.find(objectKey(value));
+                    if (it != observed.end() && (canonicalCellId(it->second.baseId) != canonicalCellId(value.baseId)
                         || it->second.kind != value.kind)) return nullptr;
+                    if (it == observed.end() && !batch.complete) observed.emplace(objectKey(value), value);
                 }
             }
             if (observed.size() > maxObjectStates || (!batch.complete && observed.empty())) return nullptr;
@@ -81,8 +83,12 @@ namespace mwmp
             if (old != cells.end() && old->second.archive)
             {
                 const auto& previous = *old->second.archive;
-                if (previous.complete == archive.complete && previous.objects == archive.objects) return nullptr;
+                if (previous.complete == archive.complete && previous.objects.size() == archive.objects.size()
+                    && std::equal(previous.objects.begin(), previous.objects.end(), archive.objects.begin(), sameObjectState)) return nullptr;
             }
+            // A merge must remain encodable; never commit an archive that cannot be replayed or saved.
+            RakNet::BitStream encoded;
+            if (!writeObjectBatch(encoded, RakNet::RakNetGUID{}, archive)) return nullptr;
             auto* entry = findOrCreate(batch.cell);
             if (!entry || entry->revision == std::numeric_limits<std::uint64_t>::max()) return nullptr;
             entry->archive = std::move(archive);
