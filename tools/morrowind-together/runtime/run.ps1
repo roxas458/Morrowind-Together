@@ -67,6 +67,7 @@ try {
                     if ($logA -notmatch 'MT_ACTIVATION_CODEC_OK' -or $logB -notmatch 'MT_ACTIVATION_CODEC_OK' -or $logA -notmatch 'MT_ACTIVATION_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_ACTIVATION_ROUNDTRIP_OK B') { throw 'Missing activator synchronization marker' }
                     if ($logA -notmatch 'MT_OBJECT_TRANSFORM_OK' -or $logB -notmatch 'MT_OBJECT_TRANSFORM_OK' -or $logA -notmatch 'MT_OBJECT_TRANSFORM_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_OBJECT_TRANSFORM_ROUNDTRIP_OK B') { throw 'Missing object transform validation marker' }
                     if ($logA -notmatch 'MT_OBJECT_LIFECYCLE_OK' -or $logB -notmatch 'MT_OBJECT_LIFECYCLE_OK' -or $logA -notmatch 'MT_OBJECT_LIFECYCLE_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_OBJECT_LIFECYCLE_ROUNDTRIP_OK B') { throw 'Missing object lifecycle marker' }
+                    if ($logA -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logA -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK A' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK B') { throw 'Missing object authority marker' }
                     Write-Host $logA
                     Write-Host $logB
                 } finally { if (-not $b.HasExited) { Stop-Process -Id $b.Id -Force } }
@@ -103,6 +104,7 @@ try {
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_CELL_CHANGE').Count -lt 4)) { throw 'Missing server-side cell changes' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne $expectedParticipants)) { throw 'Unexpected accepted chat count' }
     if ($PlayerSync -and [regex]::Matches($output, 'MT_OBJECT_SNAPSHOT_ACCEPTED').Count -lt 2) { throw 'Missing accepted object snapshots' }
+    if ($PlayerSync -and ($output -notmatch 'MT_OBJECT_AUTHORITY_CONFLICT' -or $output -notmatch 'MT_OBJECT_AUTHORITY_RELEASED' -or [regex]::Matches($output, 'MT_OBJECT_AUTHORITY_ACQUIRED').Count -lt 2)) { throw 'Missing object authority server evidence' }
     if ($PlayerSync -and ($output -notmatch 'MT_NPC_AUTHORITY_CONFLICT' -or $output -notmatch 'MT_NPC_AUTHORITY_EXPIRED' -or [regex]::Matches($output, 'MT_NPC_AUTHORITY_ACQUIRED').Count -lt 3)) { throw 'NPC authority lifecycle mismatch' }
     Write-Host 'Local server runtime validation passed'
 } finally {

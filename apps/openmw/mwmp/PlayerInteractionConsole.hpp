@@ -57,6 +57,7 @@ namespace mwmp
                 + ", doors updated: " + std::to_string(session.doorsChanged())
                 + ", containers updated: " + std::to_string(session.containersChanged())
                 + ", object transforms updated: " + std::to_string(session.objectTransformsChanged()));
+            print("Authority releases observed: " + std::to_string(session.objectAuthorityReleases()));
             const auto lifecycle = session.objectLifecycleCounts();
             print("Replicas: " + std::to_string(lifecycle[0]) + ", spawned: " + std::to_string(lifecycle[1])
                 + ", despawned: " + std::to_string(lifecycle[2]) + ", conflicts: " + std::to_string(lifecycle[3]));
@@ -66,6 +67,9 @@ namespace mwmp
             for (const auto& [owner, batch] : session.objectSnapshots())
                 print("Cell " + batch.cell.id + (batch.cell.kind == CellKind::Exterior
                     ? " [" + std::to_string(batch.cell.x) + "," + std::to_string(batch.cell.y) + "]" : "")
+                    + (session.isLocalPlayer(owner.first)
+                        ? (session.hasLocalObjectAuthority(batch.cell) ? " [local authority]" : " [local grant expired]")
+                        : " [remote authority]")
                     + ": " + std::to_string(batch.objects.size()) + " object records"
                     + (batch.complete ? " (complete)" : " (partial)"));
             if (session.objectSnapshots().empty()) print("No object snapshots received.");

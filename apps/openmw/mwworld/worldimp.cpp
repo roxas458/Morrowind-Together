@@ -2385,6 +2385,15 @@ namespace MWWorld
             && mMtOwnedContainerCells.contains(mwmp::captureCell(*player.getCell()->getCell()));
     }
 
+    bool World::mtDoorAccessAllowed(const Ptr& ptr) const
+    {
+        if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_DOOR) return true;
+        // Allow ordinary unlocked transition doors so guests can follow the party.
+        if (ptr.getCellRef().getTeleport() && !ptr.getCellRef().isLocked()
+            && ptr.getCellRef().getTrap().empty()) return true;
+        return ptr.isInCell() && mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
+    }
+
     bool World::mtRecordActivatorUse(const Ptr& ptr)
     {
         if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_ACTI) return true;

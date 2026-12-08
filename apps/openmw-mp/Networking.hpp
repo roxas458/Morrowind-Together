@@ -91,6 +91,7 @@ namespace  mwmp
         void processNpcSnapshot(RakNet::Packet* packet);
         void processObjectSnapshot(RakNet::Packet* packet);
         void expireObjectAuthority(std::chrono::steady_clock::time_point now);
+        void releaseObjectAuthority(RakNet::RakNetGUID owner, const PlayerCell& cell, std::uint32_t sequence);
         void expireNpcAuthority(std::chrono::steady_clock::time_point now);
         struct NpcEntry { NpcBatch value; std::chrono::steady_clock::time_point received; };
         std::map<std::pair<RakNet::RakNetGUID, PlayerCell>, NpcEntry> previewNpcs;

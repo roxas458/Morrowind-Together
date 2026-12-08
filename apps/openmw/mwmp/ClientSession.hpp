@@ -44,6 +44,8 @@ namespace mwmp
         bool publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete = false);
         const std::map<NpcOwnerCell, ObjectBatch>& objectSnapshots() const;
         bool hasRemoteObjectAuthority(const PlayerCell& cell) const;
+        bool hasLocalObjectAuthority(const PlayerCell& cell) const;
+        unsigned objectAuthorityReleases() const;
         bool isObjectSnapshotFresh(const NpcOwnerCell& key) const;
         void setObjectBindingSummary(const ObjectBindingSummary& summary);
         const ObjectBindingSummary& objectBindingSummary() const;

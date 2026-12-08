@@ -18,6 +18,7 @@
 #include <csignal>
 
 #include "Networking.hpp"
+#include <components/openmw-mp/Packets/Object/ObjectAuthority.hpp>
 #include "MasterClient.hpp"
 #include "Cell.hpp"
 #include "CellController.hpp"
@@ -328,7 +329,9 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             return entry.first.first == packet->guid && !npcCellInScope(value.cell, entry.first.second);
         });
         std::erase_if(previewObjects, [&](const auto& entry) {
-            return entry.first.first == packet->guid && !npcCellInScope(value.cell, entry.first.second);
+            if (entry.first.first != packet->guid || npcCellInScope(value.cell, entry.first.second)) return false;
+            releaseObjectAuthority(entry.first.first, entry.first.second, entry.second.value.sequence);
+            return true;
         });
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_PLAYER_CELL_CHANGE");
     }
@@ -341,10 +344,17 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
             if (writeSnapshot(out, guid, entry.value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
+        // Replay in sequence order so the client's per-publisher watermark is valid.
+        std::vector<std::pair<RakNet::RakNetGUID, const ObjectEntry*>> replay;
         for (const auto& [key, entry] : previewObjects)
+            if (objectLeaseFresh(entry.received, now)) replay.emplace_back(key.first, &entry);
+        std::sort(replay.begin(), replay.end(), [](const auto& a, const auto& b) {
+            return a.second->value.sequence < b.second->value.sequence;
+        });
+        for (const auto& [owner, entry] : replay)
         {
             RakNet::BitStream out;
-            if (objectLeaseFresh(entry.received, now) && writeObjectBatch(out, key.first, entry.value))
+            if (writeObjectBatch(out, owner, entry->value))
                 peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
         }
         for (const auto& [key, entry] : previewNpcs)
@@ -528,9 +538,22 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
 }
 
+void Networking::releaseObjectAuthority(RakNet::RakNetGUID owner, const PlayerCell& cell, std::uint32_t sequence)
+{
+    RakNet::BitStream out;
+    if (!writeObjectRelease(out, owner, cell, sequence)) return;
+    for (const auto& [target, entry] : previewPlayers)
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, target, false);
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_RELEASED");
+}
+
 void Networking::expireObjectAuthority(std::chrono::steady_clock::time_point now)
 {
-    std::erase_if(previewObjects, [&](const auto& entry) { return !objectLeaseFresh(entry.second.received, now); });
+    std::erase_if(previewObjects, [&](const auto& entry) {
+        if (objectLeaseFresh(entry.second.received, now)) return false;
+        releaseObjectAuthority(entry.first.first, entry.first.second, entry.second.value.sequence);
+        return true;
+    });
 }
 
 void Networking::processObjectSnapshot(RakNet::Packet* packet)
@@ -565,6 +588,7 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     previewObjectSequences.insert_or_assign(packet->guid, value.sequence);
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    if (old == previewObjects.end()) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_ACQUIRED");
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_SNAPSHOT_ACCEPTED");
 }
 
@@ -572,7 +596,11 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
 {
     std::erase_if(previewNpcs, [&](const auto& entry) { return entry.first.first == guid; });
     previewNpcSequences.erase(guid);
-    std::erase_if(previewObjects, [&](const auto& entry) { return entry.first.first == guid; });
+    std::erase_if(previewObjects, [&](const auto& entry) {
+        if (entry.first.first != guid) return false;
+        releaseObjectAuthority(guid, entry.first.second, entry.second.value.sequence);
+        return true;
+    });
     previewObjectSequences.erase(guid);
     previewChat.erase(guid);
     previewStatistics.erase(guid);
@@ -602,7 +630,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processNpcSnapshot(packet);
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
-    else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE)
+    else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE
+        || packet->data[0] == ID_MT_OBJECT_RELEASE)
         return; // Only the server can announce presence and departure.
     else if (systemPacketController->ContainsPacket(packet->data[0]))
     {

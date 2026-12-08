@@ -204,6 +204,11 @@ namespace MWWorld
         if (!toActivate.getClass().hasToolTip(toActivate))
             return;
 
+        if (!MWBase::Environment::get().getWorld()->mtDoorAccessAllowed(toActivate))
+        {
+            MWBase::Environment::get().getWindowManager()->messageBox("Morrowind Together: door controlled by cell owner.");
+            return;
+        }
         if (!MWBase::Environment::get().getWorld()->mtRecordActivatorUse(toActivate))
         {
             MWBase::Environment::get().getWindowManager()->messageBox("Morrowind Together: activator controlled by cell owner.");

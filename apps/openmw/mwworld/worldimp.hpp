@@ -485,6 +485,7 @@ namespace MWWorld
         bool mtContainerAccessAllowed(const MWWorld::Ptr& ptr) const override;
         bool mtGroundItemAccessAllowed(const MWWorld::Ptr& ptr) const override;
         bool mtGroundDropAllowed() const override;
+        bool mtDoorAccessAllowed(const MWWorld::Ptr& ptr) const override;
         bool mtRecordActivatorUse(const MWWorld::Ptr& ptr) override;
         std::uint32_t mtActivatorRevision(const MWWorld::Ptr& ptr) const override;
 

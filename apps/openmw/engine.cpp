@@ -1236,7 +1236,7 @@ void OMW::Engine::go()
                 }
                 std::set<mwmp::PlayerCell> ownedContainerCells;
                 for (const auto& [key, batch] : mMtSession->objectSnapshots())
-                    if (mMtSession->isLocalPlayer(key.first) && mMtSession->isObjectSnapshotFresh(key))
+                    if (mMtSession->isLocalPlayer(key.first) && mMtSession->hasLocalObjectAuthority(batch.cell))
                         ownedContainerCells.insert(batch.cell);
                 mWorld->setMtContainerAuthority(mMtSession->isConnected(), std::move(ownedContainerCells));
             }
