@@ -11,16 +11,26 @@ namespace mwmp
         bool recovered = false;
         std::uint64_t worldRevision = 0, globalRevision = 0;
         std::uint16_t regions = 0, cells = 0;
+        std::uint64_t questRevision = 0;
+        bool operator==(const WorldReplay&) const = default;
     };
     inline bool validWorldReplay(const WorldReplay& v)
     {
         return v.regions <= maxWeatherRegions && v.cells <= maxProgressCells;
     }
     inline bool worldReplayMatches(const WorldReplay& v, std::uint64_t worldRevision,
-        std::uint64_t globalRevision, std::size_t regions, std::size_t cells)
+        std::uint64_t globalRevision, std::size_t regions, std::size_t cells, std::uint64_t questRevision)
     {
         return validWorldReplay(v) && v.worldRevision == worldRevision && v.globalRevision == globalRevision
-            && v.regions == regions && v.cells == cells;
+            && v.regions == regions && v.cells == cells && v.questRevision == questRevision;
+    }
+    inline constexpr auto authorityPresenceTimeout = std::chrono::seconds(15);
+    inline bool authorityPresenceFresh(const PlayerCell& cell, std::chrono::steady_clock::time_point stamp,
+        std::chrono::steady_clock::time_point now)
+    {
+        return cell.kind != CellKind::Unavailable && validCell(cell)
+            && stamp != std::chrono::steady_clock::time_point{} && now >= stamp
+            && now - stamp < authorityPresenceTimeout;
     }
     inline bool recoveredClockCompatible(const SharedWorld& checkpoint, const WorldValues& proposal)
     {
