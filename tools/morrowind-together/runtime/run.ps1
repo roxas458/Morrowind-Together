@@ -76,6 +76,7 @@ try {
                     if ($logA -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logA -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK A' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK B') { throw 'Missing object authority marker' }
                     if ($logA -notmatch 'MT_OBJECT_STABILITY_OK' -or $logB -notmatch 'MT_OBJECT_STABILITY_OK' -or $logA -notmatch 'MT_OBJECT_TRAFFIC_SUPPRESSION_OK A') { throw 'Missing object stability marker' }
                     if ($logA -notmatch 'MT_JOURNAL_CODEC_OK' -or $logB -notmatch 'MT_JOURNAL_CODEC_OK' -or $logA -notmatch 'MT_JOURNAL_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_JOURNAL_ROUNDTRIP_OK B') { throw 'Missing journal synchronization markers' }
+                    if ($logA -notmatch 'MT_WORLD_RECOVERY_PLAN_OK' -or $logB -notmatch 'MT_WORLD_RECOVERY_PLAN_OK') { throw 'Missing world recovery planning markers' }
                     if ($logA -notmatch 'MT_CELL_PROGRESS_PLAN_OK' -or $logB -notmatch 'MT_CELL_PROGRESS_PLAN_OK' -or $logA -notmatch 'MT_CELL_PROGRESS_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_CELL_PROGRESS_ROUNDTRIP_OK B') { throw 'Missing cell progression validation markers' }
                     if ($logA -notmatch 'MT_GLOBAL_SYNC_PLAN_OK' -or $logB -notmatch 'MT_GLOBAL_SYNC_PLAN_OK' -or $logA -notmatch 'MT_GLOBAL_SYNC_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_GLOBAL_SYNC_ROUNDTRIP_OK B') { throw 'Missing global variable validation markers' }
                     if ($logA -notmatch 'MT_REGION_WEATHER_PLAN_OK' -or $logB -notmatch 'MT_REGION_WEATHER_PLAN_OK' -or $logA -notmatch 'MT_REGION_WEATHER_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_REGION_WEATHER_ROUNDTRIP_OK B') { throw 'Missing regional weather validation markers' }
@@ -139,5 +140,35 @@ try {
     Get-Content $stderr -ErrorAction SilentlyContinue
 }
 
+# Start a new server process from the verified file, not just another client session.
+if ($PlayerSync) {
+    $recoveryOut = Join-Path $root 'runtime-recovery-stdout.log'
+    $recoveryErr = Join-Path $root 'runtime-recovery-stderr.log'
+    $restored = Start-Process -FilePath $server.FullName -ArgumentList $serverArgs -WorkingDirectory $root -RedirectStandardOutput $recoveryOut -RedirectStandardError $recoveryErr -PassThru -NoNewWindow
+    try {
+        $ready = $false
+        for ($i=0; $i -lt 300; $i++) {
+            $restored.Refresh()
+            if ($restored.HasExited) { throw "Recovered server exited before ready: $($restored.ExitCode)" }
+            if ((Get-Content $recoveryOut -Raw -ErrorAction SilentlyContinue) -match 'Server initialization finished; entering network loop') { $ready = $true; break }
+            Start-Sleep -Milliseconds 100
+        }
+        if (-not $ready) { throw 'Recovered server readiness timeout' }
+        $d = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-player-probe','35675','D') -RedirectStandardOutput player-recovery.log -RedirectStandardError player-recovery-error.log -PassThru -NoNewWindow
+        try {
+            if (-not $d.WaitForExit(20000) -or $d.ExitCode -ne 0) { throw "World restart recovery probe failed: $($d.ExitCode)" }
+            $recoveryLog = Get-Content player-recovery.log -Raw
+            if ($recoveryLog -notmatch 'MT_WORLD_RESTART_RECOVERY_OK') { throw 'Missing restart recovery marker' }
+            Write-Host $recoveryLog
+        } finally { if (-not $d.HasExited) { Stop-Process -Id $d.Id -Force } }
+        if (-not $restored.WaitForExit(65000) -or $restored.ExitCode -ne 0) { throw 'Recovered server shutdown failed' }
+        $recoveredLog = Get-Content $recoveryOut -Raw
+        if ($recoveredLog -notmatch 'MT_WORLD_STORAGE_READY' -or $recoveredLog -notmatch 'MT_WORLD_STORAGE_SAVED' -or $recoveredLog -match 'MT_WORLD_STORAGE_SAVE_FAILED|MT_SCRIPT_CRASH') { throw 'Recovered server storage lifecycle failed' }
+    } finally {
+        if (-not $restored.HasExited) { Stop-Process -Id $restored.Id -Force }
+        Get-Content $recoveryOut -ErrorAction SilentlyContinue
+        Get-Content $recoveryErr -ErrorAction SilentlyContinue
+    }
+}
 # Reached only if every assertion and the cleanup succeeded.
 exit 0
