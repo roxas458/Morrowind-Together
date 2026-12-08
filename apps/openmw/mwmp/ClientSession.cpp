@@ -2393,6 +2393,17 @@ namespace
             || entry == session.cellProgress().end() || !entry->second.archive || entry->second.visits < 4
             || !session.objectSnapshots().empty() || session.hasLocalObjectAuthority(cell)) return 82;
         for (const auto& [id, weather] : session.regionalWeather()) if (weather.owner) return 82;
+        const auto& restoredQuests = session.questAuthority().entries;
+        for (const auto* id : {"mt-quest-a", "mt-quest-b"})
+        {
+            const auto quest = restoredQuests.find(id);
+            if (quest == restoredQuests.end() || quest->second.owner || quest->second.journalRevision
+                || quest->second.status != QuestAuthorityStatus::Frozen || !quest->second.finished
+                || quest->second.stage.index != 20 || quest->second.rewardObserved) return 82;
+        }
+        auto staleJournal = journalFixture(true, 1);
+        staleJournal.historyComplete = true;
+        if (!session.publishJournal(staleJournal)) return 84;
         const auto archive = *entry->second.archive;
         const auto tombstone = std::find_if(archive.objects.begin(), archive.objects.end(),
             [](const auto& object) { return object.reference == 99 && object.count == 0; });
@@ -2404,17 +2415,26 @@ namespace
         while (std::chrono::steady_clock::now() < blockedUntil)
         {
             if (!session.poll() || session.hasLocalObjectAuthority(cell)) return 85;
+            const auto& q = session.questAuthority().entries.at("mt-quest-a");
+            if (q.owner || q.stage.index != 20 || q.status == QuestAuthorityStatus::Active) return 85;
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
         if (!session.publishObjects(cell, archive.objects, true)) return 86;
         const auto clock = session.sharedWorld().values;
         if (!session.publishWorld(clock)) return 86;
+        auto compatibleJournal = journalFixture(true, 2);
+        compatibleJournal.rewards.clear();
+        if (!session.publishJournal(compatibleJournal)) return 86;
         deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
         while (std::chrono::steady_clock::now() < deadline)
         {
             if (!session.poll()) return 87;
-            if (session.hasLocalObjectAuthority(cell) && session.isLocalPlayer(session.sharedWorld().owner))
+            const auto& q = session.questAuthority().entries.at("mt-quest-a");
+            if (session.hasLocalObjectAuthority(cell) && session.isLocalPlayer(session.sharedWorld().owner)
+                && q.status == QuestAuthorityStatus::Active && session.isLocalPlayer(q.owner)
+                && q.finished && q.stage.index == 20 && !q.rewardObserved)
             {
+                std::cout << "MT_QUEST_RESTART_RECOVERY_OK" << std::endl;
                 std::cout << "MT_WORLD_RESTART_RECOVERY_OK" << std::endl;
                 session.disconnect();
                 return session.worldReplayReady() || !session.cellProgress().empty() ? 88 : 0;
