@@ -8,6 +8,7 @@
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/PlayerInventory.hpp>
 #include <components/openmw-mp/PlayerJournal.hpp>
+#include <components/openmw-mp/QuestAuthority.hpp>
 #include <components/openmw-mp/DialogueSession.hpp>
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
@@ -87,6 +88,8 @@ namespace mwmp
         bool publishJournal(const JournalValues& values);
         const PlayerJournal& acknowledgedJournal() const;
         const std::map<RemotePlayerId, PlayerJournal>& remoteJournals() const;
+        const QuestAuthoritySnapshot& questAuthority() const;
+        bool authorizesQuestStage(RemotePlayerId owner, const PlayerJournal& journal, const JournalRecord& next, bool finished) const;
         bool publishInventory(const InventoryItems& items);
         const PlayerInventory& acknowledgedInventory() const;
         const std::map<RemotePlayerId, PlayerInventory>& remoteInventories() const;
