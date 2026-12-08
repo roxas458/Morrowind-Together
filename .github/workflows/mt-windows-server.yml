@@ -1,6 +1,8 @@
-name: Morrowind Together - Windows manual validation
+name: Morrowind Together - 0.6.9 Windows Validation Build
 on:
   workflow_dispatch:
+  push:
+    branches: [windows-validation-0.6.9]
 permissions:
   contents: read
 concurrency:
