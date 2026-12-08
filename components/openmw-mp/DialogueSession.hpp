@@ -12,6 +12,8 @@ namespace mwmp
         std::int32_t contentFile = -1;
         std::uint32_t reference = 0;
         std::string baseId;
+        // Last observed topic of this conversation, not a remote script command.
+        std::string topicId;
         bool operator==(const DialogueValues&) const = default;
     };
     struct DialogueSession
@@ -29,6 +31,7 @@ namespace mwmp
         const auto& d = value.values;
         if (!d.active) return d == DialogueValues{};
         return validCell(d.cell) && d.cell.kind != CellKind::Unavailable
-            && d.contentFile >= 0 && d.contentFile < 1000 && d.reference && validJournalId(d.baseId);
+            && d.contentFile >= 0 && d.contentFile < 1000 && d.reference && validJournalId(d.baseId)
+            && (d.topicId.empty() || validJournalId(d.topicId));
     }
 }
