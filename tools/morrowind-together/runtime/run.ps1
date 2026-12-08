@@ -122,6 +122,7 @@ try {
     $sessionRounds = if ($PlayerSync) { 3 } else { 0 }
     $expectedParticipants = 2 + $sessionRounds
     $expectedHandshakes = if ($PlayerSync) { 1 + $expectedParticipants } else { 1 }
+    if ($PlayerSync -and [regex]::Matches($output, 'MT_WORLD_REPLAY_ACK_OK').Count -ne $expectedParticipants) { throw 'World replay acknowledgement count mismatch' }
     $expectedRejections = if ($PlayerSync) { 2 } else { 1 }
     $actualHandshakes = [regex]::Matches($output, 'MT_SERVER_HANDSHAKE_OK').Count
     if ($ClientIntegration -and $actualHandshakes -ne $expectedHandshakes) { throw "Unexpected accepted application handshake count: $actualHandshakes, expected $expectedHandshakes" }
@@ -166,6 +167,7 @@ if ($PlayerSync) {
         $restoredSaveCheck = & $server.FullName --check-world-save (Join-Path $root $worldSave) mt-runtime-probe
         if ($LASTEXITCODE -ne 0 -or ($restoredSaveCheck -join ' ') -notmatch 'quests=2 rewards=2\b') { throw 'Quest evidence lost after restart' }
         $recoveredLog = Get-Content $recoveryOut -Raw
+        if ([regex]::Matches($recoveredLog, 'MT_WORLD_REPLAY_ACK_OK').Count -ne 1 -or $recoveredLog -notmatch 'MT_WORLD_AUTHORITY_DENIED restored-cell') { throw 'Missing recovered authority admission or rejection evidence' }
         if ($recoveredLog -notmatch 'MT_WORLD_STORAGE_READY' -or $recoveredLog -notmatch 'MT_WORLD_STORAGE_SAVED' -or $recoveredLog -match 'MT_WORLD_STORAGE_SAVE_FAILED|MT_SCRIPT_CRASH') { throw 'Recovered server storage lifecycle failed' }
     } finally {
         if (-not $restored.HasExited) { Stop-Process -Id $restored.Id -Force }
