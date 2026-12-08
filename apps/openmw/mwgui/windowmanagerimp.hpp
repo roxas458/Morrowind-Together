@@ -8,6 +8,7 @@
 **/
 
 #include <memory>
+#include <components/openmw-mp/DialogueSession.hpp>
 #include <functional>
 #include <vector>
 
@@ -162,6 +163,7 @@ namespace MWGui
         bool containsMode(GuiMode mode) const override;
         MWWorld::Ptr mtDialogueActor() const;
         std::string mtDialogueTopic() const;
+        mwmp::DialogueChoiceState mtDialogueChoices() const;
 
         bool isGuiMode() const override;
 
