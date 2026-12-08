@@ -1754,6 +1754,16 @@ namespace
         ++b.revision; b.values = a.values;
         if (!registry.refresh(reports) || registry.snapshot.entries.at(id).owner != 2
             || !authorityMatches(registry.snapshot.entries.at(id), 2, b, b.values.history.back(), true)) return false;
+        auto invalid = registry.snapshot;
+        invalid.entries.at(id).journalRevision = 0;
+        if (validQuestAuthority(invalid)) return false;
+        b.values.historyComplete = false; ++b.revision;
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Frozen) return false;
+        b.values = a.values; ++b.revision;
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Active) return false;
+        b.values.history.pop_back(); b.values.quests.at(id) = {10, false}; ++b.revision;
+        if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Conflict
+            || registry.snapshot.entries.at(id).stage.index != 20) return false;
         reports.clear();
         if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Frozen) return false;
         return !registry.snapshot.entries.at(id).rewardObserved && validQuestAuthority(registry.snapshot);
