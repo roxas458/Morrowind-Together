@@ -1092,7 +1092,8 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     if (!validWorldStorageId(identity)) throw std::runtime_error("--world-save requires a nonempty ASCII --world-save-id");
     PersistentWorld loaded;
     const auto primary = readPersistentWorld(path, identity, loaded);
-    if (primary == Status::WrongIdentity) throw std::runtime_error("World storage identity mismatch");
+    if (primary == Status::WrongIdentity || primary == Status::UnsupportedVersion)
+        throw std::runtime_error("World storage identity or format version mismatch");
     if (primary != Status::Valid)
     {
         const auto backup = readPersistentWorld(storageSibling(path, ".bak"), identity, loaded);
