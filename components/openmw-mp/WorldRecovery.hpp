@@ -16,7 +16,7 @@ namespace mwmp
     };
     inline bool validWorldReplay(const WorldReplay& v)
     {
-        return v.regions <= maxWeatherRegions && v.cells <= maxProgressCells;
+        return v.questRevision != 0 && v.regions <= maxWeatherRegions && v.cells <= maxProgressCells;
     }
     inline bool worldReplayMatches(const WorldReplay& v, std::uint64_t worldRevision,
         std::uint64_t globalRevision, std::size_t regions, std::size_t cells, std::uint64_t questRevision)
