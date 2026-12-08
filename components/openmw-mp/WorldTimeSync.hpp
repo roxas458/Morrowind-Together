@@ -22,7 +22,7 @@ namespace mwmp
         if (!std::isfinite(localHours) || localHours < 0 || !std::isfinite(nativeScale) || nativeScale < 0
             || !std::isfinite(dt) || dt <= 0) return {};
         const double seconds = std::min(dt, 0.2);
-        const double localAdvance = seconds * static_cast<double>(nativeScale) / 3600.0;
+        const double localAdvance = dt * static_cast<double>(nativeScale) / 3600.0;
         if (!validSharedWorld(shared)) return {localAdvance, WorldTimeMode::Local};
         const double gap = worldHours(shared.values) - localHours;
         const bool follower = shared.owner && !localOwner;
