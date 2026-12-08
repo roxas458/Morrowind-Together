@@ -70,6 +70,7 @@ try {
                     if ($logA -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logA -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK A' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK B') { throw 'Missing object authority marker' }
                     if ($logA -notmatch 'MT_OBJECT_STABILITY_OK' -or $logB -notmatch 'MT_OBJECT_STABILITY_OK' -or $logA -notmatch 'MT_OBJECT_TRAFFIC_SUPPRESSION_OK A') { throw 'Missing object stability marker' }
                     if ($logA -notmatch 'MT_JOURNAL_CODEC_OK' -or $logB -notmatch 'MT_JOURNAL_CODEC_OK' -or $logA -notmatch 'MT_JOURNAL_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_JOURNAL_ROUNDTRIP_OK B') { throw 'Missing journal synchronization markers' }
+                    if ($logA -notmatch 'MT_QUEST_REWARD_PLAN_OK' -or $logB -notmatch 'MT_QUEST_REWARD_PLAN_OK' -or $logA -notmatch 'MT_QUEST_REWARD_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_QUEST_REWARD_ROUNDTRIP_OK B') { throw 'Missing quest reward validation markers' }
                     if ($logA -notmatch 'MT_JOURNAL_BINDING_OK' -or $logB -notmatch 'MT_JOURNAL_BINDING_OK') { throw 'Missing journal binding validation markers' }
                     if ($logA -notmatch 'MT_QUEST_STAGE_PLAN_OK' -or $logB -notmatch 'MT_QUEST_STAGE_PLAN_OK') { throw 'Missing quest stage plan validation markers' }
                     if ($logA -notmatch 'MT_QUEST_COMPLETION_PLAN_OK' -or $logB -notmatch 'MT_QUEST_COMPLETION_PLAN_OK') { throw 'Missing quest completion validation markers' }
