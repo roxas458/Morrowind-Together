@@ -1,4 +1,7 @@
 #include "dialoguemanagerimp.hpp"
+#ifdef MT_CLIENT_INTEGRATION
+#include "../mwmp/QuestRewardCapture.hpp"
+#endif
 
 #include <algorithm>
 #include <list>
@@ -72,6 +75,9 @@ namespace MWDialogue
 
     void DialogueManager::clear()
     {
+#ifdef MT_CLIENT_INTEGRATION
+        mwmp::clearRewardObservations();
+#endif
         mKnownTopics.clear();
         mTalkedTo = false;
         mOriginalDisposition = 0;
@@ -259,7 +265,13 @@ namespace MWDialogue
                 MWScript::InterpreterContext interpreterContext(&actor.getRefData().getLocals(), actor);
                 Interpreter::Interpreter interpreter;
                 MWScript::installOpcodes(interpreter);
+ #ifdef MT_CLIENT_INTEGRATION
+                const auto rewardBefore = mwmp::sampleRewardState();
+ #endif
                 interpreter.run(*program, interpreterContext);
+ #ifdef MT_CLIENT_INTEGRATION
+                mwmp::finishRewardCapture(rewardBefore);
+ #endif
             }
             catch (const std::exception& error)
             {
