@@ -1759,12 +1759,25 @@ namespace
     bool dialogueSessionTest()
     {
         using namespace mwmp;
-        DialogueSession value{1, {true, PlayerCell::interior("mt-probe-cell"), 0, 42, "fixture-npc", "little advice"}};
+        DialogueSession value{1, {true, PlayerCell::interior("mt-probe-cell"), 0, 42, "fixture-npc", "little advice", {true, true, {0, 7, -2}, 1, -3}}};
         RakNet::BitStream packet;
         if (!writeDialogueSession(packet, RakNet::RakNetGUID{}, value)) return false;
         unsigned char type{}; RakNet::RakNetGUID guid; DialogueSession decoded;
         if (!packet.Read(type) || type != ID_MT_DIALOGUE_SESSION || !packet.Read(guid)
             || !readDialogueSession(packet, decoded) || decoded.revision != 1 || decoded.values != value.values) return false;
+        auto badChoice = value;
+        badChoice.values.choices.offered = {1, 1};
+        if (validDialogueSession(badChoice)) return false;
+        badChoice = value; badChoice.values.choices.offered.resize(maxDialogueChoices + 1);
+        if (validDialogueSession(badChoice)) return false;
+        badChoice = value; badChoice.values.choices.awaiting = false;
+        if (validDialogueSession(badChoice)) return false;
+        badChoice = value; badChoice.values.choices.selection = 0;
+        if (validDialogueSession(badChoice)) return false;
+        badChoice = value; badChoice.values.choices.complete = false;
+        if (validDialogueSession(badChoice)) return false;
+        badChoice = {2, {}}; badChoice.values.choices.selection = 1;
+        if (validDialogueSession(badChoice)) return false;
         auto invalid = value; invalid.values.topicId = "Invalid Topic";
         if (validDialogueSession(invalid)) return false;
         invalid = value; invalid.values.topicId = std::string(129, 'a');
@@ -1903,6 +1916,7 @@ namespace
         bool inventoryRemoved = false, inventoryAck = false;
         bool journalInitial = false, journalChanged = false, journalFinal = false, journalAck = false;
         bool dialogueOpened = false, dialogueTopicSeen = false, dialogueTopicChanged = false, dialogueClosed = false, dialogueAck = false;
+        bool dialogueChoiceOffered = false, dialogueChoiceSelected = false, dialogueChoiceAck = false;
         auto inventoryStarted = deadline;
         const std::string ownItem = first ? "mt-item-a" : "mt-item-b";
         const std::string peerItem = first ? "mt-item-b" : "mt-item-a";
@@ -1960,6 +1974,11 @@ namespace
                 mwmp::DialogueValues dialogue;
                 if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
                     age < std::chrono::milliseconds(900) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b")};
+                if (stage == 0)
+                {
+                    if (age < std::chrono::milliseconds(900)) dialogue.choices = {true, true, {0, 7}, 0, 0};
+                    else dialogue.choices = {false, true, {}, 1, first ? 0 : 7};
+                }
                 if (!session.publishDialogue(dialogue)) return 69;
                 if (first && stage == 1 && !neighborSent)
                 {
@@ -2186,9 +2205,14 @@ namespace
                 {
                     dialogueTopicSeen |= dialogue.values.topicId == (first ? "rumors-b" : "rumors-a");
                     dialogueTopicChanged |= dialogueTopicSeen && dialogue.values.topicId == (first ? "advice-b" : "advice-a");
+                    const auto& choice = dialogue.values.choices;
+                    dialogueChoiceOffered |= choice.awaiting && choice.offered == std::vector<std::int32_t>{0, 7} && !choice.selection;
+                    dialogueChoiceSelected |= dialogueChoiceOffered && !choice.awaiting && choice.selection == 1 && choice.selected == (first ? 7 : 0);
                 }
-                dialogueClosed |= dialogueOpened && !dialogue.values.active && dialogue.revision > 1 && dialogue.values.topicId.empty();
+                dialogueClosed |= dialogueOpened && !dialogue.values.active && dialogue.revision > 1 && dialogue.values.topicId.empty() && dialogue.values.choices == mwmp::DialogueChoiceState{};
             }
+            const auto& choiceAck = session.acknowledgedDialogue().values.choices;
+            dialogueChoiceAck |= choiceAck.selection == 1 && choiceAck.selected == (first ? 0 : 7);
             dialogueAck |= session.acknowledgedDialogue().revision > 1 && !session.acknowledgedDialogue().values.active;
             for (const auto& [guid, journal] : session.remoteJournals())
             {
@@ -2203,7 +2227,7 @@ namespace
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
@@ -2228,7 +2252,7 @@ namespace
                 return 0;
             }
             if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
-                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
+                && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
                 std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
