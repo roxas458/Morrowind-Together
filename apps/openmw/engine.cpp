@@ -5,6 +5,7 @@
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerJournalCapture.hpp"
 #include "mwmp/QuestRewardCapture.hpp"
+#include "mwmp/WorldCapture.hpp"
 #include "mwmp/DialogueCapture.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
@@ -1117,6 +1118,7 @@ void OMW::Engine::go()
     auto mtPreviousFrame = mtNextSnapshot;
     auto mtNextInventory = mtNextSnapshot;
     auto mtNextJournal = mtNextSnapshot;
+    auto mtNextWorld = mtNextSnapshot;
     bool mtInventoryWarning = false;
     auto mtNextStatistics = mtNextSnapshot;
     auto mtNextNpc = mtNextSnapshot;
@@ -1180,7 +1182,7 @@ void OMW::Engine::go()
                 mtNextNpcBinding = mtPreviousNpcBinding = mtPreviousObjectBinding = mtNextObjectBinding = std::chrono::steady_clock::now();
                 mtObjectBindingCell = {};
                 mtLastPublishedCell = {};
-                mtNextSnapshot = mtNextInventory = mtNextJournal = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
+                mtNextSnapshot = mtNextInventory = mtNextJournal = mtNextWorld = mtNextStatistics = mtNextNpc = mtNextObject = std::chrono::steady_clock::now();
                 mtPreviousFrame = mtNextSnapshot;
                 mtInventoryWarning = mtStatisticsWarning = false;
                 mtWasConnected = connected;
@@ -1406,6 +1408,11 @@ void OMW::Engine::go()
                         Log(Debug::Warning) << "MT inventory snapshot unavailable: unsupported ID, size or transport";
                     mtInventoryWarning = !ok;
                     mtNextInventory = now + std::chrono::milliseconds(500);
+                }
+                if (haveLocal && !mMtRemoteValidation && now >= mtNextWorld)
+                {
+                    if (const auto world = mwmp::captureWorld(*mWorld)) mMtSession->publishWorld(*world);
+                    mtNextWorld = now + std::chrono::milliseconds(500);
                 }
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextJournal)
                 {
