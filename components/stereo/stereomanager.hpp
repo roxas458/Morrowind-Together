@@ -76,18 +76,18 @@ namespace Stereo
         //! @Param viewer the osg viewer whose stereo should be managed.
         //! @Param enableStereo whether or not stereo should be enabled.
         //! @Param enableMultiview whether or not to make use of the GL_OVR_Multiview extension, if supported.
-        //! @Param near defines distance to near camera clipping plane from view point.
-        //! @Param far defines distance to far camera clipping plane from view point.
-        explicit Manager(osgViewer::Viewer* viewer, bool enableStereo, float near, float far);
+        //! @Param nearPlane defines distance to near camera clipping plane from view point.
+        //! @Param farPlane defines distance to far camera clipping plane from view point.
+        explicit Manager(osgViewer::Viewer* viewer, bool enableStereo, float nearPlane, float farPlane);
         ~Manager();
 
         //! Called during update traversal
         void update();
 
-        void updateSettings(float near, float far)
+        void updateSettings(float nearPlane, float farPlane)
         {
-            mNear = near;
-            mFar = far;
+            mNear = nearPlane;
+            mFar = farPlane;
         }
 
         //! Initializes all details of stereo if applicable. If the constructor was called with enableMultiview=true,
