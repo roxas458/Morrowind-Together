@@ -139,7 +139,12 @@ namespace mwmp
             for (const auto& [id, candidates] : reports)
             {
                 if (tracks.contains(id) || tracks.size() >= maxAuthorityQuests) continue;
-                tracks.emplace(id, Track{candidates.begin()->first, candidates.begin()->second});
+                const auto& initial = candidates.begin()->second;
+                // Do not permanently seed a new archive from a disputed initial branch.
+                const bool disputed = std::any_of(candidates.begin(), candidates.end(), [&](const auto& candidate) {
+                    return !authorityPrefix(initial, candidate.second) && !authorityPrefix(candidate.second, initial);
+                });
+                if (!disputed) tracks.emplace(id, Track{candidates.begin()->first, initial});
             }
             QuestAuthorities next;
             bool evidenceChanged = false;
