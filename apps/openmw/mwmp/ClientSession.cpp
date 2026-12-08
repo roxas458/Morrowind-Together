@@ -1972,6 +1972,10 @@ namespace
         ObjectState generated{-1, 100, "fixture-drop", ObjectKind::GroundItem};
         ObjectBatch full{1, cell, {door, item, activation, generated}, true};
         if (!registry.observe(full) || registry.observe(full)) return false;
+        auto jitter = full;
+        jitter.objects.front().position[0] += 0.1f;
+        const auto beforeJitter = registry.cells.at(cell).revision;
+        if (registry.observe(jitter) || registry.cells.at(cell).revision != beforeJitter) return false;
         const auto& initial = registry.cells.at(cell);
         if (!initial.archive || initial.archive->objects.size() != 3 || !initial.archive->complete
             || initial.archive->objects.back().activationRevision) return false;
@@ -1983,7 +1987,7 @@ namespace
         if (retained.archive->complete || retained.archive->objects.size() != 3
             || retained.archive->objects[1].count != 0 || retained.visits != 2) return false;
         auto invalid = item; invalid.baseId = "different-item";
-        if (registry.observe({4, cell, {invalid}, false})) return false;
+        if (registry.observe({4, cell, {invalid}, false}) || registry.observe({4, cell, {invalid}, true})) return false;
         if (!registry.visit(neighbor) || registry.cells.at(cell).archive->objects.size() != 3) return false;
         RakNet::BitStream packet;
         const RakNet::RakNetGUID server{};
@@ -2103,6 +2107,8 @@ namespace
         if (ahead.mode != WorldTimeMode::Hold || ahead.advanceHours != 0.0) return false;
         const auto owner = planWorldTime(target, 30.f, shared, true, 0.1);
         if (owner.mode != WorldTimeMode::Local || std::abs(owner.advanceHours - 30.0 / 36000.0) > 1e-9) return false;
+        const auto slowFrame = planWorldTime(target, 30.f, shared, true, 0.5);
+        if (std::abs(slowFrame.advanceHours - 0.5 * 30.0 / 3600.0) > 1e-9) return false;
         auto frozen = shared; frozen.owner = 0;
         if (planWorldTime(target + 1.0, 30.f, frozen, false, 0.1).mode != WorldTimeMode::Local
             || planWorldTime(target - 1.0, 30.f, frozen, false, 0.1).mode != WorldTimeMode::CatchUp) return false;
@@ -2353,6 +2359,8 @@ namespace
         const WorldReplay fence{true, 8, 3, 2, 4, 7};
         if (!worldReplayMatches(fence, 8, 3, 2, 4, 7) || worldReplayMatches(fence, 8, 3, 1, 4, 7)
             || worldReplayMatches(fence, 8, 3, 2, 4, 6)) return false;
+        auto invalidFence = fence; invalidFence.questRevision = 0;
+        if (validWorldReplay(invalidFence)) return false;
         RakNet::BitStream wire;
         if (!writeWorldReplay(wire, RakNet::RakNetGUID{}, fence)) return false;
         unsigned char type{}; RakNet::RakNetGUID guid; WorldReplay decoded;
