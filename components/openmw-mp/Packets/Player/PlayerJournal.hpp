@@ -5,7 +5,7 @@
 namespace mwmp
 {
     static_assert(ID_MT_PLAYER_JOURNAL <= 255);
-    inline constexpr unsigned maxJournalPacketBytes = 36000;
+    inline constexpr unsigned maxJournalPacketBytes = 60000;
     inline bool writeJournal(RakNet::BitStream& out, RakNet::RakNetGUID guid, const PlayerJournal& value)
     {
         if (!validJournal(value)) return false;
@@ -25,6 +25,14 @@ namespace mwmp
         for (const auto& entry : value.values.history)
         {
             writeAppearanceId(out, entry.quest); writeAppearanceId(out, entry.info); out.Write(entry.index);
+        }
+        out.Write(static_cast<std::uint8_t>(value.values.rewardHistoryComplete));
+        out.Write(static_cast<std::uint8_t>(value.values.rewards.size()));
+        for (const auto& reward : value.values.rewards)
+        {
+            writeAppearanceId(out, reward.stage.quest); writeAppearanceId(out, reward.stage.info); out.Write(reward.stage.index);
+            out.Write(static_cast<std::uint8_t>(reward.gains.size()));
+            for (const auto& [id, amount] : reward.gains) { writeAppearanceId(out, id); out.Write(amount); }
         }
         return true;
     }
@@ -55,6 +63,20 @@ namespace mwmp
             JournalRecord entry;
             if (!readAppearanceId(in, entry.quest) || !readAppearanceId(in, entry.info) || !in.Read(entry.index)) return false;
             next.values.history.push_back(std::move(entry));
+        }
+        if (!in.Read(complete) || complete > 1 || !in.Read(count) || count > maxRewardObservations) return false;
+        next.values.rewardHistoryComplete = complete != 0;
+        for (unsigned i = 0; i < count; ++i)
+        {
+            QuestRewardObservation reward; std::uint8_t items{};
+            if (!readAppearanceId(in, reward.stage.quest) || !readAppearanceId(in, reward.stage.info)
+                || !in.Read(reward.stage.index) || !in.Read(items) || !items || items > maxRewardItems) return false;
+            for (unsigned j = 0; j < items; ++j)
+            {
+                std::string id; std::uint32_t amount{};
+                if (!readAppearanceId(in, id) || !in.Read(amount) || !reward.gains.emplace(std::move(id), amount).second) return false;
+            }
+            next.values.rewards.push_back(std::move(reward));
         }
         if (in.GetNumberOfUnreadBits() != 0 || !validJournal(next)) return false;
         result = std::move(next); return true;
