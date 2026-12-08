@@ -581,14 +581,15 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     if (watermark != previewObjectSequences.end() && value.sequence <= watermark->second) return;
     const auto key = std::make_pair(packet->guid, value.cell);
     const auto old = previewObjects.find(key);
-    if (old != previewObjects.end() && now - old->second.received < std::chrono::milliseconds(400)) return;
+    const bool acquiring = old == previewObjects.end();
+    if (!acquiring && now - old->second.received < std::chrono::milliseconds(400)) return;
     RakNet::BitStream out;
     if (!writeObjectBatch(out, packet->guid, value)) return;
     previewObjects.insert_or_assign(key, ObjectEntry{value, now});
     previewObjectSequences.insert_or_assign(packet->guid, value.sequence);
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
-    if (old == previewObjects.end()) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_ACQUIRED");
+    if (acquiring) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_ACQUIRED");
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_SNAPSHOT_ACCEPTED");
 }
 

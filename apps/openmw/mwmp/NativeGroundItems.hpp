@@ -94,6 +94,7 @@ namespace mwmp
             {
                 const auto& replica = it->second;
                 if (it->first.first != owner || replica.cell != batch.cell) { ++it; continue; }
+                if (claims.ambiguous(owner, it->first.second)) { ++result.conflicts; ++it; continue; }
                 if (generatedObjectGone(batch, it->first.second, replica.kind, replica.base))
                 {
                     result.despawned += remove(world, replica);
@@ -147,7 +148,8 @@ namespace mwmp
                     ++result.spawned;
                 }
                 const auto ptr = resolve(it->second);
-                if (ptr.isEmpty() || captureCell(*ptr.getCell()->getCell()) != batch.cell) continue;
+                if (ptr.isEmpty() || captureCell(*ptr.getCell()->getCell()) != batch.cell
+                    || it->second.kind != value.kind || canonicalCellId(it->second.base) != canonicalCellId(value.baseId)) continue;
                 if (value.kind == ObjectKind::GroundItem && ptr.getCellRef().getCount() != static_cast<int>(value.count))
                     ptr.getCellRef().setCount(static_cast<int>(value.count));
                 if (applyNativeObjectTransform(world, ptr, batch.cell, value, elapsed, true)) ++result.transforms;

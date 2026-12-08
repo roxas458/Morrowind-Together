@@ -10,6 +10,7 @@
 #include <components/openmw-mp/ObjectTransform.hpp>
 #include <components/openmw-mp/ObjectLifecycle.hpp>
 #include <components/openmw-mp/Packets/Object/ObjectAuthority.hpp>
+#include <components/openmw-mp/ObjectStability.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/NpcLifecycle.hpp>
 #include <components/openmw-mp/NpcStability.hpp>
@@ -88,7 +89,7 @@ struct mwmp::ClientSession::Impl
     std::map<RemotePlayerId, std::uint32_t> objectWatermarks;
     std::map<std::uint32_t, std::pair<PlayerCell, std::chrono::steady_clock::time_point>> objectSentAt;
     std::map<PlayerCell, std::chrono::steady_clock::time_point> objectGrantedAt;
-    unsigned objectReleases = 0;
+    unsigned objectReleases = 0, objectExpired = 0, objectSuppressed = 0;
     void pruneObjectOwner(RemotePlayerId owner, const PlayerCell& center)
     {
         std::erase_if(objects, [&](const auto& entry) {
@@ -152,7 +153,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
     mImpl->objectWatermarks.clear(); mImpl->objectSentAt.clear(); mImpl->objectGrantedAt.clear();
-    mImpl->objectReleases = 0;
+    mImpl->objectReleases = mImpl->objectExpired = mImpl->objectSuppressed = 0;
     mImpl->objectBinding = {};
     mImpl->doorsChanged = mImpl->containersChanged = mImpl->objectTransformsChanged = 0;
     mImpl->objectLifecycle = {};
@@ -321,16 +322,29 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
     return true;
 }
 
-bool mwmp::ClientSession::publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete)
+bool mwmp::ClientSession::publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete, bool suppressUnchanged)
 {
     if (!isConnected() || !mImpl->sequence || !npcCellInScope(mImpl->publishedCell, cell)
         || mImpl->objectSequence == std::numeric_limits<std::uint32_t>::max()) return false;
     ObjectBatch batch{mImpl->objectSequence + 1, cell, objects, complete};
+    if (!validObjectBatch(batch)) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (suppressUnchanged && hasLocalObjectAuthority(cell))
+    {
+        const auto own = mImpl->objects.find({mImpl->peer->GetMyGUID().g, cell});
+        const auto grant = mImpl->objectGrantedAt.find(cell);
+        if (own != mImpl->objects.end() && grant != mImpl->objectGrantedAt.end()
+            && !objectBatchDue(own->second, batch, grant->second, now))
+        {
+            ++mImpl->objectSuppressed;
+            return false;
+        }
+    }
     RakNet::BitStream out;
     if (!writeObjectBatch(out, mImpl->peer->GetMyGUID(), batch)
         || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
     mImpl->objectSequence = batch.sequence;
-    mImpl->objectSentAt.emplace(batch.sequence, std::make_pair(cell, std::chrono::steady_clock::now()));
+    mImpl->objectSentAt.emplace(batch.sequence, std::make_pair(cell, now));
     return true;
 }
 
@@ -369,6 +383,8 @@ bool mwmp::ClientSession::hasLocalObjectAuthority(const PlayerCell& cell) const
 }
 
 unsigned mwmp::ClientSession::objectAuthorityReleases() const { return mImpl->objectReleases; }
+unsigned mwmp::ClientSession::objectExpiredCount() const { return mImpl->objectExpired; }
+unsigned mwmp::ClientSession::objectSuppressedCount() const { return mImpl->objectSuppressed; }
 
 bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
 {
@@ -589,9 +605,10 @@ bool mwmp::ClientSession::poll()
             if (!readObjectRelease(input, cell, sequence)) continue;
             const NpcOwnerCell key{guid.g, cell};
             auto old = mImpl->objects.find(key);
-            if (old != mImpl->objects.end() && objectReleaseApplies(old->second.sequence, sequence))
+            if (old == mImpl->objects.end() || objectReleaseApplies(old->second.sequence, sequence))
             {
-                mImpl->objects.erase(old); mImpl->objectReceived.erase(key);
+                if (old != mImpl->objects.end()) mImpl->objects.erase(old);
+                mImpl->objectReceived.erase(key);
                 if (isLocalPlayer(guid.g)) mImpl->objectGrantedAt.erase(cell);
                 ++mImpl->objectReleases;
             }
@@ -613,10 +630,12 @@ bool mwmp::ClientSession::poll()
             if (isLocalPlayer(guid.g))
             {
                 const auto sent = mImpl->objectSentAt.find(value.sequence);
-                if (sent == mImpl->objectSentAt.end() || sent->second.first != value.cell
-                    || !objectLocalGrantFresh(sent->second.second, std::chrono::steady_clock::now())) continue;
-                mImpl->objectGrantedAt.insert_or_assign(value.cell, sent->second.second);
-                mImpl->objectSentAt.erase(sent);
+                if (sent != mImpl->objectSentAt.end() && sent->second.first == value.cell
+                    && objectLocalGrantFresh(sent->second.second, std::chrono::steady_clock::now()))
+                    mImpl->objectGrantedAt.insert_or_assign(value.cell, sent->second.second);
+                else mImpl->objectGrantedAt.erase(value.cell);
+                if (sent != mImpl->objectSentAt.end()) mImpl->objectSentAt.erase(sent);
+                // Keep accepted ownership bookkeeping without renewing an expired action grant.
             }
             else mImpl->objectGrantedAt.erase(value.cell);
             std::erase_if(mImpl->objects, [&](const auto& entry) {
@@ -750,6 +769,8 @@ bool mwmp::ClientSession::poll()
     std::erase_if(mImpl->objects, [&](const auto& entry) {
         const auto stamp = mImpl->objectReceived.find(entry.first);
         if (stamp != mImpl->objectReceived.end() && objectLeaseFresh(stamp->second, now)) return false;
+        if (isLocalPlayer(entry.first.first)) mImpl->objectGrantedAt.erase(entry.first.second);
+        ++mImpl->objectExpired;
         mImpl->objectReceived.erase(entry.first); return true;
     });
     if (mImpl->peer->GetConnectionState(mImpl->server) != RakNet::IS_CONNECTED)
@@ -1491,8 +1512,37 @@ namespace
             && readObjectRelease(packet, decoded, sequence) && decoded == cell && sequence == 5;
     }
 
+    bool objectStabilityTest()
+    {
+        using namespace mwmp;
+        const auto cell = PlayerCell::interior("stability");
+        ObjectState activator{0, 100, "fixture-switch", ObjectKind::Activator};
+        ObjectBatch before{1, cell, {activator}, true};
+        auto after = before; after.sequence = 2;
+        const auto now = std::chrono::steady_clock::now();
+        if (objectBatchDue(before, after, now, now + std::chrono::milliseconds(500))
+            || !objectBatchDue(before, after, now, now + objectHeartbeat)) return false;
+        after.objects[0].activationRevision = 1;
+        if (!objectBatchDue(before, after, now, now)) return false;
+        after = before; after.complete = false;
+        if (!objectBatchDue(before, after, now, now)) return false;
+        std::vector<ObjectState> captured;
+        for (unsigned i = maxObjectStates; i > 0; --i)
+        {
+            auto item = activator; item.reference = i;
+            if (!retainObjectCapture(captured, item)) return false;
+        }
+        ObjectState generated{-1, 200, "fixture-drop", ObjectKind::GroundItem};
+        ObjectState tombstone{0, 201, "fixture-picked", ObjectKind::GroundItem, true, 0};
+        if (retainObjectCapture(captured, generated) || retainObjectCapture(captured, tombstone)) return false;
+        return captured.size() == maxObjectStates && captured[0] == generated
+            && captured[1] == tombstone && captured.back().reference == maxObjectStates - 2;
+    }
+
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!objectStabilityTest()) return 64;
+        std::cout << "MT_OBJECT_STABILITY_OK" << std::endl;
         if (!objectAuthorityTest()) return 63;
         std::cout << "MT_OBJECT_AUTHORITY_OK" << std::endl;
         if (!objectLifecycleTest()) return 62;
@@ -1555,7 +1605,7 @@ namespace
         mwmp::ObjectState dropped{-1, 100, "mt-drop-fixture", mwmp::ObjectKind::GroundItem, true, 2};
         mwmp::ObjectState spawned{-1, 102, "mt-spawn-fixture", mwmp::ObjectKind::Activator};
         bool objectDespawnSent = false, objectSpawnSeen = false, objectDespawnSeen = false;
-        bool objectConflictSent = false, objectHandoffSeen = false;
+        bool objectConflictSent = false, objectHandoffSeen = false, objectSuppressionSeen = false;
         auto objectHandoffAt = deadline;
         auto nextObjectClaim = std::chrono::steady_clock::now();
         mwmp::ObjectState activator{0, 101, "mt-activator-fixture", mwmp::ObjectKind::Activator};
@@ -1671,6 +1721,11 @@ namespace
                     else if (objectConflictSent && !session.hasRemoteObjectAuthority(cell) && session.objectAuthorityReleases())
                         session.publishObjects(cell, {}, false);
                     nextObjectClaim = now + std::chrono::milliseconds(500);
+                }
+                if (first && objectDespawnSent && !objectSuppressionSeen && session.hasLocalObjectAuthority(cell))
+                {
+                    session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, activated}, true, true);
+                    objectSuppressionSeen = session.objectSuppressedCount() > 0;
                 }
                 if (first && stage == 2 && !npcSent)
                     npcSent = session.publishNpcs(cell, {npc});
@@ -1889,10 +1944,11 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty())
             {
+                std::cout << "MT_OBJECT_TRAFFIC_SUPPRESSION_OK A" << std::endl;
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK A" << std::endl;
                 std::cout << "MT_OBJECT_LIFECYCLE_ROUNDTRIP_OK A" << std::endl;
                 std::cout << "MT_OBJECT_TRANSFORM_ROUNDTRIP_OK A" << std::endl;

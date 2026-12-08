@@ -1158,6 +1158,7 @@ void OMW::Engine::go()
             const bool connected = mMtSession->poll();
             if (connected != mtWasConnected)
             {
+                mtGroundItems.clear(*mWorld);
                 if (!connected)
                 {
                     Log(Debug::Warning) << "Morrowind Together connection closed; /mt reconnect to join again";
@@ -1428,9 +1429,9 @@ void OMW::Engine::go()
                         bool complete = false;
                         const auto objects = mwmp::captureObjects(store, complete,
                             [&](const MWWorld::Ptr& ptr) { return mtGroundItems.isReplica(ptr); });
-                        mMtSession->publishObjects(objectCell, objects, complete);
+                        mMtSession->publishObjects(objectCell, objects, complete, true);
                     }
-                    mtNextObject = now + std::chrono::seconds(1);
+                    mtNextObject = now + std::chrono::milliseconds(500);
                 }
                 ++mtFixtureSequence;
                 mtNextSnapshot = now + std::chrono::milliseconds(100);

@@ -2,6 +2,7 @@
 #include "PlayerCellCapture.hpp"
 #include "NativeContainerState.hpp"
 #include <components/openmw-mp/ObjectSnapshot.hpp>
+#include <components/openmw-mp/ObjectStability.hpp>
 #include "../mwworld/refdata.hpp"
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/class.hpp"
@@ -51,7 +52,7 @@ namespace mwmp
 
     inline std::optional<ObjectState> captureObjectState(const MWWorld::Ptr& ptr, const PlayerCell& cell)
     {
-        if (ptr.isEmpty() || !ptr.isInCell()) return std::nullopt;
+        if (ptr.isEmpty() || !ptr.isInCell() || captureCell(*ptr.getCell()->getCell()) != cell) return std::nullopt;
         const auto kind = nativeObjectKind(ptr);
         const auto ref = ptr.getCellRef().getRefNum();
         const auto base = ptr.getCellRef().getRefId();
@@ -109,14 +110,12 @@ namespace mwmp
             if (!kind) return true;
             if (!ptr.getCellRef().hasContentFile() && !eligibleGeneratedObject(ptr, *kind)) return true;
             auto value = captureObjectState(ptr, cell);
-            if (!value || !ids.emplace(value->contentFile, value->reference).second || objects.size() >= maxObjectStates)
+            if (!value || !ids.emplace(value->contentFile, value->reference).second)
             { incomplete = true; return true; }
-            objects.push_back(std::move(*value));
+            if (!retainObjectCapture(objects, std::move(*value))) incomplete = true;
             return true;
         }, true);
-        std::sort(objects.begin(), objects.end(), [](const auto& a, const auto& b) {
-            return std::tie(a.contentFile, a.reference) < std::tie(b.contentFile, b.reference);
-        });
+        // Already sorted by deterministic capture priority and identity.
         unsigned containerBytes = 0;
         for (auto& value : objects)
         {
