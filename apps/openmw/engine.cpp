@@ -1394,7 +1394,7 @@ void OMW::Engine::go()
                     mtLastPublishedCell = cell;
                 }
                 if (!mMtRemoteValidation)
-                    mMtSession->publishDialogue(haveLocal ? mwmp::captureDialogue(mWindowManager->mtDialogueActor(), cell) : mwmp::DialogueValues{});
+                    mMtSession->publishDialogue(haveLocal ? mwmp::captureDialogue(mWindowManager->mtDialogueActor(), cell, mWindowManager->mtDialogueTopic()) : mwmp::DialogueValues{});
                 if (haveLocal && !mMtRemoteValidation && now >= mtNextInventory)
                 {
                     const auto inventory = mwmp::captureInventory(mWorld->getPlayerPtr());
