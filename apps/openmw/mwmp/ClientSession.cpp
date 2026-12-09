@@ -1389,7 +1389,7 @@ namespace
 
     // Real transport soak test. A stable publisher stays connected while another
     // process repeatedly joins, exercises synchronization and disconnects.
-    int runLongSessionProbe(unsigned short port, bool host)
+    int runLongSessionProbe(unsigned short port, bool host, const std::string& address)
     {
         using namespace mwmp;
         using namespace std::chrono;
@@ -1397,12 +1397,15 @@ namespace
         const ClientManifest manifest{{"MT-test.esm", 3421780262u}};
         const auto room = PlayerCell::interior("mt-long-session");
         const auto name = host ? "LongHost" : "LongGuest";
+        static_assert(serverAddressSelfTest());
+        if (!validServerAddress(address)) return 1;
         const unsigned rounds = host ? 1 : 5;
         unsigned joins = 0, leaves = 0;
         for (unsigned round = 0; round < rounds; ++round)
         {
-            if ((round ? session.reconnect() : session.connect(port, manifest, name)) != 0
-                || session.sessionGeneration() != round + 1) return 97;
+            if ((round ? session.reconnect() : session.connect(port, manifest, name, address)) != 0
+                || session.sessionGeneration() != round + 1 || session.serverAddress() != address
+                || session.serverPort() != port) return 97;
             const auto start = steady_clock::now();
             const auto deadline = start + seconds(host ? 105 : 12);
             unsigned sent = 0, remoteUpdates = 0;
@@ -1470,7 +1473,13 @@ namespace
             std::cout << "MT_LONG_SESSION_ROUND_OK " << name << " round=" << round + 1
                 << " sent=" << sent << " remoteUpdates=" << remoteUpdates
                 << " worldUpdates=" << worldUpdates << std::endl;
-            if (round + 1 < rounds) std::this_thread::sleep_for(seconds(1));
+            if (round + 1 < rounds)
+            {
+                if (session.connect(port, manifest, name, "0.0.0.0") != 1
+                    || session.isConnected() || session.serverAddress() != address
+                    || session.serverPort() != port || !session.canReconnect()) return 107;
+                std::this_thread::sleep_for(seconds(1));
+            }
         }
         std::cout << "MT_LONG_SESSION_OK " << name << " rounds=" << rounds << std::endl;
         return 0;
@@ -3323,13 +3332,14 @@ int mwmp::runClientConnectionCheck(int argc, char** argv)
             if (!parseNumber(argv[2], port)) return 1;
             return runRenderPeer(port, std::filesystem::path(argv[3]));
         }
-        if (argc == 4 && std::string_view(argv[1]) == "--mt-player-probe")
+        if ((argc == 4 || argc == 5) && std::string_view(argv[1]) == "--mt-player-probe")
         {
             if (!parseNumber(argv[2], port)) return 1;
             const std::string_view role(argv[3]);
+            if (role == "E" || role == "F") return runLongSessionProbe(port, role == "E", argc == 5 ? argv[4] : "127.0.0.1");
+            if (argc != 4) return 1;
             if (role == "C") return runSessionProbe(port);
             if (role == "D") return runWorldRecoveryProbe(port);
-            if (role == "E" || role == "F") return runLongSessionProbe(port, role == "E");
             if (role != "A" && role != "B") return 1;
             return runSnapshotProbe(port, role == "A");
         }
