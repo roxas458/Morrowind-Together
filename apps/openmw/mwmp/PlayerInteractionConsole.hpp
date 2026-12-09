@@ -6,6 +6,7 @@
 #include <components/openmw-mp/WorldTimeSync.hpp>
 #include "../mwgui/windowmanagerimp.hpp"
 #include <charconv>
+#include <algorithm>
 #include <string_view>
 
 namespace mwmp
@@ -16,10 +17,29 @@ namespace mwmp
         const auto print = [&](const std::string& text) {
             ui.printToConsole("[MT] " + text + "\n", MWBase::WindowManager::sConsoleColor_Info);
         };
-        if (command == "/mt disconnect")
+        if (command == "/mt" || command == "/mt status")
+        {
+            print("Morrowind Together | " + std::string(sessionUiText(session.uiState())));
+            print("Players: " + std::to_string(session.roster().size())
+                + " | session: " + std::to_string(session.sessionGeneration()));
+            if (session.uiState() == SessionUiState::Ready)
+                print(session.worldWasRecovered() ? "Persistent world restored by server." : "No persistent world restored.");
+            print("Commands: /mt players | /mt say <message> | /mt help");
+        }
+        else if (command == "/mt help")
+        {
+            print("Session: /mt status | /mt players | /mt reconnect | /mt disconnect");
+            print("Chat: /mt say <message> | /mt mute <slot> | /mt unmute <slot>");
+            print("World: /mt world | /mt weather | /mt globals | /mt cells | /mt recovery");
+            print("Entities: /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt netstats");
+            print("Quests: /mt quests | /mt journal | /mt topics | /mt queststages | /mt questcompletions");
+            print("Quest actions: /mt questapply | /mt questfinish | /mt questrewards | /mt questauthority");
+            print("Dialogue: /mt dialogues | /mt dialoguetopics | /mt dialoguechoices");
+        }
+        else if (command == "/mt disconnect")
         {
             session.disconnect();
-            print("Disconnected. /mt reconnect to join again.");
+            print(session.canReconnect() ? "Disconnected. /mt reconnect to join again." : "Disconnected; no previous destination.");
         }
         else if (command == "/mt reconnect")
         {
@@ -28,7 +48,7 @@ namespace mwmp
             {
                 const int result = session.reconnect();
                 if (result == 0) print("Handshake sent. Waiting for player presence.");
-                else print("Reconnect failed (" + std::to_string(result) + "). Retry with /mt reconnect.");
+                else print("Reconnect failed (" + std::to_string(result) + "): " + std::string(connectionErrorText(result)));
             }
         }
         else if (command == "/mt netstats")
@@ -343,8 +363,29 @@ namespace mwmp
         else if (command == "/mt players")
         {
             print("Players: " + std::to_string(session.roster().size()));
-            for (const auto& [guid, person] : session.roster())
-                print("[" + std::to_string(person.slot) + "] " + person.name);
+            std::vector<std::pair<RemotePlayerId, PlayerIdentity>> players(session.roster().begin(), session.roster().end());
+            std::sort(players.begin(), players.end(), [](const auto& a, const auto& b) {
+                return a.second.slot < b.second.slot;
+            });
+            for (const auto& [guid, person] : players)
+            {
+                std::string label = "[" + std::to_string(person.slot) + "] " + person.name;
+                if (session.isLocalPlayer(guid)) label += " [you]";
+                else
+                {
+                    if (session.isMuted(guid)) label += " [muted]";
+                    const auto remote = session.remoteSnapshots().find(guid);
+                    if (remote != session.remoteSnapshots().end())
+                    {
+                        const auto& cell = remote->second.cell;
+                        if (cell.kind == CellKind::Unavailable) label += " | loading";
+                        else if (cell.kind == CellKind::Interior) label += " | " + cell.id;
+                        else label += " | " + cell.id + " (" + std::to_string(cell.x) + ", " + std::to_string(cell.y) + ")";
+                    }
+                    else label += " | awaiting snapshot";
+                }
+                print(label);
+            }
         }
         else if (command.starts_with("/mt say "))
         {
@@ -361,7 +402,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt netstats | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority | /mt world | /mt weather | /mt globals | /mt cells | /mt recovery");
+        else print("Unknown command. Use /mt help.");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
