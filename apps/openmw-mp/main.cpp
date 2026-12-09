@@ -31,6 +31,7 @@
 #include "Player.hpp"
 #include "Networking.hpp"
 #include "WorldStorageTest.hpp"
+#include <components/openmw-mp/RuntimeBudget.hpp>
 #include "MasterClient.hpp"
 #include "Utils.hpp"
 
@@ -167,9 +168,19 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 0.8.9"
+        std::cout << "Morrowind Together 0.9.0"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
+        return 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--runtime-budget-self-test")
+    {
+        if (!runtimeBudgetSelfTest())
+        {
+            std::cerr << "MT_RUNTIME_BUDGET_SELF_TEST_FAILED\n";
+            return 1;
+        }
+        std::cout << "MT_RUNTIME_BUDGET_SELF_TEST_OK\n";
         return 0;
     }
     if (argc == 3 && std::string_view(argv[1]) == "--world-storage-self-test")
