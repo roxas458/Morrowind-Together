@@ -2,6 +2,7 @@
 #include "mwmp/ClientSession.hpp"
 #include "mwmp/RemotePlayerView.hpp"
 #include <components/openmw-mp/NetworkInterpolation.hpp>
+#include <components/openmw-mp/RuntimeBudget.hpp>
 #include "mwmp/PlayerMotionCapture.hpp"
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerJournalCapture.hpp"
@@ -1173,10 +1174,23 @@ void OMW::Engine::go()
         }
     }
     unsigned int mtFixtureSequence = 0;
+    mwmp::ClientRuntimeWindow mtRuntimeWindow;
+    auto mtNextRuntimeReport = mwmp::RuntimeClock::now() + std::chrono::seconds(30);
+    const auto mtReportRuntime = [&]() {
+        if (!mtRuntimeWindow.passes) return;
+        Log(Debug::Info) << "MT_CLIENT_RUNTIME_STATS passes=" << mtRuntimeWindow.passes
+            << " meanWorkUs=" << mtRuntimeWindow.meanWorkUs()
+            << " maxWorkUs=" << mtRuntimeWindow.maxWorkUs
+            << " appearanceCaptures=" << mtRuntimeWindow.appearanceCaptures
+            << " npcPasses=" << mtRuntimeWindow.npcPasses
+            << " objectPasses=" << mtRuntimeWindow.objectPasses;
+        mtRuntimeWindow = {};
+    };
  #endif
     while (!mViewer->done() && !mStateManager->hasQuitRequest())
     {
 #ifdef MT_CLIENT_INTEGRATION
+        const auto mtRuntimeStart = mwmp::RuntimeClock::now();
         if (mMtSession)
         {
             const bool connected = mMtSession->poll();
@@ -1250,6 +1264,7 @@ void OMW::Engine::go()
                         const auto* animation = mWorld->getAnimation(player);
                         appearance = mwmp::captureAppearance(player, animation);
                         motion = mwmp::captureMotion(animation);
+                        ++mtRuntimeWindow.appearanceCaptures;
                     }
                 }
             }
@@ -1287,6 +1302,7 @@ void OMW::Engine::go()
                 }
                 else if (cell != mtObjectBindingCell || now >= mtNextObjectBinding)
                 {
+                    ++mtRuntimeWindow.objectPasses;
                     mwmp::ObjectBindingSummary summary;
                     unsigned doorsChanged = 0, containersChanged = 0, transformsChanged = 0;
                     const float objectElapsed = std::clamp(
@@ -1363,6 +1379,7 @@ void OMW::Engine::go()
                 }
                 else if (cell != mtBindingCell || now >= mtNextNpcBinding)
                 {
+                    ++mtRuntimeWindow.npcPasses;
                     mwmp::NpcBindingSummary summary;
                     unsigned applied = 0;
                     const float npcElapsed = std::clamp(
@@ -1594,6 +1611,13 @@ void OMW::Engine::go()
                 mtSawRemove = true;
                 Log(Debug::Info) << "MT_REMOTE_AVATAR_REMOVE";
             }
+            const auto mtRuntimeEnd = mwmp::RuntimeClock::now();
+            mtRuntimeWindow.record(mtRuntimeEnd - mtRuntimeStart);
+            if (mtRuntimeEnd >= mtNextRuntimeReport)
+            {
+                mtReportRuntime();
+                mtNextRuntimeReport = mtRuntimeEnd + std::chrono::seconds(30);
+            }
         }
 #endif
         const double dt = std::chrono::duration_cast<std::chrono::duration<double>>(
@@ -1651,6 +1675,7 @@ void OMW::Engine::go()
     mLuaWorker->join();
 #ifdef MT_CLIENT_INTEGRATION
     mViewer->stopThreading();
+    mtReportRuntime();
     if (mMtSession) mWindowManager->setInteractiveConsoleHandler({});
     mtGroundItems.clear(*mWorld);
     mtNpcLifecycle.clear(*mWorld);
