@@ -64,7 +64,8 @@ add_dependencies(openmw-launcher qm-files)
 
 if(WIN32 AND BUILD_MORROWIND_TOGETHER_CLIENT)
     target_compile_definitions(openmw-launcher PRIVATE MT_LAUNCHER)
-    target_sources(openmw-launcher PRIVATE multiplayerdialog.hpp serverbrowser.hpp managedserver.hpp modmanager.hpp serverprofiles.hpp)
+    target_sources(openmw-launcher PRIVATE multiplayerdialog.hpp serverbrowser.hpp managedserver.hpp modmanager.hpp serverprofiles.hpp mtappearance.hpp)
+    target_compile_options(openmw-launcher PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_link_libraries(openmw-launcher Qt::Network)
 endif()
 
