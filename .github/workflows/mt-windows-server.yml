@@ -1,4 +1,4 @@
-name: Morrowind Together - 0.9.9.4 Multiplayer Mod Manager Validation
+name: Morrowind Together - 0.9.9.5 Server Profiles & Save Management Validation
 on:
   workflow_dispatch:
 permissions:
@@ -188,9 +188,9 @@ jobs:
         & $python tools/morrowind-together/runtime/verify_browser.py --package $env:MT_PACKAGE_TEST_DIR --work browser-validation
         exit $LASTEXITCODE
 
-    - name: Validate managed launcher restart, world lock and graceful shutdown
+    - name: Validate managed launcher, world profiles, backup/restore and graceful shutdown
       shell: pwsh
-      timeout-minutes: 3
+      timeout-minutes: 5
       run: |
         $python = (Get-Command python).Source
         $env:PATH = "$env:MT_PACKAGE_TEST_DIR;$env:SystemRoot/System32;$env:SystemRoot"
@@ -248,10 +248,10 @@ jobs:
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-0.9.9.4-Windows-x64
+        name: Morrowind-Together-0.9.9.5-Windows-x64
         path: |
-          release-output/Morrowind-Together-0.9.9.4-Windows-x64.zip
-          release-output/Morrowind-Together-0.9.9.4-Windows-x64.zip.sha256
+          release-output/Morrowind-Together-0.9.9.5-Windows-x64.zip
+          release-output/Morrowind-Together-0.9.9.5-Windows-x64.zip.sha256
         if-no-files-found: error
 
     - name: Upload compilation diagnostics
