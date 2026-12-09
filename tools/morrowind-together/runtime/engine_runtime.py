@@ -201,6 +201,8 @@ end
                            "MT_CELL_UNLOADED_HIDE", "MT_CELL_EXTERIOR_RETURN"):
                 if marker not in logs:
                     raise RuntimeError(f"Missing engine marker: {marker}")
+            if "MT_UI_STATE Shared world received - cooperative session ready" not in logs:
+                raise RuntimeError("Missing cooperative readiness UI transition")
             if not re.search(r"MT_CLIENT_RUNTIME_STATS passes=[1-9]\d* meanWorkUs=\d+ maxWorkUs=\d+", logs):
                 raise RuntimeError("Missing client runtime timing evidence")
             if not any(int(n) >= 60 for n in re.findall(r"MT_ENGINE_FRAMES_OK (\d+)", logs)):
