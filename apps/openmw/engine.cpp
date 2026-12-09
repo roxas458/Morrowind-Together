@@ -1,6 +1,7 @@
 #ifdef MT_CLIENT_INTEGRATION
 #include "mwmp/ClientSession.hpp"
 #include "mwmp/RemotePlayerView.hpp"
+#include <components/openmw-mp/NetworkInterpolation.hpp>
 #include "mwmp/PlayerMotionCapture.hpp"
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerJournalCapture.hpp"
@@ -1360,7 +1361,7 @@ void OMW::Engine::go()
                     mwmp::NpcBindingSummary summary;
                     unsigned applied = 0;
                     const float npcElapsed = std::clamp(
-                        std::chrono::duration<float>(now - mtPreviousNpcBinding).count(), 0.01f, 0.25f);
+                        std::chrono::duration<float>(now - mtPreviousNpcBinding).count(), 0.f, 0.25f);
                     const auto player = mWorld->getPlayerPtr();
                     const auto npcCells = mwmp::activeNpcCells(player, mWorld->getWorldScene());
                     mwmp::NpcCellClaims claims;
@@ -1401,7 +1402,7 @@ void OMW::Engine::go()
                     mMtSession->setNpcAppliedCount(applied);
                     mtBindingCell = cell;
                     mtPreviousNpcBinding = now;
-                    mtNextNpcBinding = now + std::chrono::milliseconds(100);
+                    mtNextNpcBinding = now + mwmp::npcCorrectionInterval;
                 }
             }
             if (mMtSession->isConnected()
