@@ -1,5 +1,7 @@
 #pragma once
 #include <components/openmw-mp/ContainerSnapshot.hpp>
+#include <components/openmw-mp/GameplayCompatibility.hpp>
+#include <components/esm3/loadbook.hpp>
 #include <components/esm3/loadcont.hpp>
 #include "../mwbase/environment.hpp"
 #include "../mwworld/class.hpp"
@@ -9,12 +11,14 @@
 
 namespace mwmp
 {
-    inline bool simpleContainerItemType(int type)
-    { return type == ESM::REC_ALCH || type == ESM::REC_INGR || type == ESM::REC_MISC; }
-
     inline bool simpleContainerItem(const MWWorld::ConstPtr& item)
     {
         if (item.isEmpty() || !simpleContainerItemType(item.getType())) return false;
+        if (item.getType() == ESM::REC_BOOK)
+        {
+            const auto& data = item.get<ESM::Book>()->mBase->mData;
+            if (!ordinaryBook(data.mIsScroll != 0, data.mSkillId)) return false;
+        }
         const auto& ref = item.getCellRef();
         const auto id = ref.getRefId();
         const auto& esm = *MWBase::Environment::get().getESMStore();
