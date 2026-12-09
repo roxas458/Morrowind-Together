@@ -19,3 +19,9 @@ All mandatory CI stages passed, including non-loopback LAN, five guest rounds (f
 - No complete quest or DLC playthrough, encrypted application transport, password-enabled client, or public server safety is claimed. Private testing only; no official stable 1.0 release yet.
 
 Instructions and acceptance checklist: RELEASE-PREPARATION-0.9.9.md.
+
+## Build #54 regression follow-up
+
+Both native executables compiled successfully, but the local player probe timed out: B did not observe offered/selected dialogue choices, then A did not observe B's departure or NPC reclaim. The previous clock-driven choice windows could expire during staggered client admission; the logs prove missed observations, not the precise packet-level cause.
+
+The revised probe waits for both players' presence, chat echoes and local world replay, then exchanges offered choices, selected choice, changed topic and closed dialogue in role-ordered phases. A advances only after B observes and replies to the previous phase. Gameplay timing begins only after the existing dialogue assertions and local acknowledgements are satisfied. The bootstrap has an eight-second deadline; gameplay keeps its original twelve-second deadline. CI deliberately launches the guest 1.5 seconds late and requires both barrier markers as well as all previous assertions. This changes test orchestration, not native dialogue replication or network protocol. Full validation remains pending until the next run passes.
