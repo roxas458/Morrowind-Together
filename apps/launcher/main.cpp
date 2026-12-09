@@ -22,6 +22,7 @@
 #ifdef MT_LAUNCHER
 #include "multiplayerdialog.hpp"
 #include <QApplication>
+#include <QEventLoop>
 #include <string_view>
 #endif
 
@@ -72,6 +73,47 @@ int runLauncher(int argc, char* argv[])
 int main(int argc, char* argv[])
 {
 #ifdef MT_LAUNCHER
+    if (argc == 5 && std::string_view(argv[1]) == "--mt-managed-test")
+    {
+        QApplication app(argc, argv);
+        const QDir root(QCoreApplication::applicationDirPath());
+        auto& controller = Launcher::Multiplayer::managedServer();
+        const QString profile = QString::fromLocal8Bit(argv[2]);
+        const QString identity = QString::fromLatin1(argv[3]);
+        const int port = QString::fromLatin1(argv[4]).toInt();
+        QEventLoop loop;
+        QTimer poll;
+        int phase = 0, result = 8;
+        QElapsedTimer clock;
+        clock.start();
+        const QStringList args{"--config", profile+"/server.cfg", "--world-save",profile+"/world.mtw",
+            "--world-save-id",identity,"--mt-managed","--headless","--no-logs",
+            "--mt-hostname","Managed CI server","--mt-max-players","6"};
+        QObject::connect(&poll,&QTimer::timeout,&loop,[&] {
+            if (clock.elapsed() > 35000)
+            {
+                controller.stop(); result = 9;
+                if (!controller.active()) loop.quit();
+                return;
+            }
+            if (phase == 0 && controller.isReady() && controller.players() == "0/6")
+            { phase = 1; controller.stop(true); }
+            else if (phase == 1 && controller.isReady() && controller.players() == "0/6"
+                && controller.log().count("MT_MANAGED_READY") >= 2)
+            { phase = 2; controller.stop(); }
+            else if (!controller.active())
+            {
+                if (phase == 2 && controller.log().count("MT_MANAGED_SAVE_OK") >= 2
+                    && QFileInfo::exists(profile+"/world.mtw")) result = 0;
+                loop.quit();
+            }
+        });
+        if (!controller.start(root.absoluteFilePath("tes3mp-server.exe"),root.absolutePath(),args,"127.0.0.1",port))
+            return 8;
+        poll.start(100);
+        loop.exec();
+        return result;
+    }
     if (argc == 6 && std::string_view(argv[1]) == "--mt-browser-test")
     {
         QApplication app(argc, argv);
