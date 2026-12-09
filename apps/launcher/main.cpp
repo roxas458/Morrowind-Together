@@ -19,6 +19,11 @@
 #endif // MAC_OS_X_VERSION_MIN_REQUIRED
 
 #include "maindialog.hpp"
+#ifdef MT_LAUNCHER
+#include "multiplayerdialog.hpp"
+#include <QApplication>
+#include <string_view>
+#endif
 
 int runLauncher(int argc, char* argv[])
 {
@@ -66,5 +71,12 @@ int runLauncher(int argc, char* argv[])
 
 int main(int argc, char* argv[])
 {
+#ifdef MT_LAUNCHER
+    if (argc == 2 && std::string_view(argv[1]) == "--mt-launcher-self-test")
+    {
+        QApplication app(argc, argv);
+        return Launcher::Multiplayer::selfTest();
+    }
+#endif
     return Debug::wrapApplication(runLauncher, argc, argv, "Launcher");
 }
