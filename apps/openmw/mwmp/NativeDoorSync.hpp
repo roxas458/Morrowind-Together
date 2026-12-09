@@ -4,6 +4,28 @@
 
 namespace mwmp
 {
+    // Execute only ordinary, unlocked doors on the current cell owner.
+    // Never execute remote scripts, keys, traps, or teleport actions.
+    inline bool applyNativeDoorRequest(MWWorld::World& world, const MWWorld::Ptr& ptr,
+        const PlayerCell& cell, const ObjectState& request)
+    {
+        if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getRefData().isEnabled()
+            || !ptr.getRefData().getBaseNode() || ptr.getCellRef().getCount() <= 0
+            || !ptr.getCellRef().getTrap().empty() || !ptr.getClass().getScript(ptr).empty()
+            || ptr.getRefData().getLuaScripts() || ptr.getRefData().isDeletedByContentFile()) return false;
+        const auto local = captureObjectState(ptr, cell);
+        if (!local || !sameRequestedDoor(*local, request)) return false;
+        const auto desired = request.door.motion;
+        if (desired != DoorMotion::Opening && desired != DoorMotion::Closing) return false;
+        if (local->door.motion == desired
+            || (local->door.motion == DoorMotion::Idle
+                && ((desired == DoorMotion::Opening && local->door.angle >= doorMaxAngle - 0.001f)
+                    || (desired == DoorMotion::Closing && local->door.angle <= 0.001f)))) return true;
+        world.activateDoor(ptr, desired == DoorMotion::Opening
+            ? MWWorld::DoorState::Opening : MWWorld::DoorState::Closing);
+        return true;
+    }
+
     // Apply only explicit door metadata; no activation, trap, key or teleport action.
     inline bool applyNativeDoor(MWWorld::World& world, const MWWorld::Ptr& ptr,
         const PlayerCell& cell, const ObjectState& target, float elapsed)
