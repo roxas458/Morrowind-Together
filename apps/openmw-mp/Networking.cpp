@@ -1191,7 +1191,7 @@ void signalHandler(int signum)
     }
 }
 
-void Networking::configureWorldStorage(const std::filesystem::path& path, const std::string& identity)
+void Networking::configureWorldStorage(const std::filesystem::path& path, const std::string& identity, bool initializeEmpty)
 {
     if (path.empty())
     {
@@ -1202,7 +1202,7 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     PersistentWorld loaded;
     const auto source = loadPersistentWorld(path, identity, loaded);
     worldRecovered = source != WorldLoadSource::NewWorld;
-    worldStorageDirty = source == WorldLoadSource::Backup;
+    worldStorageDirty = source == WorldLoadSource::Backup || (initializeEmpty && source == WorldLoadSource::NewWorld);
     if (source == WorldLoadSource::Backup)
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "MT_WORLD_STORAGE_BACKUP_LOADED");
     else if (source == WorldLoadSource::RecoveredTemporary || source == WorldLoadSource::RecoveredBackupTemporary)
@@ -1270,6 +1270,7 @@ int Networking::mainLoop(bool headless, const std::function<void()>& discoveryTi
     while (running && !killLoop)
     {
         if (discoveryTick) discoveryTick();
+        if (!running || killLoop) break;
         const auto questNow = RuntimeClock::now();
         if (questNow >= nextAuthoritySweep)
         {
