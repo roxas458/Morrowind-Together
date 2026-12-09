@@ -65,6 +65,27 @@ namespace mwmp
         }
         return true;
     }
+    // A door request carries identity and intent only. Never copy the guest's
+    // position, lock level, count or arbitrary transform into the world.
+    inline bool ordinaryDoor(const ObjectState& value)
+    {
+        return value.kind == ObjectKind::Door && value.contentFile >= 0
+            && value.enabled && value.count && value.door.present
+            && !value.door.teleport && !value.door.locked;
+    }
+    inline bool validDoorRequest(const ObjectBatch& batch)
+    {
+        return validObjectBatch(batch) && !batch.complete && batch.objects.size() == 1
+            && ordinaryDoor(batch.objects.front())
+            && (batch.objects.front().door.motion == DoorMotion::Opening
+                || batch.objects.front().door.motion == DoorMotion::Closing);
+    }
+    inline bool sameRequestedDoor(const ObjectState& known, const ObjectState& request)
+    {
+        return ordinaryDoor(known) && ordinaryDoor(request)
+            && known.contentFile == request.contentFile && known.reference == request.reference
+            && canonicalCellId(known.baseId) == canonicalCellId(request.baseId);
+    }
     inline constexpr auto objectLeaseTimeout = std::chrono::seconds(3);
     inline bool objectLeaseFresh(std::chrono::steady_clock::time_point stamp, std::chrono::steady_clock::time_point now)
     { return now >= stamp && now - stamp < objectLeaseTimeout; }
