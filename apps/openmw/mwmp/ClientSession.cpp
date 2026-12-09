@@ -1884,6 +1884,33 @@ namespace
             && !doorStep(0.f, 2.f, 0.25f) && !doorStep(0.f, 1.f, -1.f);
     }
 
+    bool doorRequestTest()
+    {
+        using namespace mwmp;
+        ObjectState door{0, 77, "fixture-door", ObjectKind::Door};
+        door.door = {true, false, false, 0, DoorMotion::Opening, 0.f};
+        ObjectBatch request{1, PlayerCell::interior("test"), {door}, false};
+        RakNet::BitStream packet;
+        if (!validDoorRequest(request) || !writeObjectBatch(packet, RakNet::RakNetGUID{}, request, 1024, ID_MT_DOOR_REQUEST)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; ObjectBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_DOOR_REQUEST || !packet.Read(guid)
+            || !readObjectBatch(packet, decoded) || !validDoorRequest(decoded)
+            || decoded.cell != request.cell || decoded.objects != request.objects
+            || !sameRequestedDoor(door, decoded.objects.front())) return false;
+        auto bad = request; bad.complete = true;
+        if (validDoorRequest(bad)) return false;
+        bad = request; bad.objects.front().door.locked = true;
+        if (validDoorRequest(bad) || sameRequestedDoor(bad.objects.front(), door)) return false;
+        bad = request; bad.objects.front().door.teleport = true; bad.objects.front().door.motion = DoorMotion::Idle;
+        if (validDoorRequest(bad)) return false;
+        bad = request; bad.objects.front().door.motion = DoorMotion::Idle;
+        if (validDoorRequest(bad)) return false;
+        bad = request; bad.objects.front().reference = 78;
+        if (sameRequestedDoor(door, bad.objects.front())) return false;
+        bad = request; bad.objects.push_back(door);
+        return !validDoorRequest(bad);
+    }
+
     bool containerSnapshotTest()
     {
         using namespace mwmp;
@@ -2787,6 +2814,8 @@ namespace
         std::cout << "MT_CONTAINER_CODEC_DELTA_OK" << std::endl;
         if (!doorSnapshotTest()) return 57;
         std::cout << "MT_DOOR_CODEC_STEP_OK" << std::endl;
+        if (!doorRequestTest()) return 107;
+        std::cout << "MT_DOOR_REQUEST_CODEC_OK" << std::endl;
         if (!objectBindingTest()) return 56;
         std::cout << "MT_OBJECT_BINDING_OK" << std::endl;
         if (!objectCodecTest()) return 55;
