@@ -1,5 +1,6 @@
 #pragma once
 #include <QDir>
+#include "mtappearance.hpp"
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -128,8 +129,8 @@ namespace Launcher::Multiplayer
         process.setWorkingDirectory(root.absolutePath());
         process.setArguments(arguments);
         process.setProcessChannelMode(QProcess::MergedChannels);
-        QProgressDialog progress(QObject::tr("Verifying world storage and completing disk operation..."),QString(),0,0,parent);
-        progress.setWindowTitle(QObject::tr("World save management"));
+        QProgressDialog progress(mtTr("Verifying world storage and completing disk operation..."),QString(),0,0,parent);
+        progress.setWindowTitle(mtTr("World save management"));
         progress.setWindowModality(Qt::ApplicationModal);
         progress.setCancelButton(nullptr);
         progress.setWindowFlag(Qt::WindowCloseButtonHint,false);
