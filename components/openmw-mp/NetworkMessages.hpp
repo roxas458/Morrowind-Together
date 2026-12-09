@@ -134,7 +134,8 @@ enum GameMessages
     ID_MT_GLOBAL_STATE,
     ID_MT_CELL_PROGRESS,
     ID_MT_WORLD_REPLAY,
-    ID_MT_WORLD_REPLAY_ACK
+    ID_MT_WORLD_REPLAY_ACK,
+    ID_MT_DOOR_REQUEST
 };
 
 enum OrderingChannel
