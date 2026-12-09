@@ -147,7 +147,7 @@ end
             with client_log.open("wb") as out_client:
                 client_args = [str(client), "--replace=config", "--config", str(config), "--resources",
                                str(build / "resources"), "--no-grab", "--no-sound",
-                               "--mt-session-port", "35676", "--mt-player-name", "GraphicsProbe",
+                               "--mt-server-address", "127.0.0.1", "--mt-session-port", "35676", "--mt-player-name", "GraphicsProbe",
                                "--mt-runtime-frames", "60", "--mt-runtime-remote"]
                 engine = subprocess.Popen(client_args, cwd=build, stdout=out_client,
                                           stderr=subprocess.STDOUT)
