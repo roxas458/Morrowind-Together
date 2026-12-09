@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <string>
+#include <stdexcept>
 #include <algorithm>
 #include <components/openmw-mp/ServerAddress.hpp>
 #include <components/openmw-mp/Version.hpp>
