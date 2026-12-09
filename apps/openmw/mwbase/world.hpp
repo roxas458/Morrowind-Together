@@ -382,6 +382,7 @@ namespace MWBase
         virtual bool mtGroundItemAccessAllowed(const MWWorld::Ptr&) const { return true; }
         virtual bool mtGroundDropAllowed() const { return true; }
         virtual bool mtDoorAccessAllowed(const MWWorld::Ptr&) const { return true; }
+        virtual bool mtRequestDoor(const MWWorld::Ptr&) { return false; }
         virtual bool mtRecordActivatorUse(const MWWorld::Ptr&) { return true; }
         virtual std::uint32_t mtActivatorRevision(const MWWorld::Ptr&) const { return 0; }
         virtual void activateDoor(const MWWorld::Ptr& door) = 0;
