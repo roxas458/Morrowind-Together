@@ -1,0 +1,84 @@
+# Morrowind Together 0.9.9.2 — Windows Release Candidate
+
+**Not the public 1.0 release.** This package is a Windows x64 release candidate for private testing. The client supports an explicit numeric IPv4 address for trusted private LAN/VPN tests, defaulting to 127.0.0.1. Actual Radmin VPN testing on two computers remains necessary. Public internet hosting, DNS/IPv6, public server discovery, and full native quest/gameplay synchronization are not certified.
+
+## Requirements
+
+- Windows x64, Microsoft Visual C++ x64 runtime, an OpenGL-capable driver.
+- Your own legally obtained Morrowind data (and Tribunal/Bloodmoon if used). No commercial game assets are included.
+- An existing or newly configured OpenMW content profile. Python 3 is optional for legacy command-line utilities and required only on the machine running the optional private registry.
+- Both clients and the server must come from this same exact package: protocol 49 and the build commit are checked during connection. Use identical enabled plugins, versions and load order.
+
+## Private server browser and registry
+
+Open Multiplayer, then Browse Servers. Refresh sends bounded queries to the entered IPv4 and port, loopback and LAN broadcast addresses. A host created with the discovery checkbox enabled responds on UDP game port + 1 (default 25566), if reachable. The browser shows only servers that respond. Select a compatible server, then Join Game. Direct Connect remains available. Broadcast delivery depends on the network and adapter; a private registry is the reliable discovery mechanism for multiple trusted endpoints, subject to normal network reachability.
+
+For a shared private registry, one trusted administrator starts the bundled Python script:
+```powershell
+py -3 mt_master.py --bind 127.0.0.1 --port 25561
+```
+For a private VPN, use the administrator's own VPN IPv4 instead of 127.0.0.1. On both host and guest enter that IPv4 and registry port in the launcher; enable discovery before starting the host. A server registers every three seconds; stale entries expire after 12 seconds. The registry does not relay game traffic. No official TES3MP master is used. Restrict access to your trusted private network; the registry is unauthenticated and is not suitable for public exposure. The registry administrator needs Python 3, not ordinary players. For the browser, UDP game port + 1 must be reachable in addition to the normal game port. If this port is unavailable, the server logs the discovery error and Direct Connect continues to work.
+
+The compatibility column checks exact build, game protocol and the SHA256 identity of the ordered CRC32 manifest. It is not proof of full gameplay compatibility or authentication. Servers started without a matching content identity may be listed but cannot be selected as compatible. The main game still checks actual files when connecting. Existing profiles are preserved.
+
+## Graphical setup (recommended)
+
+1. Extract the archive into a new writable directory and run `openmw-launcher.exe`. If this is your first setup, use the included installation wizard and select your existing Morrowind installation. The existing OpenMW graphics, audio, data-files and profile controls are retained. The navmesh tool is not included in this candidate.
+2. On Data Files select the original game and any installed expansions, with identical content and load order on both computers. Back up your original OpenMW settings and use disposable character saves for tests.
+3. On the host, open **Multiplayer** in the toolbar. Enter your player name, the host's Radmin VPN/LAN IPv4 (or 127.0.0.1 for loopback only) and port (default 25565). Click **Create / Start Server**. The launcher computes CRC32 from the selected files and creates a dedicated profile under mt-host-* in the extracted folder. Matching content/address/port reuses that profile without overwriting existing saves. A different endpoint or content list creates another profile.
+4. Wait for the server console's network-loop startup message. Click **Join Game** on the host. On the other PC, open the same launcher, choose matching data files, open Multiplayer, type a distinct player name and the same host IPv4/port, and click Join Game. The guest does not need to start a server.
+5. Start or load a game from the menu. Use /mt status and /mt players to confirm the session. Use private trusted LAN/VPN only; no client password is implemented. Do not expose the server to the internet.
+6. Stop the server normally and back up the entire mt-host-* profile, including world.mtw and its backups. The detached server process has its own console; the launcher does not track it after launch. Do not launch a second instance on the same save profile.
+
+The **Play offline** button starts the packaged game without multiplayer options. Name/address/port are saved locally in mt-launcher.ini. No commercial content is copied. The launcher uses existing OpenMW configuration locations, not a fully isolated per-install configuration. English UI is the default for the new controls. First-time setup and real two-PC play need manual verification.
+
+## First local test (legacy command-line method)
+
+1. Extract the complete ZIP into a new writable directory. Do not copy it over your existing OpenMW or TES3MP installation. Back up your OpenMW configuration and character saves.
+2. Configure OpenMW using your original data. Use an existing working OpenMW configuration, or the upstream installation guide at https://openmw.readthedocs.io/en/latest/manuals/installation/index.html. This package includes the original OpenMW launcher, installation wizard and INI importer. Keep the existing data paths and fallback archive settings; do not copy someone else's game data.
+3. In a terminal opened in the package directory, generate the server profile from the actual enabled content files, in their client load order. Example for the three official masters (adjust the paths):
+   ```powershell
+   py -3 prepare_local.py "C:\Games\Morrowind\Data Files\Morrowind.esm" "C:\Games\Morrowind\Data Files\Tribunal.esm" "C:\Games\Morrowind\Data Files\Bloodmoon.esm"
+   ```
+   Omit files you do not own or enable. Include any enabled plugins in the same order. The utility calculates CRC32 and writes a local manifest, Lua requirement callback, server config and start-server.cmd. It never copies content or overwrites an existing profile. For a different content list use --profile NEW_NAME and a matching OpenMW configuration.
+4. Run local-profile/start-server.cmd. Wait for MT_LOCAL_SERVER_READY and the network-loop startup message. For a same-computer test keep the server on loopback. The master server is disabled.
+5. Run start-client.cmd PlayerOne from the package directory. The client uses its normal OpenMW config lookup. For a dedicated config directory, run the executable with --replace=config --config "PATH_TO_CONFIG_DIRECTORY" --resources resources --mt-session-port 25565 --mt-player-name PlayerOne and set OSG_LIBRARY_PATH to the packaged osgPlugins-3.6.5 directory. Use separate config/user-data directories and distinct player names if testing two clients, to avoid concurrent writes to the same personal save/settings. Start or load a game from the menu, not with automated skip-menu/save arguments.
+6. Open the in-game console and use /mt status, /mt players and /mt help. Wait for Session Ready before testing supported cooperative interactions.
+7. Disconnect with /mt disconnect and stop the interactive server normally (Enter in its console). Back up the entire profile after shutdown, including .mtw and .bak files. Personal character saves are separate.
+
+## Two-computer LAN / Radmin VPN test
+
+1. Install the exact same 0.9.9.2 candidate build on both computers, and use the same ordered content and game data checksums. Use a private VPN network shared only with the intended test participant. Do not expose the test server on a public network.
+2. The host generates a new server profile with the host's own LAN/VPN IPv4 address, using the content-file command above plus `--bind-address HOST_IPV4 --profile lan-profile`. Replace HOST_IPV4 with the actual address shown on the host's network adapter. This binds the server to that single address, not all interfaces. Do not use 0.0.0.0.
+3. Start `lan-profile/start-server.cmd` on the host. If a Windows Firewall permission is necessary, restrict it to the trusted private network and intended server/port (UDP 25565); never disable the firewall or open the server to the internet.
+4. Both players start their clients with that same host IPv4. From the extracted directory, use `start-client.cmd HostPlayer HOST_IPV4` on the host and `start-client.cmd GuestPlayer HOST_IPV4` on the guest. For a custom port/config use `tes3mp.exe --mt-server-address HOST_IPV4 --mt-session-port 25565 --mt-player-name GuestPlayer` with the usual OpenMW config and resources. The host's client must also target the selected adapter, not loopback. Leave server address blank only for a loopback test.
+5. The host can share the generated manifest.json (filenames and CRC32 values only). On the guest PC, run `py -3 verify_profile.py PATH_TO_MANIFEST PATH_TO_FIRST_MASTER PATH_TO_SECOND_MASTER ...` with the actual enabled local files in load order. This offline check detects missing files, different names/order and different checksums; it does not read or modify the OpenMW configuration, or prove that both clients actually enable the supplied list. A successful result prints MT_CONTENT_PROFILE_OK. Do not copy game assets to resolve mismatches; use your own installed game files.
+6. Load a game from the menu and check `/mt status` and `/mt players`. Reconnect with `/mt reconnect` to the last successful endpoint. Report delays, cell transitions, duplicated objects, and disconnects with logs.
+
+The development server has no configurable client password in this build. Keep it strictly within a trusted private VPN/LAN; the VPN is not a substitute for application-level authentication. Never forward the port on your router. The server uses existing content and build validation, not strong participant authentication.
+
+## Safety and compatibility
+
+- No arbitrary remote scripts, automatic full quest progression, full shared inventories, trading, complete combat or DLC playthrough are certified. Shared world storage does not replace native character saves.
+- Save format MTWORLD1 v2. Recovery uses the primary, backup and verified staged generations; storage is not a power-loss durability guarantee. Do not run two server instances against one save path. A changed content profile should use a new save identity and directory.
+- Never mix clients from different builds. Protocol 48 clients are incompatible.
+- Do not expose this development server to the internet. It is not a production dedicated server.
+
+## Build and verification
+
+The ZIP is assembled from the project's Release build and runtime dependencies. It includes upstream license and author files, vcpkg dependency notices, version/source metadata and a separate SHA256 file. Compare the SHA256 using Get-FileHash before testing. The workflow tests the extracted archive and keeps diagnostics separate. CI artifacts are development candidates, not a public release or a signed installer. The archive's exact source is the commit in MT-BUILD.json; source repository: https://github.com/roxas458/Morrowind-Together ; OpenMW upstream: https://gitlab.com/OpenMW/openmw ; TES3MP/CrabNet source: https://github.com/TES3MP/CrabNet/tree/19e66190e83f53bcdcbcd6513238ed2e54878a21 . Review third-party redistribution notices and corresponding source obligations before public binary publication.
+
+When reporting a problem, include MT-BUILD.json, exact steps, server/client logs and the matching content list. Remove personal paths and other private information from logs before sharing. Do not upload commercial data or personal saves publicly.
+
+## Release-candidate test checklist
+
+Record the build commit, elapsed time and pass/fail for each item. Test with disposable character saves and a fresh server profile first.
+
+- Two Windows PCs: both players enter the same private session; roster and status show both.
+- Same interior and exterior cells: avatars appear, move, hide and return appropriately.
+- Supported ordinary items, doors, containers and NPCs: verify updates on both screens; record unsupported or divergent interactions rather than assuming success.
+- Guest disconnect/reconnect, host remains online; check for stale avatars or replicated objects.
+- Stop and restart the server normally; verify the shared checkpoint and individual character saves separately.
+- A longer real session with the intended game data, including Tribunal/Bloodmoon if used; report actual session duration and observed issues.
+
+The CI suite is not a substitute for these human tests. Do not mark the release checklist complete from synthetic fixtures alone.
