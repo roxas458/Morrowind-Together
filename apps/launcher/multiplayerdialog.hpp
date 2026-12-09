@@ -5,6 +5,8 @@
 #include "serverbrowser.hpp"
 #include "managedserver.hpp"
 #include <QPlainTextEdit>
+#include <QFileDialog>
+#include <QSaveFile>
 #include <QScrollBar>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -180,13 +182,13 @@ namespace Launcher::Multiplayer
         QSpinBox registryPort;
         registryPort.setRange(1,65535);
         registryPort.setValue(prefs.value("registryPort",25561).toInt());
-        QCheckBox discovery(QObject::tr("Advertise this host on the trusted private network"));
-        discovery.setChecked(prefs.value("discovery",true).toBool());
         form.addRow(QObject::tr("Registry IPv4"), &registry);
         form.addRow(QObject::tr("Registry port"), &registryPort);
         layout.addLayout(&form);
         QGroupBox hostGroup(QObject::tr("Host a private server"));
         QFormLayout hostForm(&hostGroup);
+        QCheckBox discovery(QObject::tr("Advertise this host on the trusted private network"));
+        discovery.setChecked(prefs.value("discovery",true).toBool());
         QLineEdit hostAddress(prefs.value("hostAddress", "127.0.0.1").toString());
         QSpinBox hostPort; hostPort.setRange(1,65535);
         hostPort.setValue(prefs.value("hostPort",25565).toInt());
@@ -222,6 +224,18 @@ namespace Launcher::Multiplayer
         logs.setPlaceholderText(QObject::tr("Server log will appear here"));
         logs.setMinimumHeight(140);
         layout.addWidget(&logs,1);
+        QPushButton exportLog(QObject::tr("Export server log"));
+        layout.addWidget(&exportLog);
+        QObject::connect(&exportLog,&QPushButton::clicked,&dialog,[&] {
+            const auto path = QFileDialog::getSaveFileName(&dialog,QObject::tr("Export recent server log"),
+                root.absoluteFilePath("mt-server-log.txt"),QObject::tr("Text files (*.txt)"));
+            if (path.isEmpty()) return;
+            QSaveFile file(path);
+            const auto output = controller.log().toUtf8();
+            if (!file.open(QIODevice::WriteOnly) || file.write(output) != output.size() || !file.commit())
+                status.setText(QObject::tr("Could not export server log."));
+            else status.setText(QObject::tr("Recent server log exported."));
+        });
         layout.addWidget(&browser);
         layout.addWidget(&join);
         layout.addWidget(&close);
