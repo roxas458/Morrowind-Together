@@ -21,8 +21,8 @@
 
 namespace Launcher::Multiplayer
 {
-    inline void browseServers(QWidget* parent, QLineEdit& address, QSpinBox& port,
-        const QString& registryAddress, int registryPort, const QString& contentIdentity)
+    inline bool browseServers(QWidget* parent, QLineEdit& address, QSpinBox& port,
+        const QString& registryAddress, int registryPort, const QString& contentIdentity, bool test = false)
     {
         QDialog window(parent);
         window.setWindowTitle(QObject::tr("Morrowind Together - Server Browser (private test)"));
@@ -58,7 +58,7 @@ namespace Launcher::Multiplayer
         bool masterAnswered = false;
         const QHostAddress registry(registryAddress);
         const bool hasRegistry = mwmp::validServerAddress(registryAddress.toStdString());
-        QString localBuild = QString::fromStdString(Version::getCommitHash()).trimmed();
+        QString localBuild = QString::fromStdString(std::string(Version::getCommitHash())).trimmed();
         auto key = [](const QHostAddress& ip, int p) { return ip.toString() + ":" + QString::number(p); };
         auto probe = [&](const QHostAddress& ip, int p) {
             if (p < 1 || p >= 65535 || ip.isNull()) return;
@@ -142,14 +142,24 @@ namespace Launcher::Multiplayer
             }
         });
         QObject::connect(&timeout, &QTimer::timeout, &window, [&] {
+            if (test)
+            {
+                if (masterAnswered)
+                    for (int i = 0; i < table.rowCount(); ++i)
+                        if (table.item(i,0)->data(Qt::UserRole).toBool())
+                        {
+                            table.selectRow(i); selection(); choose(); return;
+                        }
+                window.reject(); return;
+            }
             refresh.setEnabled(true);
             status.setText(QObject::tr("%1 responding server(s). %2").arg(table.rowCount()).arg(
                 hasRegistry && !masterAnswered ? QObject::tr("Private registry did not respond; direct connect remains available.")
                 : QObject::tr("Only directly responding endpoints are shown.")));
         });
         auto run = [&] {
-            if (socket.state() == QAbstractSocket::UnconnectedState && !socket.bind(QHostAddress::AnyIPv4, 0))
-            { status.setText(socket.errorString()); return; }
+            if (socket.state() == QAbstractSocket::UnconnectedState && !socket.bind(QHostAddress(QHostAddress::AnyIPv4), 0))
+            { status.setText(socket.errorString()); if (test) window.reject(); return; }
             table.setRowCount(0); select.setEnabled(false); sent.clear(); discovered.clear(); masterAnswered=false;
             nonce = QByteArray::number(QRandomGenerator::global()->generate64(),16).rightJustified(16,'0');
             clock.restart(); timeout.start(2500); refresh.setEnabled(false);
@@ -165,6 +175,6 @@ namespace Launcher::Multiplayer
         };
         QObject::connect(&refresh, &QPushButton::clicked, &window, run);
         QTimer::singleShot(0,&window,run);
-        window.exec();
+        return window.exec() == QDialog::Accepted;
     }
 }
