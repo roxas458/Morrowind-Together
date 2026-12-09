@@ -1,4 +1,5 @@
 #include "ClientSession.hpp"
+#include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <components/openmw-mp/PlayerSnapshotTraffic.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
@@ -1385,6 +1386,10 @@ namespace
         auto step = correctNpcTransform(room, current, target, 0.1f);
         if (!step || step->position[0] <= 0.f || step->position[0] >= 100.f
             || std::abs(npcAngleDelta(current.rotation[2], step->rotation[2])) > 0.024f) return false;
+        const auto half = correctNpcTransform(room, current, target, 0.05f);
+        if (!half || half->position[0] <= 0.f || half->position[0] >= step->position[0]) return false;
+        const auto twice = correctNpcTransform(room, *half, target, 0.05f);
+        if (!twice || std::abs(twice->position[0] - step->position[0]) > 0.01f) return false;
         for (int i = 0; i < 20; ++i)
         {
             step = correctNpcTransform(room, *step, target, 0.1f);
@@ -2500,6 +2505,8 @@ namespace
 
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!mwmp::interpolationSelfTest()) return 93;
+        std::cout << "MT_INTERPOLATION_POLICY_OK" << std::endl;
         if (!mwmp::playerSnapshotTrafficTest()) return 90;
         std::cout << "MT_PLAYER_TRAFFIC_POLICY_OK" << std::endl;
         if (!dialogueSessionTest()) return 69;
