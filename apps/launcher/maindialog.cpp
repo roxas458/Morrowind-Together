@@ -76,7 +76,7 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
 
     createIcons();
 #ifdef MT_LAUNCHER
-    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.3"));
+    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.4"));
     auto* multiplayer = toolBar->addAction(tr("Multiplayer"));
     connect(multiplayer, &QAction::triggered, this, [this] {
         if (!writeSettings()) return;
@@ -97,7 +97,8 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
                 tr("Some configured files are missing or differ from the selected load order. Check Data Files before hosting or joining."));
             return;
         }
-        Multiplayer::showDialog(this, paths);
+        if (Multiplayer::showDialog(this, paths, false, mLauncherSettings.getCurrentContentListName()))
+            enableDataPage();
     });
     buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Play offline"));
 #endif
