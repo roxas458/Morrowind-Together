@@ -1,6 +1,8 @@
-name: Morrowind Together - Windows manual validation
+name: Morrowind Together - 0.9.7 Windows Long Session Validation
 on:
   workflow_dispatch:
+  push:
+    branches: [long-session-validation-0.9.7]
 permissions:
   contents: read
 concurrency:
@@ -126,6 +128,14 @@ jobs:
         $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
         ./tools/morrowind-together/runtime/run.ps1 -BuildDir build-server -ClientIntegration -EngineClient -PlayerSync
 
+    - name: Validate long-running transport and save stability
+      shell: pwsh
+      timeout-minutes: 5
+      run: |
+        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
+        $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
+        ./tools/morrowind-together/runtime/long_session.ps1 -BuildDir build-server
+
     - name: Fetch pinned upstream OpenMW example suite
       shell: pwsh
       run: |
@@ -195,6 +205,13 @@ jobs:
           player-session-error.log
           runtime-stdout.log
           runtime-stderr.log
+          runtime-recovery-stdout.log
+          runtime-recovery-stderr.log
+          player-recovery.log
+          player-recovery-error.log
+          long-session-*/**/*.log
+          long-session-*/memory.csv
+          long-session-*/world.mtw*
           build-server/CMakeCache.txt
           build-server/CMakeFiles/CMakeConfigureLog.yaml
           build-server/compile_commands.json
