@@ -471,12 +471,15 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
         const auto dialogue = previewDialogues.find(packet->guid);
         if (dialogue != previewDialogues.end()) dialogue->second.received = {};
     }
-    for (const auto& [guid, entry] : previewPlayers)
+    // Serialize the same snapshot once; keep reliable ordered delivery to each
+    // authenticated participant, including players in different cells.
+    if (previewPlayers.size() > 1)
     {
-        if (guid == packet->guid) continue;
         RakNet::BitStream out;
         if (writeSnapshot(out, packet->guid, value))
-            peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+            for (const auto& [guid, entry] : previewPlayers)
+                if (guid != packet->guid)
+                    peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     }
 }
 
