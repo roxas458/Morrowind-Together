@@ -1,3 +1,15 @@
+# Morrowind Together
+
+Experimental cooperative fork of OpenMW/TES3MP, currently **0.9.8 — Release Preparation** (Windows x64, protocol 49). The client is presently loopback-only; this is a local-test candidate, not a public 1.0 release.
+
+- [Installation and local testing](docs/morrowind-together/RELEASE-PREPARATION-0.9.8.md)
+- [Release notes and remaining gates](docs/morrowind-together/RELEASE-NOTES-0.9.8.md)
+- [Passed 0.9.7 Windows validation #51](https://github.com/roxas458/Morrowind-Together/actions/runs/48209052910)
+
+Requires legally obtained original game data. The upstream OpenMW README below describes **single-player OpenMW**, not certified multiplayer compatibility.
+
+---
+
 OpenMW
 ======
 
