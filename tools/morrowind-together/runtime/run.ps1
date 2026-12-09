@@ -8,6 +8,9 @@ New-Item -ItemType Directory -Force runtime-server/scripts, runtime-server/data 
 Copy-Item tools/morrowind-together/runtime/runtime.lua runtime-server/scripts/runtime.lua -Force
 $stdout = Join-Path $root 'runtime-stdout.log'
 $stderr = Join-Path $root 'runtime-stderr.log'
+$budgetCheck = & $server.FullName --runtime-budget-self-test
+if ($LASTEXITCODE -ne 0 -or ($budgetCheck -join ' ') -notmatch 'MT_RUNTIME_BUDGET_SELF_TEST_OK') { throw "Runtime budget self-test failed: $budgetCheck" }
+Write-Host $budgetCheck
 $storageFixture = 'runtime-server/storage-test-' + [guid]::NewGuid().ToString('N')
 & $server.FullName --world-storage-self-test (Join-Path $root $storageFixture)
 if ($LASTEXITCODE -ne 0) { throw 'World storage self-test failed' }
@@ -127,6 +130,7 @@ try {
         if ($output -notmatch $marker) { throw "Missing marker $marker" }
     }
     if ($output -match 'MT_SCRIPT_CRASH') { throw 'Lua script crash' }
+    if ($output -notmatch 'MT_RUNTIME_STATS ticks=[1-9][0-9]* packets=[1-9][0-9]* budgetStops=[0-9]+ maxWorkUs=[0-9]+ maxSaveUs=[0-9]+') { throw 'Missing runtime metrics evidence' }
     if ($PlayerSync) {
         if ($output -notmatch 'MT_WORLD_STORAGE_READY' -or $output -notmatch 'MT_WORLD_STORAGE_SAVED' -or $output -match 'MT_WORLD_STORAGE_SAVE_FAILED') { throw 'Missing successful persistent world save' }
         $saveCheck = & $server.FullName --check-world-save (Join-Path $root $worldSave) mt-runtime-probe
