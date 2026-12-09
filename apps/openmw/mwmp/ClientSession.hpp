@@ -58,6 +58,8 @@ namespace mwmp
             std::string text;
         };
         std::uint64_t playerSnapshotsSuppressed() const;
+        bool requestDoor(const PlayerCell& cell, ObjectState door);
+        std::vector<ObjectBatch> takeDoorRequests();
         bool publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete = false,
             bool suppressUnchanged = false);
         const std::map<NpcOwnerCell, ObjectBatch>& objectSnapshots() const;
