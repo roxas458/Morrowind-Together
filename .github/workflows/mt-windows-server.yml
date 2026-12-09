@@ -373,5 +373,9 @@ jobs:
         GH_TOKEN: ${{ github.token }}
       run: |
         $tag = 'v1.0.0-rc1'
-        gh release create $tag "$env:MT_RELEASE_ARCHIVE" "$env:MT_RELEASE_ARCHIVE.sha256" --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --prerelease --latest=false --title 'Morrowind Together 1.0.0 RC1 - Community Testing' --notes-file "$env:MT_RELEASE_NOTES"
-        if ($LASTEXITCODE -ne 0) { throw 'Prerelease publication failed; no existing release was overwritten' }
+        # Create an immutable tag for the exact validated commit. The REST
+        # create-ref endpoint fails if this tag already exists; never retag.
+        gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA"
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot create unique RC1 tag; inspect any existing tag/release' }
+        gh release create $tag "$env:MT_RELEASE_ARCHIVE" "$env:MT_RELEASE_ARCHIVE.sha256" --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title 'Morrowind Together 1.0.0 RC1 - Community Testing' --notes-file "$env:MT_RELEASE_NOTES"
+        if ($LASTEXITCODE -ne 0) { throw 'Release publication failed; the new tag may remain. Inspect before retrying; no existing release was overwritten.' }
