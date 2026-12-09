@@ -5,10 +5,11 @@ namespace mwmp
 {
     static_assert(ID_MT_OBJECT_SNAPSHOT <= 255);
     constexpr unsigned maxObjectPacketBytes = 32768;
-    inline bool writeObjectBatch(RakNet::BitStream& out, RakNet::RakNetGUID guid, const ObjectBatch& batch, unsigned packetLimit = maxObjectPacketBytes)
+    inline bool writeObjectBatch(RakNet::BitStream& out, RakNet::RakNetGUID guid, const ObjectBatch& batch, unsigned packetLimit = maxObjectPacketBytes,
+        unsigned char message = ID_MT_OBJECT_SNAPSHOT)
     {
         if (!validObjectBatch(batch)) return false;
-        out.Write(static_cast<unsigned char>(ID_MT_OBJECT_SNAPSHOT));
+        out.Write(message);
         out.Write(guid); out.Write(batch.sequence); writeCell(out, batch.cell);
         out.Write(static_cast<std::uint8_t>(batch.objects.size()));
         out.Write(static_cast<std::uint8_t>(batch.complete));
