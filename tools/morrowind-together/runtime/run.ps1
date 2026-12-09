@@ -71,6 +71,7 @@ try {
                     }
                     $logA = Get-Content player-a.log -Raw
                     $logB = Get-Content player-b.log -Raw
+                    if ($logA -notmatch 'MT_MULTIPLAYER_UI_POLICY_OK' -or $logB -notmatch 'MT_MULTIPLAYER_UI_POLICY_OK') { throw 'Missing multiplayer UI policy validation marker' }
                     if ($logA -notmatch 'MT_GAMEPLAY_COMPATIBILITY_OK' -or $logB -notmatch 'MT_GAMEPLAY_COMPATIBILITY_OK') { throw 'Missing gameplay compatibility validation marker' }
                     if ($logA -notmatch 'MT_CLIENT_RUNTIME_POLICY_OK' -or $logB -notmatch 'MT_CLIENT_RUNTIME_POLICY_OK') { throw 'Missing client runtime policy validation' }
                     if ($logA -notmatch 'MT_INTERPOLATION_POLICY_OK' -or $logB -notmatch 'MT_INTERPOLATION_POLICY_OK') { throw 'Missing interpolation policy validation' }
@@ -124,6 +125,7 @@ try {
                 $sessionLog = Get-Content player-session.log -Raw
                 if ($sessionLog -notmatch 'MT_SESSION_RECONNECT_OK') { throw 'Missing reconnect validation marker' }
                 if ($sessionLog -notmatch 'MT_SESSION_GENERATION_OK') { throw 'Missing session generation validation marker' }
+                if ($sessionLog -notmatch 'MT_MULTIPLAYER_UI_SESSION_OK') { throw 'Missing UI session transition marker' }
                 if ($sessionLog -notmatch 'MT_PLAYER_TRAFFIC_SESSION_OK') { throw 'Missing snapshot suppression reconnect validation' }
                 Write-Host $sessionLog
             } finally { if (-not $c.HasExited) { Stop-Process -Id $c.Id -Force } }
