@@ -71,6 +71,7 @@ try {
                     }
                     $logA = Get-Content player-a.log -Raw
                     $logB = Get-Content player-b.log -Raw
+                    if ($logA -notmatch 'MT_PLAYER_TRAFFIC_POLICY_OK' -or $logB -notmatch 'MT_PLAYER_TRAFFIC_POLICY_OK') { throw 'Missing snapshot traffic policy validation' }
                     if ($logA -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK A' -or $logA -notmatch 'MT_PLAYER_REMOTE_LEAVE_OK A' -or $logB -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK B') { throw 'Missing player sync marker' }
                     if ($logA -notmatch 'MT_INVENTORY_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_INVENTORY_ROUNDTRIP_OK B') { throw 'Missing inventory roundtrip marker' }
                     if ($logA -notmatch 'MT_STATISTICS_CODEC_OK' -or $logB -notmatch 'MT_STATISTICS_CODEC_OK' -or $logA -notmatch 'MT_STATISTICS_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_STATISTICS_ROUNDTRIP_OK B') { throw 'Missing statistics validation marker' }
@@ -119,6 +120,7 @@ try {
                 if (-not $c.WaitForExit(20000) -or $c.ExitCode -ne 0) { throw 'Player session reconnect test failed' }
                 $sessionLog = Get-Content player-session.log -Raw
                 if ($sessionLog -notmatch 'MT_SESSION_RECONNECT_OK') { throw 'Missing reconnect validation marker' }
+                if ($sessionLog -notmatch 'MT_PLAYER_TRAFFIC_SESSION_OK') { throw 'Missing snapshot suppression reconnect validation' }
                 Write-Host $sessionLog
             } finally { if (-not $c.HasExited) { Stop-Process -Id $c.Id -Force } }
         }
