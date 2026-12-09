@@ -69,7 +69,7 @@ def main():
                         raise RuntimeError("Game server did not register")
                     time.sleep(.2)
                 fields = query(b"MTB1\tPING\t" + nonce, (ip,port+1))
-                if (fields[:8] != [b"MTB1",b"PONG",nonce,b"25565",b"0",b"4",b"49",b"0.9.9.2"]
+                if (fields[:8] != [b"MTB1",b"PONG",nonce,b"25565",b"0",b"4",b"49",b"0.9.9.3"]
                         or len(fields) != 12 or fields[9] != identity.encode() or fields[10] != b"0"):
                     raise RuntimeError(f"Unexpected discovery metadata: {fields}")
                 for content, expected in [(identity,0), ("wrong-profile",7)]:
