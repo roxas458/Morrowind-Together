@@ -29,6 +29,7 @@ namespace mwmp
         explicit WorldFileLock(const std::filesystem::path& world)
         {
             if (world.empty()) return;
+            if (!world.parent_path().empty()) std::filesystem::create_directories(world.parent_path());
             auto path = std::filesystem::weakly_canonical(world);
             path += ".lock";
 #ifdef _WIN32
