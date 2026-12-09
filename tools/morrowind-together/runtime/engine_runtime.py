@@ -157,6 +157,10 @@ end
                         if peer.poll() is not None and peer.returncode != 0:
                             raise RuntimeError(f"Render peer failed: {peer.returncode}")
                         logs = read(client_log) + "\n" + read(config / "openmw.log")
+                        # Distinguish an engine connection failure from a later peer timeout.
+                        failed = re.search(r"MT_ENGINE_CONNECTION_FAILED (\d+): ([^\r\n]*)", logs)
+                        if failed:
+                            raise RuntimeError(f"Graphical client connection failed: {failed.group(1)} ({failed.group(2)})")
                         if "MT_EQUIPMENT_FIXTURE_ERROR" in logs:
                             raise RuntimeError("Engine failed preparing the required equipment fixture")
                         if re.search(r"OpenGL Renderer:\s*GDI Generic", logs, re.I):
@@ -166,6 +170,9 @@ end
                         if time.monotonic() >= deadline:
                             raise RuntimeError("Graphical client did not finish in 120 seconds")
                         time.sleep(0.1)
+                    logs = read(client_log) + "\n" + read(config / "openmw.log")
+                    if "MT_ENGINE_CONNECTION_FAILED " in logs:
+                        raise RuntimeError("Graphical client reported a connection failure before exit")
                     if engine.returncode != 0:
                         if engine.returncode & 0xFFFFFFFF == 0xC0000005 and args.debugger and args.debugger.is_file():
                             # Keep the original result failed; this rerun only collects a stack trace.
