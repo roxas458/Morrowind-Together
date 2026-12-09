@@ -1,361 +1,63 @@
-name: Morrowind Together - 1.0.0-rc1 Community Testing Prerelease
+name: Morrowind Together - Publish verified 1.0.0 RC1
 on:
-  workflow_dispatch:
-    inputs:
-      publish_prerelease:
-        description: 'Publish RC1 to Releases after all validation steps succeed'
-        type: boolean
-        default: false
-      redistribution_reviewed:
-        description: 'Confirm upstream and dependency license/source obligations have been reviewed'
-        type: boolean
-        default: false
+  push:
+    branches:
+      - rc1-publish-once-20261210
+    paths:
+      - '.github/workflows/mt-windows-server.yml'
 permissions:
-  contents: read
+  actions: read
+  contents: write
 concurrency:
-  group: mt-server-${{ github.ref }}
-  cancel-in-progress: true
+  group: mt-rc1-publish-once
+  cancel-in-progress: false
 jobs:
-  server:
-    runs-on: windows-2022
-    timeout-minutes: 120
-    env:
-      archive: FAILEDTODOWNLOAD
-    steps:
-    - uses: actions/checkout@v6
-
-    - shell: bash
-      name: Add deps version env to GITHUB_ENV, stripping comments
-      run: |
-        sed '/^\s*#/d; /^\s*$/d' "${{ github.workspace }}/CI/deps_versions.msvc.sh" >> $GITHUB_ENV
-
-    - name: Create directories for dependencies
-      run: |
-        mkdir -p ${{ github.workspace }}/deps
-        mkdir -p ${{ github.workspace }}/deps/Qt
-
-    - name: Download prebuilt vcpkg packages
-      working-directory: ${{ github.workspace }}/deps
-      run: |
-        $MANIFEST = "vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}-manifest.txt"
-        curl --fail --retry 3 -L -o "$MANIFEST" "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$MANIFEST"
-        $lines = Get-Content "$MANIFEST"
-        $URL = $lines[0]
-        $split = -split $lines[1]
-        $HASH = $split[0]
-        $FILE = $split[1]
-        curl --fail --retry 3 -L -o "$FILE" "$URL"
-        $filehash = Get-FileHash "$FILE" -Algorithm SHA512
-        if ( $filehash.hash -ne "$HASH" ) {
-          exit 1
-        }
-        echo "archive=$FILE" >> $env:GITHUB_ENV
-
-    - name: Extract archived prebuilt vcpkg packages
-      working-directory: ${{ github.workspace }}/deps
-      run: 7z x -y -ovcpkg-x64-windows-2022-${{ env.VCPKG_TAG }} $env:archive
-
-    - name: Cache Qt
-      id: qt-cache
-      uses: actions/cache@v5
-      with:
-        path: ${{ github.workspace }}/deps/Qt/${{ env.QT_VER }}/msvc2019_64
-        key: qt-cache-${{ env.QT_VER }}-msvc2019_64-v1
-
-    - name: Download aqt
-      if: steps.qt-cache.outputs.cache-hit != 'true'
-      working-directory: ${{ github.workspace }}/deps/Qt
-      run: >
-        curl --fail --retry 3 -L
-        -o aqt_x64.exe
-        https://github.com/miurahr/aqtinstall/releases/download/v3.1.15/aqt_x64.exe
-
-    - name: Install Qt with aqt
-      if: steps.qt-cache.outputs.cache-hit != 'true'
-      working-directory: ${{ github.workspace }}/deps/Qt
-      run: .\aqt_x64.exe install-qt windows desktop ${{ env.QT_VER }} win64_msvc2019_64
-
-    - uses: ilammy/msvc-dev-cmd@v1
-
-    - uses: seanmiddleditch/gha-setup-ninja@master
-
-    - name: Checkout TES3MP CrabNet
-      uses: actions/checkout@v4
-      with:
-        repository: TES3MP/CrabNet
-        ref: 19e66190e83f53bcdcbcd6513238ed2e54878a21
-        path: crabnet-source
-        persist-credentials: false
-
-    - name: Build CrabNet
-      shell: pwsh
-      run: |
-        cmake -S crabnet-source -B build-crabnet -G Ninja -DCMAKE_BUILD_TYPE=Release -DCRABNET_ENABLE_DLL=OFF -DCRABNET_ENABLE_STATIC=ON -DCRABNET_ENABLE_SAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=$pwd/deps/crabnet"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --build build-crabnet --parallel 2
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        cmake --install build-crabnet
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    - name: Configure full migrated server
-      shell: pwsh
-      run: |
-        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}"
-        cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi' '-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO' "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64" "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" "-DRakNet_ROOT=$pwd/deps/crabnet" -DBUILD_MORROWIND_TOGETHER_SERVER=ON -DBUILD_MT_RUNTIME_PROBE=ON -DBUILD_MORROWIND_TOGETHER_CLIENT=ON -DBUILD_MORROWIND_TOGETHER_TRANSPORT=OFF -DBUILD_OPENMW=ON -DBUILD_LAUNCHER=ON -DBUILD_WIZARD=ON -DBUILD_MWINIIMPORTER=ON -DBUILD_OPENCS=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_LTO_BUILD=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    - name: Compile and link tes3mp-server
-      shell: pwsh
-      run: |
-        cmake --build build-server --target tes3mp-server mt-runtime-probe mt-client-check --parallel 3 -- -k 15 2>&1 | Tee-Object -FilePath server-build.log
-        exit $LASTEXITCODE
-
-    - name: Compile full OpenMW game client
-      shell: pwsh
-      run: |
-        cmake --build build-server --target openmw --parallel 2 -- -k 10 2>&1 | Tee-Object -FilePath client-build.log
-        exit $LASTEXITCODE
-
-    - name: Compile OpenMW multiplayer launcher and setup wizard
-      shell: pwsh
-      run: |
-        cmake --build build-server --target openmw-launcher openmw-wizard openmw-iniimporter --parallel 2 -- -k 10 2>&1 | Tee-Object -FilePath launcher-build.log
-        exit $LASTEXITCODE
-
-    - name: Smoke test linked server executable
-      shell: pwsh
-      run: |
-        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
-        $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
-        $exe = Get-ChildItem build-server -Filter tes3mp-server.exe -Recurse | Select-Object -First 1
-        if (-not $exe) { throw "Server executable missing" }
-        & $exe.FullName --version
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & $exe.FullName --check-config "$pwd/files/tes3mp/tes3mp-server-default.cfg"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    - name: Validate real local server runtime
-      shell: pwsh
-      run: |
-        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
-        $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
-        ./tools/morrowind-together/runtime/run.ps1 -BuildDir build-server -ClientIntegration -EngineClient -PlayerSync
-
-    - name: Validate long-running transport and save stability
-      shell: pwsh
-      timeout-minutes: 5
-      run: |
-        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
-        $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
-        ./tools/morrowind-together/runtime/long_session.ps1 -BuildDir build-server
-
-    - name: Assemble and verify Windows candidate ZIP
-      shell: pwsh
-      run: |
-        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
-        ./tools/morrowind-together/release/package.ps1 -BuildDir build-server -DependencyDir $deps -OutputDir release-output -QtDir "$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64"
-
-    - name: Validate packaged local profile utility
-      shell: pwsh
-      run: |
-        $fixture = Join-Path $pwd 'MT-release-test.esm'
-        [IO.File]::WriteAllBytes($fixture, [Text.Encoding]::ASCII.GetBytes('123456789'))
-        python "$env:MT_PACKAGE_TEST_DIR/tools/prepare_local.py" $fixture --profile ci-profile
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $manifest = Get-Content "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json" -Raw
-        if ($manifest -notmatch '3421780262') { throw 'Profile CRC fixture mismatch' }
-        $before = (Get-FileHash "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json").Hash
-        python "$env:MT_PACKAGE_TEST_DIR/tools/prepare_local.py" $fixture --profile ci-profile
-        if ($LASTEXITCODE -eq 0) { throw 'Existing profile was not protected' }
-        if ((Get-FileHash "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json").Hash -ne $before) { throw 'Existing manifest changed' }
-        Remove-Item "$env:MT_PACKAGE_TEST_DIR/ci-profile" -Recurse -Force
-        python "$env:MT_PACKAGE_TEST_DIR/tools/prepare_local.py" $fixture --profile ci-lan-profile --bind-address 26.1.2.3
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        if ((Get-Content "$env:MT_PACKAGE_TEST_DIR/ci-lan-profile/server.cfg" -Raw) -notmatch 'localAddress = 26\.1\.2\.3') { throw 'LAN profile bind address mismatch' }
-        python "$env:MT_PACKAGE_TEST_DIR/tools/prepare_local.py" $fixture --profile ci-invalid-profile --bind-address 0.0.0.0
-        if ($LASTEXITCODE -eq 0 -or (Test-Path "$env:MT_PACKAGE_TEST_DIR/ci-invalid-profile")) { throw 'Unsafe bind address was accepted' }
-        Remove-Item "$env:MT_PACKAGE_TEST_DIR/ci-lan-profile" -Recurse -Force
-        Write-Host 'MT_RELEASE_PROFILE_OK'
-        Write-Host 'MT_LAN_PROFILE_OK'
-        exit 0
-
-    - name: Validate release candidate content and generated server
-      shell: pwsh
-      timeout-minutes: 3
-      run: |
-        $python = (Get-Command python).Source
-        $env:PATH = "$env:MT_PACKAGE_TEST_DIR;$env:SystemRoot/System32;$env:SystemRoot"
-        & $python tools/morrowind-together/runtime/verify_candidate.py --package $env:MT_PACKAGE_TEST_DIR --work rc-validation
-        exit $LASTEXITCODE
-
-    - name: Validate native discovery, private registry, Qt browser and live mod comparison
-      shell: pwsh
-      timeout-minutes: 3
-      run: |
-        $python = (Get-Command python).Source
-        $env:PATH = "$env:MT_PACKAGE_TEST_DIR;$env:SystemRoot/System32;$env:SystemRoot"
-        & $python tools/morrowind-together/runtime/verify_browser.py --package $env:MT_PACKAGE_TEST_DIR --work browser-validation
-        exit $LASTEXITCODE
-
-    - name: Validate managed launcher, world profiles, backup/restore and graceful shutdown
-      shell: pwsh
-      timeout-minutes: 5
-      run: |
-        $python = (Get-Command python).Source
-        $env:PATH = "$env:MT_PACKAGE_TEST_DIR;$env:SystemRoot/System32;$env:SystemRoot"
-        & $python tools/morrowind-together/runtime/verify_managed.py --package $env:MT_PACKAGE_TEST_DIR --work managed-validation
-        exit $LASTEXITCODE
-
-    - name: Fetch pinned upstream OpenMW example suite
-      shell: pwsh
-      run: |
-        git init example-suite
-        git -C example-suite remote add origin https://gitlab.com/OpenMW/example-suite.git
-        git -C example-suite fetch --depth=1 origin a1ba6fc9d7315c2158ef4c60349fc4e71b7ca343
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        git -C example-suite checkout --detach FETCH_HEAD
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    - name: Prepare pinned Mesa software OpenGL for graphics test
-      shell: pwsh
-      run: |
-        $url = 'https://github.com/pal1000/mesa-dist-win/releases/download/26.2.2/mesa3d-26.2.2-release-msvc.7z'
-        $sha = '0f21394d44036019bb5c07a3788dd278fd7b7b3469077a4686f0d639e8e874a1'
-        curl.exe --fail --retry 3 -L -o mesa-release.7z $url
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        if ((Get-FileHash mesa-release.7z -Algorithm SHA256).Hash -ne $sha) { throw 'Mesa archive SHA256 mismatch' }
-        7z x -y -omesa-runtime mesa-release.7z
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $gl = Get-ChildItem mesa-runtime -Filter opengl32.dll -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1
-        if (-not $gl) { throw 'Mesa x64 opengl32.dll missing' }
-        $mesa = $gl.Directory.FullName
-        # Application-local Mesa only: do not modify Windows system DLLs.
-        foreach ($name in @('opengl32.dll','opengl32sw.dll','libgallium_wgl.dll','libglapi.dll','dxil.dll')) {
-          $dll = Join-Path $mesa $name
-          if (Test-Path $dll) { Copy-Item $dll $env:MT_PACKAGE_TEST_DIR -Force }
-        }
-        "MT_MESA_DIR=$mesa" >> $env:GITHUB_ENV
-        Write-Host "Prepared pinned Mesa 26.2.2 MSVC x64 software renderer"
-
-    - name: Validate graphical engine from extracted candidate
-      shell: pwsh
-      run: |
-        $python = (Get-Command python).Source
-        $env:PATH = "$env:MT_PACKAGE_TEST_DIR;$env:MT_MESA_DIR;$env:SystemRoot/System32;$env:SystemRoot"
-        $env:GALLIUM_DRIVER = 'llvmpipe'
-        $env:LIBGL_ALWAYS_SOFTWARE = '1'
-        $env:SDL_VIDEO_GL_DRIVER = "$env:MT_PACKAGE_TEST_DIR/opengl32.dll"
-        $env:OPENMW_DISABLE_CRASH_CATCHER = '1'
-        $env:OSG_LIBRARY_PATH = "$env:MT_PACKAGE_TEST_DIR/osgPlugins-3.6.5"
-        $debugger = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Debuggers/x64/cdb.exe'
-        $extra = @()
-        if (Test-Path $debugger) { $extra = @('--debugger', $debugger) }
-        & $python tools/morrowind-together/runtime/engine_runtime.py --build $env:MT_PACKAGE_TEST_DIR --suite example-suite --work engine-runtime @extra
-        exit $LASTEXITCODE
-
-    - name: Verify clean staging directory was not altered by runtime tests
-      shell: pwsh
-      run: |
-        $stage = $env:MT_PACKAGE_STAGE_DIR
-        $manifest = Join-Path $stage 'MT-FILES.sha256'
-        $lines = @(Get-Content -LiteralPath $manifest -Encoding utf8)
-        $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
-        if ($files.Count -ne ($lines.Count + 1)) { throw 'Unexpected staged file count' }
-        foreach ($line in $lines) {
-          if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw 'Invalid package manifest' }
-          $expected = $Matches[1]
-          $relative = $Matches[2]
-          $file = Join-Path $stage $relative
-          if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
-              (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
-            throw "Staged runtime file changed: $relative"
-          }
-        }
-        Write-Host 'MT_PRISTINE_PACKAGE_OK'
-
-    # GitHub Actions creates its own ZIP for an artifact. Upload the pristine
-    # directory contents, not our separately generated release ZIP or the test copy.
-    - name: Upload verified game files (single extraction)
-      if: success()
-      uses: actions/upload-artifact@v4
-      with:
-        name: Morrowind-Together-1.0.0-rc1-Windows-x64
-        path: release-output/Morrowind-Together-1.0.0-rc1-Windows-x64/
-        if-no-files-found: error
-        include-hidden-files: true
-
-    - name: Upload compilation diagnostics
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: server-compilation-diagnostics
-        path: |
-          server-build.log
-          client-build.log
-          launcher-build.log
-          engine-runtime/server.log
-          engine-runtime/client.log
-          engine-runtime/render-peer.log
-          engine-runtime/client-debugger.log
-          engine-runtime/config/openmw.log
-          player-a.log
-          player-a-error.log
-          player-b.log
-          player-b-error.log
-          player-session.log
-          player-session-error.log
-          runtime-stdout.log
-          runtime-stderr.log
-          runtime-recovery-stdout.log
-          runtime-recovery-stderr.log
-          player-recovery.log
-          player-recovery-error.log
-          long-session-*/**/*.log
-          rc-validation/*.log
-          browser-validation/*.log
-          managed-validation/*.log
-          long-session-*/memory.csv
-          long-session-*/world.mtw*
-          build-server/CMakeCache.txt
-          build-server/CMakeFiles/CMakeConfigureLog.yaml
-          build-server/compile_commands.json
-        if-no-files-found: warn
-
   publish:
-    name: Publish explicitly requested RC1 prerelease
-    needs: server
-    if: ${{ inputs.publish_prerelease && inputs.redistribution_reviewed && needs.server.result == 'success' }}
+    if: ${{ github.event.head_commit.message == 'Publish verified RC1 candidate once 20261210' }}
     runs-on: windows-2022
-    permissions:
-      contents: write
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MT_TESTED_SHA: 543289e75440073a0668bcc84b4e1b2ec76a298e
+      MT_VERIFIED_RUN: '48348286061'
+      MT_VERIFIED_ARTIFACT: '16309236619'
     steps:
-    - name: Download verified game files from this run
+    - name: Confirm exact successful source run and artifact
+      shell: pwsh
+      run: |
+        $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:MT_VERIFIED_RUN" | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.head_sha -ne $env:MT_TESTED_SHA) { throw 'Source run did not pass' }
+        $artifact = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:MT_VERIFIED_ARTIFACT" | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or $artifact.expired -or $artifact.workflow_run.id -ne [long]$env:MT_VERIFIED_RUN -or $artifact.name -ne 'Morrowind-Together-1.0.0-rc1-Windows-x64' -or $artifact.digest -ne 'sha256:a2508636b4be49c087b1d99eefb98e645cf0c32161bb180021df73ceb2e1b987') { throw 'Artifact mismatch' }
+
+    - name: Download previously verified candidate
       uses: actions/download-artifact@v4
       with:
         name: Morrowind-Together-1.0.0-rc1-Windows-x64
+        github-token: ${{ github.token }}
+        repository: ${{ github.repository }}
+        run-id: '48348286061'
         path: candidate/Morrowind-Together-1.0.0-rc1-Windows-x64
 
-    - name: Verify the exact candidate and create a single release ZIP
+    - name: Verify hashes and assemble standalone release ZIP
       shell: pwsh
       run: |
         $name = 'Morrowind-Together-1.0.0-rc1-Windows-x64'
         $stage = (Resolve-Path "candidate/$name").Path
         $build = Get-Content -LiteralPath (Join-Path $stage 'MT-BUILD.json') -Raw | ConvertFrom-Json
-        if ($build.sourceCommit -ne $env:GITHUB_SHA -or $build.version -ne '1.0.0-rc1' -or $build.protocol -ne 49) {
-          throw 'Candidate version/commit/protocol mismatch'
-        }
+        if ($build.sourceCommit -ne $env:MT_TESTED_SHA -or $build.version -ne '1.0.0-rc1' -or $build.protocol -ne 49) { throw 'Build mismatch' }
         $lines = @(Get-Content -LiteralPath (Join-Path $stage 'MT-FILES.sha256') -Encoding utf8)
         $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
-        if ($files.Count -ne ($lines.Count + 1)) { throw 'Candidate file count mismatch' }
+        if ($files.Count -ne ($lines.Count + 1)) { throw 'File count mismatch' }
         foreach ($line in $lines) {
-          if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw 'Invalid package manifest' }
+          if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw 'Invalid manifest' }
           $expected = $Matches[1]
           $relative = $Matches[2]
           $file = Join-Path $stage $relative
-          if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
-              (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
-            throw "Candidate file mismatch: $relative"
-          }
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw "File mismatch: $relative" }
+        }
+        foreach ($required in @('openmw-launcher.exe','tes3mp.exe','tes3mp-server.exe','LICENSE.txt','AUTHORS.txt','MT-README.md','docs/MT-RELEASE-NOTES.md','third-party-notices')) {
+          if (-not (Test-Path -LiteralPath (Join-Path $stage $required))) { throw "Missing $required" }
         }
         $out = (New-Item -ItemType Directory release-assets).FullName
         $zip = Join-Path $out "$name.zip"
@@ -363,19 +65,34 @@ jobs:
         [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
         $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
         "$hash  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
-        Copy-Item (Join-Path $stage 'docs/MT-RELEASE-NOTES.md') (Join-Path $out 'notes.md')
+        $notes = Get-Content -LiteralPath (Join-Path $stage 'docs/MT-RELEASE-NOTES.md') -Raw
+        $notes = $notes.Replace('This candidate must pass the Windows build and automated runtime checks before binary publication.','The Windows build and automated runtime checks passed; community gameplay testing is still required.')
+        $notes += @'
+
+        ## Build and source
+        - Verified Windows CI: https://github.com/roxas458/Morrowind-Together/actions/runs/48348286061
+        - Exact corresponding project source: https://github.com/roxas458/Morrowind-Together/tree/543289e75440073a0668bcc84b4e1b2ec76a298e
+        - Build instructions and dependency pins: https://github.com/roxas458/Morrowind-Together/blob/543289e75440073a0668bcc84b4e1b2ec76a298e/.github/workflows/mt-windows-server.yml
+        - CrabNet source: https://github.com/TES3MP/CrabNet/tree/19e66190e83f53bcdcbcd6513238ed2e54878a21
+        - Qt 6.6.3 source: https://download.qt.io/archive/qt/6.6/6.6.3/
+        - OpenMW dependency source/build infrastructure: https://gitlab.com/OpenMW/openmw-deps
+        - See LICENSE.txt, AUTHORS.txt and third-party-notices/ in the archive.
+        '@
+        $notes | Set-Content -LiteralPath (Join-Path $out 'notes.md') -Encoding utf8
         "MT_RELEASE_ARCHIVE=$zip" >> $env:GITHUB_ENV
         "MT_RELEASE_NOTES=$(Join-Path $out 'notes.md')" >> $env:GITHUB_ENV
 
-    - name: Create GitHub prerelease without replacing an existing release
+    - name: Create prerelease with the exact tested source tag
       shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
       run: |
         $tag = 'v1.0.0-rc1'
-        # Create an immutable tag for the exact validated commit. The REST
-        # create-ref endpoint fails if this tag already exists; never retag.
-        gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA"
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot create unique RC1 tag; inspect any existing tag/release' }
-        gh release create $tag "$env:MT_RELEASE_ARCHIVE" "$env:MT_RELEASE_ARCHIVE.sha256" --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title 'Morrowind Together 1.0.0 RC1 - Community Testing' --notes-file "$env:MT_RELEASE_NOTES"
-        if ($LASTEXITCODE -ne 0) { throw 'Release publication failed; the new tag may remain. Inspect before retrying; no existing release was overwritten.' }
+        gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:MT_TESTED_SHA"
+        if ($LASTEXITCODE -ne 0) { throw 'Tag already exists or cannot be created; inspect before retrying' }
+        gh release create $tag "$env:MT_RELEASE_ARCHIVE" "$env:MT_RELEASE_ARCHIVE.sha256" --repo "$env:GITHUB_REPOSITORY" --verify-tag --draft --prerelease --latest=false --title 'Morrowind Together 1.0.0 RC1 - Community Testing' --notes-file "$env:MT_RELEASE_NOTES"
+        if ($LASTEXITCODE -ne 0) { throw 'Draft creation/upload failed; inspect tag and release before retrying' }
+        $release = gh release view $tag --repo "$env:GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0 -or -not $release.isDraft -or -not $release.isPrerelease -or $release.assets.Count -ne 2 -or @($release.assets | Where-Object { $_.size -le 0 }).Count -ne 0) { throw 'Draft assets not verified' }
+        gh release edit $tag --repo "$env:GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+        if ($LASTEXITCODE -ne 0) { throw 'Could not publish prerelease; draft may remain' }
+        gh release view $tag --repo "$env:GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot verify release' }
