@@ -145,7 +145,7 @@ namespace mwmp
                 if (nonce.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
                 const auto response = "MTB1\tPONG\t" + nonce + "\t" + std::to_string(port)
                     + "\t" + std::to_string(std::min(players, capacity)) + "\t" + std::to_string(capacity)
-                    + "\t" + std::to_string(TES3MP_PROTO_VERSION) + "\t0.9.9.2\t" + commit
+                    + "\t" + std::to_string(TES3MP_PROTO_VERSION) + "\t0.9.9.3\t" + commit
                     + "\t" + profile + "\t" + (passworded ? "1" : "0") + "\t" + name;
                 socket.send(response, from);
             }
