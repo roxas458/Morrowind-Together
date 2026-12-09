@@ -177,7 +177,7 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 0.9.9.3"
+        std::cout << "Morrowind Together 0.9.9.4"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
@@ -471,7 +471,7 @@ int main(int argc, char *argv[])
                 return;
             }
             const auto count = static_cast<unsigned>(Players::getPlayers()->size());
-            if (discovery) discovery->tick(count);
+            if (discovery) discovery->tick(count, networking.getSamples(), networking.getDataFileEnforcementState());
             if (managed && std::chrono::steady_clock::now() >= nextManagedStatus)
             {
                 std::cout << "MT_MANAGED_PLAYERS " << count << "/" << players << std::endl;
