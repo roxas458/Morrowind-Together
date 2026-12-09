@@ -2767,7 +2767,9 @@ namespace
         mwmp::ClientSession session;
         if (session.connect(port, {{"MT-test.esm", 3421780262u}}, first ? "SnapshotA" : "SnapshotB") != 0)
             return 20;
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+        // Bound the admission/dialogue barrier independently of the gameplay scenario.
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+        bool gameplayStarted = false;
         auto next = std::chrono::steady_clock::now();
         auto seenAt = deadline;
         bool seen = false;
@@ -2867,95 +2869,119 @@ namespace
             if (now >= next)
             {
                 ++sent;
-                if (inventoryStarted == deadline) inventoryStarted = now;
-                const auto cellAge = now - inventoryStarted;
+                if (!gameplayStarted && sawRoster && ownChat && peerChat && session.worldReplayReady()
+                    && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered
+                    && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck)
+                {
+                    gameplayStarted = true;
+                    inventoryStarted = now;
+                    deadline = now + std::chrono::seconds(12);
+                    std::cout << "MT_SNAPSHOT_DIALOGUE_BARRIER_OK " << (first ? "A" : "B") << std::endl;
+                }
+                const auto cellAge = gameplayStarted ? now - inventoryStarted : std::chrono::steady_clock::duration::zero();
                 const auto cell = cellAge >= std::chrono::milliseconds(1800) && cellAge < std::chrono::milliseconds(3600)
                     ? mwmp::PlayerCell::exterior("sys::default", first ? -2 : 3, 5)
                     : mwmp::PlayerCell::interior("MT-probe-cell");
                 if (!session.publishSnapshot(cell, {local + static_cast<float>(sent), 20.f, 30.f},
                                              {0.f, 0.f, 1.f}, appearance, motion)) return 22;
-                if (inventoryStarted == deadline) inventoryStarted = now;
-                const auto age = now - inventoryStarted;
-                mwmp::InventoryItems items;
-                if (age < std::chrono::milliseconds(1800)) items.emplace(ownItem, 3u);
-                else if (age < std::chrono::milliseconds(3600))
+                if (!gameplayStarted)
                 {
-                    items.emplace(ownItem, 7u);
-                    items.emplace(ownExtra, 1u);
-                }
-                if (!session.publishInventory(items)) return 24;
-                const unsigned stage = age < std::chrono::milliseconds(1800) ? 0u
-                    : age < std::chrono::milliseconds(3600) ? 1u : 2u;
-                if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
-                if (!session.publishJournal(journalFixture(first, stage))) return 65;
-                if (!session.publishWorld({stage ? 13 : 12, stage == 0 ? 23.f : stage == 1 ? 0.f : 6.f, 30.f, 1, 2, 0.25f})) return 65;
-                if (cell.kind == mwmp::CellKind::Exterior && !session.publishRegionWeather(cell, first ? "mt-region-a" : "mt-region-b", first ? 4 : 6)) return 65;
-                const auto& globalState = session.sharedGlobals();
-                if (session.sharedWorld().owner && session.isLocalPlayer(session.sharedWorld().owner)
-                    && (!globalState.owner || session.isLocalPlayer(globalState.owner)))
-                {
-                    const auto values = globalState.revision && !globalState.owner ? globalState.values : globalFixture(stage);
-                    if (!session.publishGlobals(values)) return 65;
-                }
-                mwmp::DialogueValues dialogue;
-                if (stage == 0) dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
-                    age < std::chrono::milliseconds(1300) ? (first ? "rumors-a" : "rumors-b") : (first ? "advice-a" : "advice-b"), {}};
-                if (stage == 0)
-                {
-                    if (age < std::chrono::milliseconds(700)) dialogue.choices = {true, true, {0, 7}, 0, 0};
-                    else if (age < std::chrono::milliseconds(1300)) dialogue.choices = {false, true, {}, 1, first ? 0 : 7};
-                }
-                if (!session.publishDialogue(dialogue)) return 69;
-                if (first && stage == 1 && !neighborSent)
-                {
-                    neighborSent = session.publishNpcs(npcExterior, {}, true)
-                        && session.publishNpcs(npcNeighbor, {}, true);
-                }
-                if (first && stage == 1 && neighborSent && !suppressionSeen)
-                {
-                    session.publishNpcs(npcExterior, {}, true);
-                    suppressionSeen = session.npcSuppressedCount() > 0;
-                }
-                if (first && stage == 2 && !objectSent)
-                    objectSent = session.publishObjects(cell, {object, chest, ground, activator}, true);
-                else if (first && objectSent && !objectChangedSent && age >= std::chrono::milliseconds(4300))
-                    objectChangedSent = session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, dropped, activated, spawned}, true);
-                else if (first && objectChangedSent && !objectDespawnSent && age >= std::chrono::milliseconds(5200))
-                    objectDespawnSent = session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, activated}, true);
-                if (!first && objectDespawnSeen && !objectHandoffSeen && now >= nextObjectClaim)
-                {
-                    if (!objectConflictSent && session.hasRemoteObjectAuthority(cell))
-                        objectConflictSent = session.publishObjects(cell, {}, false);
-                    else if (objectConflictSent && !session.hasRemoteObjectAuthority(cell) && session.objectAuthorityReleases())
-                        session.publishObjects(cell, {}, false);
-                    nextObjectClaim = now + std::chrono::milliseconds(500);
-                }
-                if (first && objectDespawnSent && !objectSuppressionSeen && session.hasLocalObjectAuthority(cell))
-                {
-                    session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, activated}, true, true);
-                    objectSuppressionSeen = session.objectSuppressedCount() > 0;
-                }
-                if (first && stage == 2 && !npcSent)
-                    npcSent = session.publishNpcs(cell, {npc});
-                else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
-                    npcRunSent = session.publishNpcs(cell, {npcRun});
-                if (!first && npcRunSeen && !handoffSeen && now >= nextClaim)
-                {
-                    if (!conflictSent && session.hasRemoteNpcAuthority(cell))
+                    // A leads each dialogue phase; B replies only after observing that phase.
+                    // A waits for B's reply before advancing. Neither peer can skip a phase
+                    // merely because the other process started late or a poll was delayed.
+                    if (sawRoster && ownChat && peerChat && session.worldReplayReady()
+                        && (first || dialogueChoiceOffered))
                     {
-                        conflictSent = session.publishNpcs(cell, {npcHandoff});
-                        nextClaim = now + std::chrono::milliseconds(250);
-                    }
-                    else if (conflictSent && !session.hasRemoteNpcAuthority(cell))
-                    {
-                        session.publishNpcs(cell, {npcHandoff});
-                        nextClaim = now + std::chrono::milliseconds(250);
+                        const bool close = first ? dialogueTopicChanged : dialogueClosed;
+                        const bool topic = first ? dialogueChoiceSelected : dialogueTopicChanged;
+                        const bool select = first ? dialogueChoiceOffered : dialogueChoiceSelected;
+                        mwmp::DialogueValues dialogue;
+                        if (!close)
+                        {
+                            dialogue = {true, cell, 0, first ? 42u : 43u, first ? "npc-a" : "npc-b",
+                                topic ? (first ? "advice-a" : "advice-b") : (first ? "rumors-a" : "rumors-b"), {}};
+                            if (!topic)
+                                dialogue.choices = select ? mwmp::DialogueChoiceState{false, true, {}, 1, first ? 0 : 7}
+                                    : mwmp::DialogueChoiceState{true, true, {0, 7}, 0, 0};
+                        }
+                        if (!session.publishDialogue(dialogue)) return 69;
                     }
                 }
-                if (first && handoffSeen && sawPeerLeave && !reclaimSeen && now >= nextClaim)
+                else
                 {
-                    session.publishNpcs(cell, {npcReclaim});
-                    nextClaim = now + std::chrono::milliseconds(250);
+                    const auto age = now - inventoryStarted;
+                    mwmp::InventoryItems items;
+                    if (age < std::chrono::milliseconds(1800)) items.emplace(ownItem, 3u);
+                    else if (age < std::chrono::milliseconds(3600))
+                    {
+                        items.emplace(ownItem, 7u);
+                        items.emplace(ownExtra, 1u);
+                    }
+                    if (!session.publishInventory(items)) return 24;
+                    const unsigned stage = age < std::chrono::milliseconds(1800) ? 0u
+                        : age < std::chrono::milliseconds(3600) ? 1u : 2u;
+                    if (!session.publishStatistics(statisticsFixture(first, stage))) return 26;
+                    if (!session.publishJournal(journalFixture(first, stage))) return 65;
+                    if (!session.publishWorld({stage ? 13 : 12, stage == 0 ? 23.f : stage == 1 ? 0.f : 6.f, 30.f, 1, 2, 0.25f})) return 65;
+                    if (cell.kind == mwmp::CellKind::Exterior && !session.publishRegionWeather(cell, first ? "mt-region-a" : "mt-region-b", first ? 4 : 6)) return 65;
+                    const auto& globalState = session.sharedGlobals();
+                    if (session.sharedWorld().owner && session.isLocalPlayer(session.sharedWorld().owner)
+                        && (!globalState.owner || session.isLocalPlayer(globalState.owner)))
+                    {
+                        const auto values = globalState.revision && !globalState.owner ? globalState.values : globalFixture(stage);
+                        if (!session.publishGlobals(values)) return 65;
+                    }
+                    if (first && stage == 1 && !neighborSent)
+                    {
+                        neighborSent = session.publishNpcs(npcExterior, {}, true)
+                            && session.publishNpcs(npcNeighbor, {}, true);
+                    }
+                    if (first && stage == 1 && neighborSent && !suppressionSeen)
+                    {
+                        session.publishNpcs(npcExterior, {}, true);
+                        suppressionSeen = session.npcSuppressedCount() > 0;
+                    }
+                    if (first && stage == 2 && !objectSent)
+                        objectSent = session.publishObjects(cell, {object, chest, ground, activator}, true);
+                    else if (first && objectSent && !objectChangedSent && age >= std::chrono::milliseconds(4300))
+                        objectChangedSent = session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, dropped, activated, spawned}, true);
+                    else if (first && objectChangedSent && !objectDespawnSent && age >= std::chrono::milliseconds(5200))
+                        objectDespawnSent = session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, activated}, true);
+                    if (!first && objectDespawnSeen && !objectHandoffSeen && now >= nextObjectClaim)
+                    {
+                        if (!objectConflictSent && session.hasRemoteObjectAuthority(cell))
+                            objectConflictSent = session.publishObjects(cell, {}, false);
+                        else if (objectConflictSent && !session.hasRemoteObjectAuthority(cell) && session.objectAuthorityReleases())
+                            session.publishObjects(cell, {}, false);
+                        nextObjectClaim = now + std::chrono::milliseconds(500);
+                    }
+                    if (first && objectDespawnSent && !objectSuppressionSeen && session.hasLocalObjectAuthority(cell))
+                    {
+                        session.publishObjects(cell, {objectChanged, chestChanged, groundTaken, activated}, true, true);
+                        objectSuppressionSeen = session.objectSuppressedCount() > 0;
+                    }
+                    if (first && stage == 2 && !npcSent)
+                        npcSent = session.publishNpcs(cell, {npc});
+                    else if (first && npcSent && !npcRunSent && age >= std::chrono::milliseconds(4300))
+                        npcRunSent = session.publishNpcs(cell, {npcRun});
+                    if (!first && npcRunSeen && !handoffSeen && now >= nextClaim)
+                    {
+                        if (!conflictSent && session.hasRemoteNpcAuthority(cell))
+                        {
+                            conflictSent = session.publishNpcs(cell, {npcHandoff});
+                            nextClaim = now + std::chrono::milliseconds(250);
+                        }
+                        else if (conflictSent && !session.hasRemoteNpcAuthority(cell))
+                        {
+                            session.publishNpcs(cell, {npcHandoff});
+                            nextClaim = now + std::chrono::milliseconds(250);
+                        }
+                    }
+                    if (first && handoffSeen && sawPeerLeave && !reclaimSeen && now >= nextClaim)
+                    {
+                        session.publishNpcs(cell, {npcReclaim});
+                        nextClaim = now + std::chrono::milliseconds(250);
+                    }
                 }
                 next = now + std::chrono::milliseconds(100);
             }
@@ -3178,7 +3204,7 @@ namespace
             journalAck |= session.acknowledgedJournal().values == journalFixture(first, 2);
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (!first && seen && objectConflictSent && objectHandoffSeen && session.objectAuthorityReleases()
+            if (gameplayStarted && !first && seen && objectConflictSent && objectHandoffSeen && session.objectAuthorityReleases()
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
@@ -3212,7 +3238,7 @@ namespace
                 session.disconnect();
                 return 0;
             }
-            if (first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
+            if (gameplayStarted && first && seen && objectSuppressionSeen && objectHandoffSeen && session.objectAuthorityReleases() && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && suppressionSeen && npcSeen && npcRunSeen && handoffSeen && reclaimSeen && sawRoster && sawPeerJoin && sawPeerLeave && ownChat && peerChat && session.roster().size() == 1
                 && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && globalSyncSeen && cellProgressSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && remote.empty() && session.remoteInventories().empty() && session.remoteStatistics().empty() && session.remoteJournals().empty() && session.remoteDialogues().empty())
             {
@@ -3268,6 +3294,7 @@ namespace
         require("sawPeerJoin", sawPeerJoin);
         require("ownChat", ownChat);
         require("peerChat", peerChat);
+        require("gameplayStarted", gameplayStarted);
         require("dialogueOpened", dialogueOpened);
         require("dialogueTopicSeen", dialogueTopicSeen);
         require("dialogueTopicChanged", dialogueTopicChanged);
