@@ -30,6 +30,26 @@ namespace mwmp
         if (destination.cell.kind != CellKind::Exterior) return;
         const auto dst = cells.find(destination.cell);
         if (dst == cells.end()) return;
+        // Without a complete neighboring source snapshot migration cannot be authorized.
+        // Select possible destinations first, but still scan all loaded cells for duplicate
+        // identities when a migration is possible.
+        RequestedStaticRefs requested;
+        for (const auto& actor : destination.actors)
+        {
+            if (actor.contentFile < 0 || claims.ambiguous(actor)
+                || !npcPositionInCell(destination.cell, actor.position)) continue;
+            for (const auto& [sourceCell, store] : cells)
+            {
+                if (sourceCell == destination.cell || sourceCell.kind != CellKind::Exterior) continue;
+                const auto* source = sourceLookup(sourceCell);
+                if (source && canMigrateNpc(*source, destination, actor))
+                {
+                    requested.add(actor.contentFile, actor.reference);
+                    break;
+                }
+            }
+        }
+        if (requested.empty()) return;
         struct Candidate { MWWorld::Ptr ptr; PlayerCell cell; unsigned count = 0; };
         std::map<StaticNpcKey, Candidate> index;
         for (const auto& [cell, store] : cells)
@@ -37,7 +57,7 @@ namespace mwmp
                 if (ptr == player || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
                     || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0) return true;
                 const auto ref = ptr.getCellRef().getRefNum();
-                if (ref.hasContentFile() && ref.mIndex)
+                if (ref.hasContentFile() && requested.contains(ref.mContentFile, ref.mIndex))
                 {
                     auto& candidate = index[{ref.mContentFile, ref.mIndex}];
                     if (++candidate.count == 1) { candidate.ptr = ptr; candidate.cell = cell; }
