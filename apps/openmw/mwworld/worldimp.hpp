@@ -4,6 +4,7 @@
 #include <osg/Timer>
 #include <components/openmw-mp/PlayerCell.hpp>
 #include <set>
+#include <functional>
 #include <osg/ref_ptr>
 
 #include <components/debug/debuglog.hpp>
@@ -135,6 +136,7 @@ namespace MWWorld
         float mSpellPreloadTimer;
 
         std::map<MWWorld::Ptr, MWWorld::DoorState> mDoorStates;
+        std::function<bool(const Ptr&)> mMtDoorRequestHandler;
         bool mMtContainerAuthorityActive = false;
         std::set<mwmp::PlayerCell> mMtOwnedContainerCells;
         std::map<std::pair<std::int32_t, std::uint32_t>, std::uint32_t> mMtActivatorRevisions;
@@ -488,6 +490,8 @@ namespace MWWorld
         bool mtGroundItemAccessAllowed(const MWWorld::Ptr& ptr) const override;
         bool mtGroundDropAllowed() const override;
         bool mtDoorAccessAllowed(const MWWorld::Ptr& ptr) const override;
+        bool mtRequestDoor(const MWWorld::Ptr& ptr) override;
+        void setMtDoorRequestHandler(std::function<bool(const Ptr&)> handler) { mMtDoorRequestHandler = std::move(handler); }
         bool mtRecordActivatorUse(const MWWorld::Ptr& ptr) override;
         std::uint32_t mtActivatorRevision(const MWWorld::Ptr& ptr) const override;
 
