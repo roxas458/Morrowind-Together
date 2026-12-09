@@ -1,8 +1,8 @@
-name: Morrowind Together - 0.9.7 Windows Long Session Validation
+name: Morrowind Together - 0.9.8 Release Package Validation
 on:
   workflow_dispatch:
   push:
-    branches: [long-session-validation-0.9.7]
+    branches: [release-preparation-0.9.8]
 permissions:
   contents: read
 concurrency:
@@ -136,6 +136,29 @@ jobs:
         $env:PATH = "$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
         ./tools/morrowind-together/runtime/long_session.ps1 -BuildDir build-server
 
+    - name: Assemble and verify Windows candidate ZIP
+      shell: pwsh
+      run: |
+        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
+        ./tools/morrowind-together/release/package.ps1 -BuildDir build-server -DependencyDir $deps -OutputDir release-output
+
+    - name: Validate packaged local profile utility
+      shell: pwsh
+      run: |
+        $fixture = Join-Path $pwd 'MT-release-test.esm'
+        [IO.File]::WriteAllBytes($fixture, [Text.Encoding]::ASCII.GetBytes('123456789'))
+        python "$env:MT_PACKAGE_TEST_DIR/prepare_local.py" $fixture --profile ci-profile
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $manifest = Get-Content "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json" -Raw
+        if ($manifest -notmatch '3421780262') { throw 'Profile CRC fixture mismatch' }
+        $before = (Get-FileHash "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json").Hash
+        python "$env:MT_PACKAGE_TEST_DIR/prepare_local.py" $fixture --profile ci-profile
+        if ($LASTEXITCODE -eq 0) { throw 'Existing profile was not protected' }
+        if ((Get-FileHash "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json").Hash -ne $before) { throw 'Existing manifest changed' }
+        Remove-Item "$env:MT_PACKAGE_TEST_DIR/ci-profile" -Recurse -Force
+        Write-Host 'MT_RELEASE_PROFILE_OK'
+        exit 0
+
     - name: Fetch pinned upstream OpenMW example suite
       shell: pwsh
       run: |
@@ -162,27 +185,36 @@ jobs:
         # Application-local Mesa only: do not modify Windows system DLLs.
         foreach ($name in @('opengl32.dll','opengl32sw.dll','libgallium_wgl.dll','libglapi.dll','dxil.dll')) {
           $dll = Join-Path $mesa $name
-          if (Test-Path $dll) { Copy-Item $dll build-server -Force }
+          if (Test-Path $dll) { Copy-Item $dll $env:MT_PACKAGE_TEST_DIR -Force }
         }
         "MT_MESA_DIR=$mesa" >> $env:GITHUB_ENV
         Write-Host "Prepared pinned Mesa 26.2.2 MSVC x64 software renderer"
 
-    - name: Validate graphical engine runtime and session
+    - name: Validate graphical engine from extracted candidate
       shell: pwsh
       run: |
-        $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
-        $env:PATH = "$env:MT_MESA_DIR;$deps/bin;$deps/bin/Release;$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64/bin;$env:PATH"
+        $python = (Get-Command python).Source
+        $env:PATH = "$env:MT_PACKAGE_TEST_DIR;$env:MT_MESA_DIR;$env:SystemRoot/System32;$env:SystemRoot"
         $env:GALLIUM_DRIVER = 'llvmpipe'
         $env:LIBGL_ALWAYS_SOFTWARE = '1'
-        $env:SDL_VIDEO_GL_DRIVER = "$pwd/build-server/opengl32.dll"
+        $env:SDL_VIDEO_GL_DRIVER = "$env:MT_PACKAGE_TEST_DIR/opengl32.dll"
         $env:OPENMW_DISABLE_CRASH_CATCHER = '1'
-        $env:OSG_LIBRARY_PATH = "$deps/bin/osgPlugins-3.6.5"
-        Copy-Item "$deps/bin/osgPlugins-3.6.5/*.dll" build-server -Force
+        $env:OSG_LIBRARY_PATH = "$env:MT_PACKAGE_TEST_DIR/osgPlugins-3.6.5"
         $debugger = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Debuggers/x64/cdb.exe'
         $extra = @()
         if (Test-Path $debugger) { $extra = @('--debugger', $debugger) }
-        python tools/morrowind-together/runtime/engine_runtime.py --build build-server --suite example-suite --work engine-runtime @extra
+        & $python tools/morrowind-together/runtime/engine_runtime.py --build $env:MT_PACKAGE_TEST_DIR --suite example-suite --work engine-runtime @extra
         exit $LASTEXITCODE
+
+    - name: Upload verified local-test candidate
+      if: success()
+      uses: actions/upload-artifact@v4
+      with:
+        name: Morrowind-Together-0.9.8-Windows-x64
+        path: |
+          release-output/Morrowind-Together-0.9.8-Windows-x64.zip
+          release-output/Morrowind-Together-0.9.8-Windows-x64.zip.sha256
+        if-no-files-found: error
 
     - name: Upload compilation diagnostics
       if: always()
