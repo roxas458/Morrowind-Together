@@ -936,6 +936,52 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_SNAPSHOT_ACCEPTED");
 }
 
+void Networking::processDoorRequest(RakNet::Packet* packet)
+{
+    const auto participant = previewPlayers.find(packet->guid);
+    auto* player = Players::getPlayer(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || packet->length > 1024) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char type{};
+    RakNet::RakNetGUID claimed;
+    ObjectBatch request;
+    if (!input.Read(type) || type != ID_MT_DOOR_REQUEST || !input.Read(claimed)
+        || claimed != packet->guid || !readObjectBatch(input, request) || !validDoorRequest(request)
+        || participant->second.value.cell != request.cell) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (!authorityParticipant(packet->guid, now)) return;
+    const auto previous = doorRequests.find(packet->guid);
+    if (previous != doorRequests.end() && (request.sequence <= previous->second.first
+        || now - previous->second.second < std::chrono::milliseconds(250))) return;
+    doorRequests.insert_or_assign(packet->guid, std::make_pair(request.sequence, now));
+    expireObjectAuthority(now);
+    for (const auto& [key, entry] : previewObjects)
+    {
+        if (key.first == packet->guid || key.second != request.cell) continue;
+        const auto& wanted = request.objects.front();
+        const auto match = std::find_if(entry.value.objects.begin(), entry.value.objects.end(),
+            [&](const auto& door) { return sameRequestedDoor(door, wanted); });
+        if (match == entry.value.objects.end()) return;
+        float distanceSquared = 0.f;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            const float delta = participant->second.value.position[i] - match->position[i];
+            distanceSquared += delta * delta;
+        }
+        if (distanceSquared > 512.f * 512.f) return;
+        // Forward only the requested intent and the authority's known identity.
+        auto approved = *match;
+        approved.door.motion = wanted.door.motion;
+        request.objects = {approved};
+        RakNet::BitStream out;
+        if (writeObjectBatch(out, packet->guid, request, 1024, ID_MT_DOOR_REQUEST))
+            peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, key.first, false);
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_DOOR_REQUEST_ROUTED");
+        return;
+    }
+}
+
 void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
 {
     std::erase_if(previewNpcs, [&](const auto& entry) { return entry.first.first == guid; });
@@ -951,6 +997,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
         return true;
     });
     previewObjectSequences.erase(guid);
+    doorRequests.erase(guid);
     previewChat.erase(guid);
     previewStatistics.erase(guid);
     previewInventories.erase(guid);
@@ -996,6 +1043,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processNpcSnapshot(packet);
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
+    else if (packet->data[0] == ID_MT_DOOR_REQUEST)
+        processDoorRequest(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE
         || packet->data[0] == ID_MT_OBJECT_RELEASE || packet->data[0] == ID_MT_QUEST_AUTHORITY || packet->data[0] == ID_MT_WORLD_STATE || packet->data[0] == ID_MT_REGION_WEATHER_STATE || packet->data[0] == ID_MT_GLOBAL_STATE || packet->data[0] == ID_MT_CELL_PROGRESS || packet->data[0] == ID_MT_WORLD_REPLAY)
         return; // Only the server can announce presence and departure.
