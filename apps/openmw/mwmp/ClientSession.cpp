@@ -1,4 +1,5 @@
 #include "ClientSession.hpp"
+#include <components/openmw-mp/PlayerSnapshotTraffic.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInventory.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
@@ -104,6 +105,9 @@ struct mwmp::ClientSession::Impl
     WorldProposal sentWorld;
     std::chrono::steady_clock::time_point lastWorldSend{};
     std::uint32_t sequence = 0;
+    PlayerSnapshot lastPlayerSnapshot;
+    std::chrono::steady_clock::time_point lastPlayerSnapshotSend{};
+    std::uint64_t playerSnapshotsSuppressed = 0;
     std::uint32_t npcSequence = 0, objectSequence = 0;
     std::map<NpcOwnerCell, ObjectBatch> objects;
     ObjectBindingSummary objectBinding;
@@ -181,6 +185,9 @@ void mwmp::ClientSession::disconnect()
     mImpl->connected = false;
     mImpl->remote.clear();
     mImpl->sequence = 0;
+    mImpl->lastPlayerSnapshot = {};
+    mImpl->lastPlayerSnapshotSend = {};
+    mImpl->playerSnapshotsSuppressed = 0;
     mImpl->npcSequence = 0;
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
@@ -345,11 +352,20 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
 {
     if (!mImpl->connected || !mImpl->peer || mImpl->sequence == std::numeric_limits<std::uint32_t>::max()) return false;
     PlayerSnapshot value{mImpl->sequence + 1, cell, position, rotation, appearance, motion};
+    const auto now = std::chrono::steady_clock::now();
+    if (!validSnapshot(value)) return false;
+    if (!playerSnapshotDue(mImpl->lastPlayerSnapshot, value, mImpl->lastPlayerSnapshotSend, now, worldReplayReady()))
+    {
+        ++mImpl->playerSnapshotsSuppressed;
+        return true;
+    }
     RakNet::BitStream out;
     if (!writeSnapshot(out, mImpl->peer->GetMyGUID(), value)) return false;
     if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
         return false;
     mImpl->sequence = value.sequence;
+    mImpl->lastPlayerSnapshot = std::move(value);
+    mImpl->lastPlayerSnapshotSend = now;
     if (cell != mImpl->publishedCell)
     {
         mImpl->pruneNpcOwner(mImpl->peer->GetMyGUID().g, cell);
@@ -362,6 +378,11 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
         mImpl->publishedCell = cell;
     }
     return true;
+}
+
+std::uint64_t mwmp::ClientSession::playerSnapshotsSuppressed() const
+{
+    return mImpl->playerSnapshotsSuppressed;
 }
 
 bool mwmp::ClientSession::publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete, bool suppressUnchanged)
@@ -1269,7 +1290,7 @@ namespace
                 && session.acknowledgedStatistics().revision == 0 && session.takeInteractionEvents().empty()
                 && !session.worldReplayReady() && !session.worldWasRecovered() && session.cellProgress().empty()
                 && session.regionalWeather().empty() && !session.sharedWorld().revision && !session.sharedGlobals().revision
-                && !session.sendChat("offline");
+                && session.playerSnapshotsSuppressed() == 0 && !session.sendChat("offline");
         };
         if (!clean() || session.reconnect() == 0) return 40;
         for (unsigned round = 0; round < 3; ++round)
@@ -1311,6 +1332,11 @@ namespace
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             if (!ready) return 44;
+            const auto before = session.playerSnapshotsSuppressed();
+            for (unsigned repeat = 0; repeat < 3; ++repeat)
+                if (!session.publishSnapshot(mwmp::PlayerCell::interior("MT-session-probe"), {1.f, 2.f, 3.f},
+                        {0.f, 0.f, 0.f})) return 91;
+            if (session.playerSnapshotsSuppressed() <= before) return 92;
             session.disconnect();
             session.disconnect();
             if (!clean()) return 45;
@@ -1321,6 +1347,7 @@ namespace
                     return 46;
             }
         }
+        std::cout << "MT_PLAYER_TRAFFIC_SESSION_OK" << std::endl;
         std::cout << "MT_SESSION_RECONNECT_OK" << std::endl;
         return 0;
     }
@@ -2473,6 +2500,8 @@ namespace
 
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!mwmp::playerSnapshotTrafficTest()) return 90;
+        std::cout << "MT_PLAYER_TRAFFIC_POLICY_OK" << std::endl;
         if (!dialogueSessionTest()) return 69;
         std::cout << "MT_DIALOGUE_CODEC_OK" << std::endl;
         if (!questCompletionTest()) return 68;
