@@ -33,7 +33,8 @@ namespace mwmp
             case 5: return "Could not send content manifest";
             case 6: return "Content manifest rejected or invalid; check plugin order and files";
             case 7: return "Handshake invalid or could not be sent";
-            case 8: return "Connection timed out; check server";
+            case 8: return "Content or handshake timed out; check server";
+            case 9: return "Transport timed out after retry; check server address and network";
             default: return "Unknown connection error";
         }
     }
