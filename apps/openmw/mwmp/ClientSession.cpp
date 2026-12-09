@@ -1,4 +1,5 @@
 #include "ClientSession.hpp"
+#include <components/openmw-mp/GameplayCompatibility.hpp>
 #include <components/openmw-mp/RuntimeSelection.hpp>
 #include <components/openmw-mp/RuntimeBudget.hpp>
 #include <components/openmw-mp/NetworkInterpolation.hpp>
@@ -2540,6 +2541,8 @@ namespace
 
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        static_assert(mwmp::gameplayCompatibilitySelfTest());
+        std::cout << "MT_GAMEPLAY_COMPATIBILITY_OK" << std::endl;
         if (!mwmp::runtimeSelectionSelfTest() || !mwmp::clientRuntimeWindowSelfTest()) return 94;
         std::cout << "MT_CLIENT_RUNTIME_POLICY_OK" << std::endl;
         if (!mwmp::interpolationSelfTest()) return 93;
