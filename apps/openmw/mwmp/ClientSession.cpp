@@ -1382,6 +1382,95 @@ namespace
         return 0;
     }
 
+    // Real transport soak test. A stable publisher stays connected while another
+    // process repeatedly joins, exercises synchronization and disconnects.
+    int runLongSessionProbe(unsigned short port, bool host)
+    {
+        using namespace mwmp;
+        using namespace std::chrono;
+        ClientSession session;
+        const ClientManifest manifest{{"MT-test.esm", 3421780262u}};
+        const auto room = PlayerCell::interior("mt-long-session");
+        const auto name = host ? "LongHost" : "LongGuest";
+        const unsigned rounds = host ? 1 : 5;
+        unsigned joins = 0, leaves = 0;
+        for (unsigned round = 0; round < rounds; ++round)
+        {
+            if ((round ? session.reconnect() : session.connect(port, manifest, name)) != 0
+                || session.sessionGeneration() != round + 1) return 97;
+            const auto start = steady_clock::now();
+            const auto deadline = start + seconds(host ? 105 : 12);
+            unsigned sent = 0, remoteUpdates = 0;
+            std::uint32_t lastRemoteSequence = 0;
+            std::uint64_t lastWorldRevision = 0;
+            unsigned worldUpdates = 0;
+            bool inventoryAck = false;
+            while (steady_clock::now() < deadline)
+            {
+                if (!session.poll()) return 98;
+                const auto now = steady_clock::now();
+                const auto elapsed = duration<float>(now - start).count();
+                if (session.roster().size() > 2 || session.remoteSnapshots().size() > 1
+                    || session.remoteInventories().size() > 1) return 99;
+                if (!session.publishSnapshot(room, {static_cast<float>(sent % 100), host ? 0.f : 10.f, 0.f}, {}))
+                    return 100;
+                ++sent;
+                if (session.worldReplayReady())
+                {
+                    if (host && !session.publishWorld({20, 6.f + elapsed / 60.f, 30.f, 1, 2, 0.25f}))
+                        return 101;
+                    if (!session.publishInventory({{"mt-long-fixture", 1u + round}})) return 102;
+                }
+                if (session.acknowledgedInventory().items == InventoryItems{{"mt-long-fixture", 1u + round}})
+                    inventoryAck = true;
+                const auto& world = session.sharedWorld();
+                if (world.revision < lastWorldRevision) return 103;
+                if (world.revision > lastWorldRevision)
+                {
+                    ++worldUpdates;
+                    lastWorldRevision = world.revision;
+                }
+                for (const auto& event : session.takeInteractionEvents())
+                {
+                    using Kind = ClientSession::InteractionEvent::Kind;
+                    if (event.identity.name != (host ? "LongGuest" : "LongHost")) continue;
+                    if (event.kind == Kind::Joined) { ++joins; lastRemoteSequence = 0; }
+                    if (event.kind == Kind::Left) { ++leaves; lastRemoteSequence = 0; }
+                }
+                for (const auto& [id, state] : session.remoteSnapshots())
+                    if (state.cell == room && state.sequence > lastRemoteSequence)
+                    {
+                        lastRemoteSequence = state.sequence;
+                        ++remoteUpdates;
+                    }
+                std::this_thread::sleep_for(milliseconds(100));
+            }
+            if (!session.worldReplayReady() || !inventoryAck || remoteUpdates < 10 || worldUpdates < 5
+                || sent < (host ? 500u : 50u))
+            {
+                std::cerr << "MT_LONG_SESSION_INCOMPLETE sent=" << sent << " remoteUpdates=" << remoteUpdates
+                    << " worldUpdates=" << worldUpdates << " inventoryAck=" << inventoryAck << std::endl;
+                return 104;
+            }
+            if (host && (joins != 5 || leaves != 5 || session.roster().size() != 1
+                    || !session.remoteSnapshots().empty() || !session.remoteInventories().empty()))
+            {
+                std::cerr << "MT_LONG_SESSION_LIFECYCLE joins=" << joins << " leaves=" << leaves
+                    << " roster=" << session.roster().size() << std::endl;
+                return 105;
+            }
+            session.disconnect();
+            if (session.isConnected() || !session.roster().empty() || !session.remoteSnapshots().empty()
+                || !session.remoteInventories().empty() || session.worldReplayReady()) return 106;
+            std::cout << "MT_LONG_SESSION_ROUND_OK " << name << " round=" << round + 1
+                << " sent=" << sent << " remoteUpdates=" << remoteUpdates
+                << " worldUpdates=" << worldUpdates << std::endl;
+            if (round + 1 < rounds) std::this_thread::sleep_for(seconds(1));
+        }
+        std::cout << "MT_LONG_SESSION_OK " << name << " rounds=" << rounds << std::endl;
+        return 0;
+    }
+
     bool npcBindingTest()
     {
         using namespace mwmp;
@@ -3235,6 +3324,7 @@ int mwmp::runClientConnectionCheck(int argc, char** argv)
             const std::string_view role(argv[3]);
             if (role == "C") return runSessionProbe(port);
             if (role == "D") return runWorldRecoveryProbe(port);
+            if (role == "E" || role == "F") return runLongSessionProbe(port, role == "E");
             if (role != "A" && role != "B") return 1;
             return runSnapshotProbe(port, role == "A");
         }
