@@ -46,10 +46,11 @@ try {
         if ($PlayerSync) {
             $a = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-player-probe','35675','A') -RedirectStandardOutput player-a.log -RedirectStandardError player-a-error.log -PassThru -NoNewWindow
             try {
-                Start-Sleep -Milliseconds 500
+                # Deliberately stagger the guest beyond the old dialogue choice windows.
+                Start-Sleep -Milliseconds 1500
                 $b = Start-Process -FilePath $client.FullName -ArgumentList @('--mt-player-probe','35675','B') -RedirectStandardOutput player-b.log -RedirectStandardError player-b-error.log -PassThru -NoNewWindow
                 try {
-                    $bExited = $b.WaitForExit(15000)
+                    $bExited = $b.WaitForExit(25000)
                     if (-not $bExited -or $b.ExitCode -ne 0) {
                         $reason = if ($bExited) { "exit code $($b.ExitCode)" } else { 'process timeout' }
                         # Give A a chance to emit its own timeout evidence before cleanup.
@@ -71,6 +72,7 @@ try {
                     }
                     $logA = Get-Content player-a.log -Raw
                     $logB = Get-Content player-b.log -Raw
+                    if ($logA -notmatch 'MT_SNAPSHOT_DIALOGUE_BARRIER_OK A' -or $logB -notmatch 'MT_SNAPSHOT_DIALOGUE_BARRIER_OK B') { throw 'Missing observed dialogue phase barrier' }
                     if ($logA -notmatch 'MT_MULTIPLAYER_UI_POLICY_OK' -or $logB -notmatch 'MT_MULTIPLAYER_UI_POLICY_OK') { throw 'Missing multiplayer UI policy validation marker' }
                     if ($logA -notmatch 'MT_GAMEPLAY_COMPATIBILITY_OK' -or $logB -notmatch 'MT_GAMEPLAY_COMPATIBILITY_OK') { throw 'Missing gameplay compatibility validation marker' }
                     if ($logA -notmatch 'MT_CLIENT_RUNTIME_POLICY_OK' -or $logB -notmatch 'MT_CLIENT_RUNTIME_POLICY_OK') { throw 'Missing client runtime policy validation' }
