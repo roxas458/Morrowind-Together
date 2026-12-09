@@ -637,11 +637,11 @@ void Launcher::MainDialog::play()
         QMessageBox::warning(this, tr("Launch failed"), tr("Cannot start the packaged game client."));
         return;
     }
-    if (true)
+    qApp->quit();
 #else
     if (mGameInvoker->startProcess(QLatin1String("openmw"), true))
-#endif
         return qApp->quit();
+#endif
 }
 
 void Launcher::MainDialog::help()
