@@ -306,9 +306,18 @@ int main(int argc, char *argv[])
     const bool managed = variables["mt-managed"].as<bool>();
     const std::filesystem::path worldPath(variables["world-save"].as<std::string>());
     if (managed && worldPath.empty()) throw std::runtime_error("Managed server requires persistent world storage");
-    WorldFileLock worldLock(worldPath);
+    std::unique_ptr<WorldFileLock> worldLock;
     std::unique_ptr<ManagedInput> managedInput;
-    if (managed) managedInput = std::make_unique<ManagedInput>();
+    try
+    {
+        worldLock = std::make_unique<WorldFileLock>(worldPath);
+        if (managed) managedInput = std::make_unique<ManagedInput>();
+    }
+    catch (const std::exception& e)
+    {
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_ERROR, "MT_MANAGED_START_REJECTED %s", e.what());
+        return 1;
+    }
     std::string address = mgr.getString("localAddress", "General");
     int port = mgr.getInt("port", "General");
 
