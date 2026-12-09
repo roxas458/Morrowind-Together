@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include "NativeObjectTransform.hpp"
 #include <components/openmw-mp/GroundItemSync.hpp>
 #include <components/openmw-mp/ObjectLifecycle.hpp>
@@ -104,9 +105,15 @@ namespace mwmp
                 else ++it;
             }
 
-            // Scan once, and never adopt unrelated native dynamic objects.
+            // Existing replicas need no conflict scan. Before any new replica is
+            // placed, collect conflicts once for the current batch, as before.
+            const bool needsSpawn = std::any_of(batch.objects.begin(), batch.objects.end(), [&](const auto& value) {
+                return value.contentFile == -1 && supportsGeneratedObject(value.kind)
+                    && !claims.ambiguous(owner, value.reference)
+                    && !mReplicas.contains({owner, value.reference});
+            });
             std::set<std::string> conflictingBases;
-            if (!store->forEach([&](const MWWorld::Ptr& ptr) {
+            if (needsSpawn && !store->forEach([&](const MWWorld::Ptr& ptr) {
                 if (!ptr.getCellRef().hasContentFile() && ptr.getCellRef().getCount() > 0 && !isReplica(ptr))
                     conflictingBases.insert(canonicalCellId(ptr.getCellRef().getRefId().toString()));
                 return true;
