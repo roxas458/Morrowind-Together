@@ -1,10 +1,5 @@
 name: Morrowind Together - 1.0.0-rc1 Community Testing Prerelease
 on:
-  push:
-    branches:
-      - rc1-build-once-20261210
-    paths:
-      - '.github/workflows/mt-windows-server.yml'
   workflow_dispatch:
     inputs:
       publish_prerelease:
@@ -22,7 +17,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   server:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.head_commit.message == 'RC1 one-time validation requested 20261210') }}
     runs-on: windows-2022
     timeout-minutes: 120
     env:
@@ -330,7 +324,7 @@ jobs:
   publish:
     name: Publish explicitly requested RC1 prerelease
     needs: server
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_prerelease && inputs.redistribution_reviewed && needs.server.result == 'success' }}
+    if: ${{ inputs.publish_prerelease && inputs.redistribution_reviewed && needs.server.result == 'success' }}
     runs-on: windows-2022
     permissions:
       contents: write
