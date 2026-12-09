@@ -1,5 +1,6 @@
 #pragma once
 #include <QCoreApplication>
+#include "mtappearance.hpp"
 #include <QProcess>
 #include <QStringList>
 #include <QTimer>
@@ -17,7 +18,7 @@ namespace Launcher::Multiplayer
         QProcess process;
         QByteArray partial;
         QStringList lines;
-        QString stateText = tr("Stopped");
+        QString stateText = mtTr("Stopped");
         QString playerCount = "-";
         QString hostAddress;
         int hostPort = 0;
@@ -41,14 +42,14 @@ namespace Launcher::Multiplayer
                 if (line == "MT_MANAGED_READY" && !stopping)
                 {
                     ready = true;
-                    stateText = tr("Running");
+                    stateText = mtTr("Running");
                 }
                 else if (line.startsWith("MT_MANAGED_PLAYERS "))
                     playerCount = line.mid(19);
                 else if (line == "MT_MANAGED_SAVE_OK")
                     saveOk = true;
                 else if (line == "MT_MANAGED_SAVE_FAILED")
-                    stateText = tr("World save failed");
+                    stateText = mtTr("World save failed");
             }
             if (partial.size() > 8192) { append(QString::fromUtf8(partial.left(2048))); partial.clear(); }
         }
@@ -65,9 +66,9 @@ namespace Launcher::Multiplayer
             ready = stopping = saveOk = false;
             partial.clear();
             playerCount = "-";
-            stateText = tr("Starting");
+            stateText = mtTr("Starting");
             transition.restart();
-            append(tr("--- Starting dedicated server ---"));
+            append(mtTr("--- Starting dedicated server ---"));
             process.start();
         }
     public:
@@ -87,7 +88,7 @@ namespace Launcher::Multiplayer
                 if (error == QProcess::FailedToStart)
                 {
                     ready = stopping = restart = false;
-                    stateText = tr("Failed to start");
+                    stateText = mtTr("Failed to start");
                 }
             });
             connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
@@ -98,8 +99,8 @@ namespace Launcher::Multiplayer
                     const bool again = restart && clean;
                     ready = stopping = restart = false;
                     playerCount = "-";
-                    stateText = clean ? tr("Stopped — world saved") : tr("Exited — clean save not confirmed");
-                    append(tr("Server exited with code %1").arg(code));
+                    stateText = clean ? mtTr("Stopped — world saved") : mtTr("Exited — clean save not confirmed");
+                    append(mtTr("Server exited with code %1").arg(code));
                     if (again) launch();
                 });
         }
@@ -114,8 +115,8 @@ namespace Launcher::Multiplayer
         {
             if (active() && transition.isValid() && transition.elapsed() > 15000)
             {
-                if (stopping) return tr("Waiting for save and shutdown; process not forcibly terminated");
-                if (!ready) return tr("Still starting — check logs");
+                if (stopping) return mtTr("Waiting for save and shutdown; process not forcibly terminated");
+                if (!ready) return mtTr("Still starting — check logs");
             }
             return stateText;
         }
@@ -139,7 +140,7 @@ namespace Launcher::Multiplayer
             restart = again;
             stopping = true;
             ready = false;
-            stateText = again ? tr("Saving before restart") : tr("Saving before shutdown");
+            stateText = again ? mtTr("Saving before restart") : mtTr("Saving before shutdown");
             transition.restart();
             sendStop();
         }
