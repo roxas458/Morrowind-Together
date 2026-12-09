@@ -1053,7 +1053,8 @@ void OMW::Engine::go()
         mMtSession = std::make_unique<mwmp::ClientSession>();
         const int result = mMtSession->connect(mMtPort, manifest, mMtName);
         if (result != 0)
-            throw std::runtime_error("Morrowind Together connection failed: " + std::to_string(result));
+            throw std::runtime_error("Morrowind Together connection failed (" + std::to_string(result) + "): "
+                + std::string(mwmp::connectionErrorText(result)));
         mMtRemoteView = std::make_unique<mwmp::RemotePlayerView>(*mWorld->getRenderingManager()->getLightRoot(), *mResourceSystem);
         mWindowManager->setInteractiveConsoleHandler([this](std::string_view command) {
             return mMtSession && mwmp::handleInteractionCommand(command, *mMtSession, *mWindowManager);
@@ -1155,6 +1156,8 @@ void OMW::Engine::go()
     bool mtPublishedLocation = false;
     bool mtWasConnected = mMtSession && mMtSession->isConnected();
     auto mtSessionGeneration = mMtSession ? mMtSession->sessionGeneration() : 0;
+    auto mtLastUiState = mwmp::SessionUiState::Offline;
+    std::uint64_t mtLastUiGeneration = 0;
     mwmp::PlayerCell mtLastPublishedCell;
     bool mtFixtureExterior = false;
     bool mtSawInteriorHide = false, mtSawInteriorReturn = false, mtSawExterior = false,
@@ -1230,6 +1233,22 @@ void OMW::Engine::go()
         if (mMtSession && mMtRemoteView)
         {
             mwmp::showInteractionEvents(*mMtSession, *mWindowManager);
+            const auto uiState = mMtSession->uiState();
+            const auto uiGeneration = mMtSession->sessionGeneration();
+            if (uiState != mtLastUiState || uiGeneration != mtLastUiGeneration)
+            {
+                mtLastUiState = uiState;
+                mtLastUiGeneration = uiGeneration;
+                const auto message = "Morrowind Together: " + std::string(mwmp::sessionUiText(uiState));
+                Log(Debug::Info) << "MT_UI_STATE " << mwmp::sessionUiText(uiState);
+                if (!mMtRemoteValidation)
+                {
+                    mWindowManager->printToConsole("[MT] " + message + "\n", MWBase::WindowManager::sConsoleColor_Info);
+                    // Fixed local messages only, never remote strings or MyGUI tags.
+                    if (uiState == mwmp::SessionUiState::Ready || uiState == mwmp::SessionUiState::Offline)
+                        mWindowManager->messageBox(message, MWGui::ShowInDialogueMode_Never);
+                }
+            }
             const auto now = std::chrono::steady_clock::now();
             const auto elapsed = std::chrono::duration<float>(now - mtPreviousFrame).count();
             mtPreviousFrame = now;
