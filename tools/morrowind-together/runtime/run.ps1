@@ -71,6 +71,7 @@ try {
                     }
                     $logA = Get-Content player-a.log -Raw
                     $logB = Get-Content player-b.log -Raw
+                    if ($logA -notmatch 'MT_CLIENT_RUNTIME_POLICY_OK' -or $logB -notmatch 'MT_CLIENT_RUNTIME_POLICY_OK') { throw 'Missing client runtime policy validation' }
                     if ($logA -notmatch 'MT_INTERPOLATION_POLICY_OK' -or $logB -notmatch 'MT_INTERPOLATION_POLICY_OK') { throw 'Missing interpolation policy validation' }
                     if ($logA -notmatch 'MT_PLAYER_TRAFFIC_POLICY_OK' -or $logB -notmatch 'MT_PLAYER_TRAFFIC_POLICY_OK') { throw 'Missing snapshot traffic policy validation' }
                     if ($logA -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK A' -or $logA -notmatch 'MT_PLAYER_REMOTE_LEAVE_OK A' -or $logB -notmatch 'MT_PLAYER_REMOTE_UPDATE_OK B') { throw 'Missing player sync marker' }
