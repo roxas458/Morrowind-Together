@@ -22,6 +22,7 @@ namespace mwmp
             print("Morrowind Together | " + std::string(sessionUiText(session.uiState())));
             print("Players: " + std::to_string(session.roster().size())
                 + " | session: " + std::to_string(session.sessionGeneration()));
+            if (session.serverPort()) print("Server: " + session.serverAddress() + ":" + std::to_string(session.serverPort()));
             if (session.uiState() == SessionUiState::Ready)
                 print(session.worldWasRecovered() ? "Persistent world restored by server." : "No persistent world restored.");
             print("Commands: /mt players | /mt say <message> | /mt help");
