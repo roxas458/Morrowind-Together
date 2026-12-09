@@ -5,6 +5,7 @@
 #include <components/openmw-mp/PlayerCell.hpp>
 #include <set>
 #include <functional>
+#include <utility>
 #include <osg/ref_ptr>
 
 #include <components/debug/debuglog.hpp>
