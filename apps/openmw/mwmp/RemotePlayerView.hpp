@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/PlayerSnapshot.hpp>
+#include <components/openmw-mp/NetworkInterpolation.hpp>
 #include "../mwrender/vismask.hpp"
 #include "RemotePlayerAppearance.hpp"
 
@@ -53,7 +54,6 @@ namespace mwmp
                 else ++it;
             }
             if (visibility.local.kind == CellKind::Unavailable) return changes;
-            const double alpha = 1.0 - std::exp(-12.0 * std::clamp(static_cast<double>(dt), 0.0, 0.2));
             for (const auto& [id, state] : states)
             {
                 if (!visibility.visible(state.cell)) continue;
@@ -66,7 +66,8 @@ namespace mwmp
                     node->setPosition(target);
                     node->setAttitude(rotation);
                     mRoot->addChild(node);
-                    auto [inserted, ok] = mPlayers.emplace(id, Entry{node, state.sequence, state.cell, {}, {}});
+                    auto [inserted, ok] = mPlayers.emplace(id, Entry{node, state.sequence, state.cell, {}, {}, {}});
+                    inserted->second.interpolation.reset(state);
                     if (applyAppearance(inserted->second, state.appearance)) ++changes.nativeAppearance;
                     ++changes.spawned;
                     continue;
@@ -93,15 +94,10 @@ namespace mwmp
                 }
                 if (entry.native && entry.native->updateMotion(state.motion, dt)) ++changes.animated;
                 const auto before = entry.node->getPosition();
-                const auto delta = target - before;
-                if (delta.length2() > 1024.0 * 1024.0)
-                    entry.node->setPosition(target); // snap across teleport-sized corrections
-                else
-                    entry.node->setPosition(before + delta * alpha);
-                osg::Quat attitude;
-                attitude.slerp(alpha, entry.node->getAttitude(), rotation);
-                entry.node->setAttitude(attitude);
-                if (state.sequence != entry.sequence && (entry.node->getPosition() - before).length2() > 0.0001)
+                const auto& pose = entry.interpolation.update(state, dt);
+                entry.node->setPosition(osg::Vec3d(pose.position[0], pose.position[1], pose.position[2]));
+                entry.node->setAttitude(osg::Quat(pose.rotation[2], osg::Vec3d(0, 0, -1)));
+                if ((entry.node->getPosition() - before).length2() > 0.0001)
                     ++changes.moved;
                 entry.sequence = state.sequence;
                 entry.cell = state.cell;
@@ -120,6 +116,7 @@ namespace mwmp
             PlayerCell cell;
             PlayerAppearance appearance;
             std::unique_ptr<RemotePlayerAppearance> native;
+            PlayerPoseInterpolator interpolation;
         };
         osg::ref_ptr<osg::Group> mScene;
         osg::ref_ptr<osg::Group> mRoot;
