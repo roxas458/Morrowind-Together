@@ -17,6 +17,7 @@
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
 #include <components/openmw-mp/MultiplayerUi.hpp>
+#include <components/openmw-mp/ServerAddress.hpp>
 #include <map>
 #include <components/openmw-mp/NpcBinding.hpp>
 #include <components/openmw-mp/ObjectBinding.hpp>
@@ -35,7 +36,10 @@ namespace mwmp
         ~ClientSession();
         ClientSession(const ClientSession&) = delete;
         ClientSession& operator=(const ClientSession&) = delete;
-        int connect(unsigned short port, const ClientManifest& manifest, const std::string& name);
+        int connect(unsigned short port, const ClientManifest& manifest, const std::string& name,
+            const std::string& address = "127.0.0.1");
+        const std::string& serverAddress() const { return mLastAddress; }
+        unsigned short serverPort() const { return mLastPort; }
         bool poll();
         bool isConnected() const;
         SessionUiState uiState() const;
@@ -115,11 +119,13 @@ namespace mwmp
         const std::map<RemotePlayerId, PlayerSnapshot>& remoteSnapshots() const;
         void disconnect();
     private:
-        int connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name);
+        int connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name,
+            const std::string& address);
         std::uint64_t mSessionGeneration = 0;
         unsigned short mLastPort = 0;
         ClientManifest mLastManifest;
         std::string mLastName;
+        std::string mLastAddress;
         struct Impl;
         std::unique_ptr<Impl> mImpl;
     };
