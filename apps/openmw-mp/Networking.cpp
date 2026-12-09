@@ -1364,9 +1364,10 @@ int Networking::mainLoop(bool headless)
                 }
             }
         }
+        const bool budgetStopped = !drained && running && !killLoop && !budget.canReceive(RuntimeClock::now());
         TimerAPI::Tick();
         const auto workEnd = RuntimeClock::now();
-        runtimeWindow.recordTick(budget.processed(), !drained && !budget.canReceive(workEnd), workEnd - questNow);
+        runtimeWindow.recordTick(budget.processed(), budgetStopped, workEnd - questNow);
         if (workEnd >= nextRuntimeReport)
         {
             reportRuntime();
