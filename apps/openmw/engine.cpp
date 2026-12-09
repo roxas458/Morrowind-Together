@@ -1242,10 +1242,15 @@ void OMW::Engine::go()
                     visibility = mwmp::captureVisibility(player, mWorld->getWorldScene());
                     position = {pos.pos[0], pos.pos[1], pos.pos[2]};
                     rotation = {pos.rot[0], pos.rot[1], pos.rot[2]};
-                    const auto* animation = mWorld->getAnimation(player);
-                    appearance = mwmp::captureAppearance(player, animation);
-                    motion = mwmp::captureMotion(animation);
                     haveLocal = visibility.local.kind != mwmp::CellKind::Unavailable;
+                    // Capture equipment and animation only when a player snapshot is due.
+                    if (haveLocal && mMtSession->isConnected()
+                        && (now >= mtNextSnapshot || visibility.local != mtLastPublishedCell))
+                    {
+                        const auto* animation = mWorld->getAnimation(player);
+                        appearance = mwmp::captureAppearance(player, animation);
+                        motion = mwmp::captureMotion(animation);
+                    }
                 }
             }
             const auto& cell = visibility.local;
@@ -1253,7 +1258,7 @@ void OMW::Engine::go()
             {
                 if (!haveLocal || !mMtSession->isConnected())
                     mtGroundItems.clear(*mWorld);
-                else
+                else if (mtGroundItems.count() != 0)
                 {
                     const auto loaded = mwmp::activeNpcCells(mWorld->getPlayerPtr(), mWorld->getWorldScene());
                     mtGroundItems.prune(*mWorld, [&](mwmp::RemotePlayerId owner, const mwmp::PlayerCell& replicaCell) {
