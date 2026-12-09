@@ -1,8 +1,8 @@
-name: Morrowind Together - 0.9.8 Release Package Validation
+name: Morrowind Together - 0.9.8.1 LAN Package Validation
 on:
   workflow_dispatch:
   push:
-    branches: [release-preparation-0.9.8]
+    branches: [remote-connection-0.9.8.1]
 permissions:
   contents: read
 concurrency:
@@ -156,7 +156,14 @@ jobs:
         if ($LASTEXITCODE -eq 0) { throw 'Existing profile was not protected' }
         if ((Get-FileHash "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json").Hash -ne $before) { throw 'Existing manifest changed' }
         Remove-Item "$env:MT_PACKAGE_TEST_DIR/ci-profile" -Recurse -Force
+        python "$env:MT_PACKAGE_TEST_DIR/prepare_local.py" $fixture --profile ci-lan-profile --bind-address 26.1.2.3
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        if ((Get-Content "$env:MT_PACKAGE_TEST_DIR/ci-lan-profile/server.cfg" -Raw) -notmatch 'localAddress = 26\.1\.2\.3') { throw 'LAN profile bind address mismatch' }
+        python "$env:MT_PACKAGE_TEST_DIR/prepare_local.py" $fixture --profile ci-invalid-profile --bind-address 0.0.0.0
+        if ($LASTEXITCODE -eq 0 -or (Test-Path "$env:MT_PACKAGE_TEST_DIR/ci-invalid-profile")) { throw 'Unsafe bind address was accepted' }
+        Remove-Item "$env:MT_PACKAGE_TEST_DIR/ci-lan-profile" -Recurse -Force
         Write-Host 'MT_RELEASE_PROFILE_OK'
+        Write-Host 'MT_LAN_PROFILE_OK'
         exit 0
 
     - name: Fetch pinned upstream OpenMW example suite
@@ -210,10 +217,10 @@ jobs:
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-0.9.8-Windows-x64
+        name: Morrowind-Together-0.9.8.1-Windows-x64
         path: |
-          release-output/Morrowind-Together-0.9.8-Windows-x64.zip
-          release-output/Morrowind-Together-0.9.8-Windows-x64.zip.sha256
+          release-output/Morrowind-Together-0.9.8.1-Windows-x64.zip
+          release-output/Morrowind-Together-0.9.8.1-Windows-x64.zip.sha256
         if-no-files-found: error
 
     - name: Upload compilation diagnostics
