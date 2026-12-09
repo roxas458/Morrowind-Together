@@ -6,6 +6,13 @@
 #include "managedserver.hpp"
 #include "modmanager.hpp"
 #include "serverprofiles.hpp"
+#include "mtappearance.hpp"
+#include <QTabWidget>
+#include <QScrollArea>
+#include <QListWidget>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QScreen>
 #include <QPlainTextEdit>
 #include <QFileDialog>
 #include <QSaveFile>
@@ -171,21 +178,90 @@ namespace Launcher::Multiplayer
     {
         const QDir root(QCoreApplication::applicationDirPath());
         QSettings prefs(root.absoluteFilePath("mt-launcher.ini"), QSettings::IniFormat);
+        activeLanguage()=configuredLanguage();
         QDialog dialog(parent);
-        dialog.setWindowTitle(QObject::tr("Morrowind Together - Multiplayer"));
-        dialog.resize(700, 740);
+        dialog.setWindowTitle(mtTr("Morrowind Together - Multiplayer"));
+        applyMorrowindStyle(dialog);
+        const auto available=dialog.screen()->availableGeometry().size();
+        dialog.resize(qMin(960,available.width()-60),qMin(690,available.height()-70));
         auto& controller = managedServer();
         QVBoxLayout layout(&dialog);
-        QLabel intro(QObject::tr("Use the selected OpenMW content profile. Connect only to a trusted private LAN or VPN."));
+        layout.setContentsMargins(18,16,18,14);
+        layout.setSpacing(10);
+        QHBoxLayout heading;
+        QVBoxLayout brand;
+        QLabel eyebrow(QStringLiteral("OPENMW  /  TES3MP   •   0.9.9.6"));
+        eyebrow.setObjectName("mtEyebrow");
+        QLabel title(QStringLiteral("Morrowind Together"));
+        title.setObjectName("mtTitle");
+        brand.addWidget(&eyebrow); brand.addWidget(&title);
+        heading.addLayout(&brand,1);
+        QVBoxLayout languageBox;
+        QLabel languageLabel(mtTr("Language"));
+        QComboBox language;
+        language.addItem(QStringLiteral("English"),"en");
+        language.addItem(QString::fromUtf8("Русский"),"ru");
+        language.setCurrentIndex(activeLanguage()=="ru"?1:0);
+        languageBox.addWidget(&languageLabel); languageBox.addWidget(&language);
+        heading.addLayout(&languageBox);
+        layout.addLayout(&heading);
+        QLabel intro(mtTr("Use the selected OpenMW content profile. Connect only to a trusted private LAN or VPN."));
         intro.setWordWrap(true);
         layout.addWidget(&intro);
-        QLabel profileLabel(QObject::tr("Current OpenMW content profile: %1").arg(profileName));
+        QLabel profileLabel(mtTr("Current OpenMW content profile: %1").arg(profileName));
         profileLabel.setWordWrap(true);
+        profileLabel.setObjectName("mtMuted");
         layout.addWidget(&profileLabel);
+        QTabWidget tabs;
+        layout.addWidget(&tabs,1);
+        // Scrollable pages keep all operations reachable on smaller screens.
+        auto addPage=[&](const QString& name) {
+            auto* area=new QScrollArea(&tabs);
+            auto* page=new QWidget;
+            auto* pageLayout=new QVBoxLayout(page);
+            pageLayout->setContentsMargins(14,12,14,12);
+            pageLayout->setSpacing(10);
+            area->setWidget(page);
+            area->setWidgetResizable(true);
+            tabs.addTab(area,name);
+            return pageLayout;
+        };
+        auto* joinPage=addPage(mtTr("Join"));
+        auto* hostPage=addPage(mtTr("Host"));
+        auto* modsPage=addPage(mtTr("Mods"));
+        auto* savesPage=addPage(mtTr("Saves"));
+        auto* logsPage=addPage(mtTr("Logs"));
+        auto* networkPage=addPage(mtTr("Network"));
+        auto pageHint=[&](QVBoxLayout* page,const QString& text) {
+            auto* label=new QLabel(text);
+            label->setWordWrap(true); label->setObjectName("mtMuted"); page->addWidget(label);
+        };
+        pageHint(joinPage,mtTr("Choose a server or enter your friend's IPv4. Both players need the same build and content."));
+        pageHint(hostPage,mtTr("Select a named world or create a new one. The local OpenMW content profile is used for hosting."));
+        pageHint(modsPage,mtTr("Manage active mods and compare required files before joining."));
+        pageHint(savesPage,mtTr("Stop the server before creating or restoring a backup."));
+        pageHint(savesPage,mtTr("World backups do not include client character saves."));
+        pageHint(networkPage,mtTr("Private discovery settings"));
         QHBoxLayout modButtons;
-        QPushButton modManager(QObject::tr("Multiplayer Mod Manager")), editMods(QObject::tr("Edit mods / profiles in Data Files"));
+        QPushButton modManager(mtTr("Multiplayer Mod Manager")), editMods(mtTr("Edit mods / profiles in Data Files"));
         modButtons.addWidget(&modManager); modButtons.addWidget(&editMods);
-        layout.addLayout(&modButtons);
+        modsPage->addLayout(&modButtons);
+        QTableWidget localFiles(0,2);
+        localFiles.setHorizontalHeaderLabels({mtTr("Local order"),mtTr("Content file")});
+        localFiles.setEditTriggers(QAbstractItemView::NoEditTriggers);
+        localFiles.setAlternatingRowColors(true);
+        localFiles.horizontalHeader()->setStretchLastSection(true);
+        int fileOrder=0;
+        for (const auto& path:paths)
+        {
+            const auto filename=QFileInfo(path).fileName();
+            if (filename=="builtin.omwscripts") continue;
+            localFiles.insertRow(fileOrder);
+            localFiles.setItem(fileOrder,0,new QTableWidgetItem(QString::number(fileOrder+1)));
+            localFiles.setItem(fileOrder,1,new QTableWidgetItem(filename));
+            ++fileOrder;
+        }
+        modsPage->addWidget(&localFiles,1);
         QObject::connect(&editMods,&QPushButton::clicked,&dialog,[&] { dialog.done(2); });
         QFormLayout form;
         QLineEdit name(prefs.value("name", "Player").toString());
@@ -193,20 +269,26 @@ namespace Launcher::Multiplayer
         QSpinBox port;
         port.setRange(1, 65535);
         port.setValue(prefs.value("port", 25565).toInt());
-        form.addRow(QObject::tr("Player name"), &name);
-        form.addRow(QObject::tr("Server IPv4"), &address);
-        form.addRow(QObject::tr("UDP port"), &port);
+        form.addRow(mtTr("Player name"), &name);
+        form.addRow(mtTr("Server IPv4"), &address);
+        form.addRow(mtTr("UDP port"), &port);
         QLineEdit registry(prefs.value("registryAddress", "").toString());
-        registry.setPlaceholderText(QObject::tr("Optional private registry IPv4"));
+        registry.setPlaceholderText(mtTr("Optional private registry IPv4"));
         QSpinBox registryPort;
         registryPort.setRange(1,65535);
         registryPort.setValue(prefs.value("registryPort",25561).toInt());
-        form.addRow(QObject::tr("Registry IPv4"), &registry);
-        form.addRow(QObject::tr("Registry port"), &registryPort);
-        layout.addLayout(&form);
-        QGroupBox hostGroup(QObject::tr("Host a private server"));
+        QFormLayout networkForm;
+        networkForm.addRow(mtTr("Registry IPv4"), &registry);
+        networkForm.addRow(mtTr("Registry port"), &registryPort);
+        networkPage->addLayout(&networkForm);
+        networkPage->addStretch();
+        joinPage->addLayout(&form);
+        QPushButton localhost(mtTr("Use this PC"));
+        QObject::connect(&localhost,&QPushButton::clicked,&dialog,[&] { address.setText("127.0.0.1"); });
+        joinPage->addWidget(&localhost);
+        QGroupBox hostGroup(mtTr("Host a private server"));
         QFormLayout hostForm(&hostGroup);
-        QCheckBox discovery(QObject::tr("Advertise this host on the trusted private network"));
+        QCheckBox discovery(mtTr("Advertise this host on the trusted private network"));
         discovery.setChecked(prefs.value("discovery",true).toBool());
         QLineEdit hostAddress(prefs.value("hostAddress", "127.0.0.1").toString());
         QSpinBox hostPort; hostPort.setRange(1,65535);
@@ -216,62 +298,89 @@ namespace Launcher::Multiplayer
         QSpinBox capacity; capacity.setRange(1,64);
         capacity.setValue(prefs.value("capacity",4).toInt());
         QComboBox worlds;
-        worlds.addItem(QObject::tr("Legacy / automatic world"),QString());
-        QPushButton newWorld(QObject::tr("New world")), saveWorld(QObject::tr("Save profile settings"));
-        QPushButton backupWorld(QObject::tr("Back up world")), restoreWorld(QObject::tr("Restore backup"));
+        worlds.addItem(mtTr("Legacy / automatic world"),QString());
+        QPushButton newWorld(mtTr("New world")), saveWorld(mtTr("Save profile settings"));
+        QPushButton backupWorld(mtTr("Back up world")), restoreWorld(mtTr("Restore backup"));
         QHBoxLayout worldActions;
         worldActions.addWidget(&newWorld); worldActions.addWidget(&saveWorld);
         QHBoxLayout snapshotActions;
         snapshotActions.addWidget(&backupWorld); snapshotActions.addWidget(&restoreWorld);
         QLabel worldInfo;
         worldInfo.setWordWrap(true);
-        hostForm.addRow(QObject::tr("Server profile"),&worlds);
+        hostForm.addRow(mtTr("Server profile"),&worlds);
         hostForm.addRow(&worldActions);
-        hostForm.addRow(&snapshotActions);
         hostForm.addRow(&worldInfo);
-        hostForm.addRow(QObject::tr("Server name"), &hostname);
-        hostForm.addRow(QObject::tr("Host adapter IPv4"), &hostAddress);
-        hostForm.addRow(QObject::tr("Host UDP port"), &hostPort);
-        hostForm.addRow(QObject::tr("Maximum players"), &capacity);
+        QLabel selectedSaveWorld;
+        selectedSaveWorld.setWordWrap(true);
+        savesPage->addWidget(&selectedSaveWorld);
+        QListWidget backupList;
+        savesPage->addWidget(&backupList,1);
+        QPushButton refreshBackups(mtTr("Refresh backups"));
+        savesPage->addWidget(&refreshBackups);
+        savesPage->addLayout(&snapshotActions);
+        pageHint(savesPage,mtTr("Select or create a world on the Host tab."));
+        hostForm.addRow(mtTr("Server name"), &hostname);
+        hostForm.addRow(mtTr("Host adapter IPv4"), &hostAddress);
+        hostForm.addRow(mtTr("Host UDP port"), &hostPort);
+        hostForm.addRow(mtTr("Maximum players"), &capacity);
         hostForm.addRow(&discovery);
-        layout.addWidget(&hostGroup);
-        QLabel status(QObject::tr("Start a server on the host PC, then join using its address."));
+        hostPage->addWidget(&hostGroup);
+        QLabel status(mtTr("Start by choosing Join or Host."));
         status.setWordWrap(true);
+        status.setObjectName("mtStatus");
         layout.addWidget(&status);
-        QPushButton host(QObject::tr("Create / Start Server"));
-        QPushButton join(QObject::tr("Join Game / Direct Connect"));
-        QPushButton browser(QObject::tr("Browse Servers"));
-        QPushButton close(QObject::tr("Close"));
-        QPushButton stop(QObject::tr("Stop & Save")), restart(QObject::tr("Restart")), own(QObject::tr("Join My Server"));
+        QObject::connect(&language,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[&](int) {
+            prefs.setValue("uiLanguage",language.currentData()); prefs.sync();
+            status.setText(mtTr("Language saved. Reopen Multiplayer to apply; restart the launcher to update its toolbar."));
+        });
+        QPushButton host(mtTr("Create / Start Server"));
+        QPushButton join(mtTr("Join Game / Direct Connect"));
+        QPushButton browser(mtTr("Browse Servers"));
+        QPushButton close(mtTr("Close"));
+        QPushButton stop(mtTr("Stop & Save")), restart(mtTr("Restart")), own(mtTr("Join My Server"));
         QHBoxLayout serverButtons;
         serverButtons.addWidget(&host);
         serverButtons.addWidget(&stop);
         serverButtons.addWidget(&restart);
         serverButtons.addWidget(&own);
-        layout.addLayout(&serverButtons);
+        host.setObjectName("mtPrimary"); join.setObjectName("mtPrimary");
+        hostPage->addLayout(&serverButtons);
+        QPushButton copyHost(mtTr("Copy connection address"));
+        hostPage->addWidget(&copyHost);
+        QObject::connect(&copyHost,&QPushButton::clicked,&dialog,[&] {
+            const auto ip=controller.active()?controller.address():hostAddress.text();
+            const auto p=controller.active()?controller.port():hostPort.value();
+            QGuiApplication::clipboard()->setText(ip+":"+QString::number(p));
+            status.setText(mtTr("Address copied."));
+        });
+        hostPage->addStretch();
         QLabel serverState;
         serverState.setWordWrap(true);
+        serverState.setObjectName("mtStatus");
         layout.addWidget(&serverState);
         QPlainTextEdit logs;
         logs.setReadOnly(true);
-        logs.setPlaceholderText(QObject::tr("Server log will appear here"));
+        logs.setPlaceholderText(mtTr("Server log will appear here"));
         logs.setMinimumHeight(140);
-        layout.addWidget(&logs,1);
-        QPushButton exportLog(QObject::tr("Export server log"));
-        layout.addWidget(&exportLog);
+        logsPage->addWidget(&logs,1);
+        QPushButton exportLog(mtTr("Export server log"));
+        logsPage->addWidget(&exportLog);
         QObject::connect(&exportLog,&QPushButton::clicked,&dialog,[&] {
-            const auto path = QFileDialog::getSaveFileName(&dialog,QObject::tr("Export recent server log"),
-                root.absoluteFilePath("mt-server-log.txt"),QObject::tr("Text files (*.txt)"));
+            const auto path = QFileDialog::getSaveFileName(&dialog,mtTr("Export recent server log"),
+                root.absoluteFilePath("mt-server-log.txt"),mtTr("Text files (*.txt)"));
             if (path.isEmpty()) return;
             QSaveFile file(path);
             const auto output = controller.log().toUtf8();
             if (!file.open(QIODevice::WriteOnly) || file.write(output) != output.size() || !file.commit())
-                status.setText(QObject::tr("Could not export server log."));
-            else status.setText(QObject::tr("Recent server log exported."));
+                status.setText(mtTr("Could not export server log."));
+            else status.setText(mtTr("Recent server log exported."));
         });
-        layout.addWidget(&browser);
-        layout.addWidget(&join);
-        layout.addWidget(&close);
+        joinPage->addWidget(&browser);
+        joinPage->addWidget(&join);
+        joinPage->addStretch();
+        QHBoxLayout footer;
+        footer.addStretch(); footer.addWidget(&close);
+        layout.addLayout(&footer);
         auto readSelection = [&] {
             const auto id=worlds.currentData().toString();
             if (id.isEmpty())
@@ -283,7 +392,7 @@ namespace Launcher::Multiplayer
                 registry.setText(prefs.value("registryAddress","").toString());
                 registryPort.setValue(prefs.value("registryPort",25561).toInt());
                 discovery.setChecked(prefs.value("discovery",true).toBool());
-                worldInfo.setText(QObject::tr("Legacy: world selected by content, address and port."));
+                worldInfo.setText(mtTr("Legacy: world selected by content, address and port."));
             }
             else
             {
@@ -294,7 +403,7 @@ namespace Launcher::Multiplayer
                     hostPort.setValue(p.port); capacity.setValue(p.capacity);
                     registry.setText(p.registry); registryPort.setValue(p.registryPort);
                     discovery.setChecked(p.discovery);
-                    worldInfo.setText(QObject::tr("World: %1 | Bound OpenMW content profile: %2").arg(p.label,p.contentProfile));
+                    worldInfo.setText(mtTr("World: %1 | Bound OpenMW content profile: %2").arg(p.label,p.contentProfile));
                 }
                 catch(const std::exception& e) { worldInfo.setText(QString::fromUtf8(e.what())); }
             }
@@ -304,7 +413,7 @@ namespace Launcher::Multiplayer
         auto refreshWorlds=[&](const QString& id) {
             worlds.blockSignals(true);
             worlds.clear();
-            worlds.addItem(QObject::tr("Legacy / automatic world"),QString());
+            worlds.addItem(mtTr("Legacy / automatic world"),QString());
             for (const auto& p:listServerProfiles(root)) worlds.addItem(p.label+" ["+p.id.left(8)+"]",p.id);
             worlds.setCurrentIndex(qMax(0,worlds.findData(id)));
             worlds.blockSignals(false);
@@ -324,8 +433,8 @@ namespace Launcher::Multiplayer
         QObject::connect(&newWorld,&QPushButton::clicked,&dialog,[&] {
             if (controller.active()) return;
             bool ok=false;
-            const auto label=QInputDialog::getText(&dialog,QObject::tr("Create independent world"),
-                QObject::tr("Profile name"),QLineEdit::Normal,{},&ok).trimmed();
+            const auto label=QInputDialog::getText(&dialog,mtTr("Create independent world"),
+                mtTr("Profile name"),QLineEdit::Normal,{},&ok).trimmed();
             if (!ok || label.isEmpty()) return;
             try
             {
@@ -337,7 +446,7 @@ namespace Launcher::Multiplayer
                 prepareProfile(root,paths,p.address,p.port,id);
                 writeServerProfile(root,p);
                 refreshWorlds(id);
-                status.setText(QObject::tr("Independent world created. Start Server to initialize its save."));
+                status.setText(mtTr("Independent world created. Start Server to initialize its save."));
             }
             catch(const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
@@ -349,8 +458,8 @@ namespace Launcher::Multiplayer
             if (rename)
             {
                 bool ok=false;
-                label=QInputDialog::getText(&dialog,QObject::tr("Save server profile"),
-                    QObject::tr("Profile name"),QLineEdit::Normal,label,&ok).trimmed();
+                label=QInputDialog::getText(&dialog,mtTr("Save server profile"),
+                    mtTr("Profile name"),QLineEdit::Normal,label,&ok).trimmed();
                 if (!ok) return false;
             }
             writeServerProfile(root,captureSettings(id,label,old.contentId,old.contentProfile));
@@ -359,7 +468,7 @@ namespace Launcher::Multiplayer
         };
         QObject::connect(&saveWorld,&QPushButton::clicked,&dialog,[&] {
             if (controller.active()) return;
-            try { if (saveSettingsForWorld(true)) status.setText(QObject::tr("Profile settings saved.")); }
+            try { if (saveSettingsForWorld(true)) status.setText(mtTr("Profile settings saved.")); }
             catch(const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
         auto selectedWorld=[&]() -> Profile {
@@ -373,6 +482,27 @@ namespace Launcher::Multiplayer
                 throw std::runtime_error("Stored profile manifest does not match its identity");
             return {dir,namedWorldIdentity(id,p.contentId),p.contentId};
         };
+        auto refreshSaveList=[&] {
+            backupList.clear();
+            selectedSaveWorld.setText(mtTr("Selected world: %1").arg(worlds.currentText()));
+            if (controller.active()) { backupList.addItem(mtTr("Stop the server before creating or restoring a backup.")); return; }
+            try
+            {
+                const auto p=selectedWorld();
+                for (const auto& id:snapshotIds(p.directory))
+                {
+                    const auto stamp=QFileInfo(p.directory+"/backups/"+id+"/snapshot.mtw").lastModified().toLocalTime().toString(Qt::ISODate);
+                    auto* item=new QListWidgetItem(stamp+"  |  "+id.left(8),&backupList);
+                    item->setData(Qt::UserRole,id);
+                }
+                if (!backupList.count()) backupList.addItem(mtTr("No verified snapshot files found."));
+            }
+            catch(const std::exception& e) { backupList.addItem(QString::fromUtf8(e.what())); }
+        };
+        QObject::connect(&refreshBackups,&QPushButton::clicked,&dialog,refreshSaveList);
+        QObject::connect(&tabs,&QTabWidget::currentChanged,&dialog,[&](int index) {
+            if (index==3) refreshSaveList();
+        });
         QObject::connect(&backupWorld,&QPushButton::clicked,&dialog,[&] {
             if (controller.active()) return;
             try
@@ -380,9 +510,10 @@ namespace Launcher::Multiplayer
                 const auto p=selectedWorld();
                 const auto id=newWorldId();
                 runSnapshotOperation(&dialog,root,{"--mt-world-backup",p.directory+"/world.mtw",p.identity,id});
-                status.setText(QObject::tr("Verified backup created: %1").arg(id));
+                status.setText(mtTr("Verified backup created: %1").arg(id));
+                refreshSaveList();
             }
-            catch(const std::exception& e) { QMessageBox::warning(&dialog,QObject::tr("Backup failed"),QString::fromUtf8(e.what())); }
+            catch(const std::exception& e) { QMessageBox::warning(&dialog,mtTr("Backup failed"),QString::fromUtf8(e.what())); }
         });
         QObject::connect(&restoreWorld,&QPushButton::clicked,&dialog,[&] {
             if (controller.active()) return;
@@ -390,28 +521,29 @@ namespace Launcher::Multiplayer
             {
                 const auto p=selectedWorld();
                 const auto ids=snapshotIds(p.directory);
-                if (ids.isEmpty()) { status.setText(QObject::tr("No backups for this world.")); return; }
+                if (ids.isEmpty()) { status.setText(mtTr("No backups for this world.")); return; }
                 QStringList labels;
                 for (const auto& id:ids) labels << QFileInfo(p.directory+"/backups/"+id+"/snapshot.mtw").lastModified()
                     .toLocalTime().toString(Qt::ISODate)+" | "+id;
                 bool ok=false;
-                const auto item=QInputDialog::getItem(&dialog,QObject::tr("Restore this world"),
-                    QObject::tr("Select a backup"),labels,0,false,&ok);
+                const auto item=QInputDialog::getItem(&dialog,mtTr("Restore this world"),
+                    mtTr("Select a backup"),labels,qMax(0,ids.indexOf(backupList.currentItem()?backupList.currentItem()->data(Qt::UserRole).toString():QString())),false,&ok);
                 if (!ok || !labels.contains(item)) return;
-                if (QMessageBox::question(&dialog,QObject::tr("Confirm restore"),
-                    QObject::tr("Replace the selected world's current state with this backup? Existing generations will be archived first."))
+                if (QMessageBox::question(&dialog,mtTr("Confirm restore"),
+                    mtTr("Replace the selected world's current state with this backup? Existing generations will be archived first."))
                     !=QMessageBox::Yes) return;
                 const auto safety=newWorldId();
                 runSnapshotOperation(&dialog,root,{"--mt-world-restore",p.directory+"/world.mtw",p.identity,
                     ids[labels.indexOf(item)],safety});
-                status.setText(QObject::tr("World restored. Pre-restore archive: %1").arg(safety));
+                status.setText(mtTr("World restored. Pre-restore archive: %1").arg(safety));
+                refreshSaveList();
             }
-            catch(const std::exception& e) { QMessageBox::warning(&dialog,QObject::tr("Restore failed"),QString::fromUtf8(e.what())); }
+            catch(const std::exception& e) { QMessageBox::warning(&dialog,mtTr("Restore failed"),QString::fromUtf8(e.what())); }
         });
         auto validate = [&] {
             if (!mwmp::validServerAddress(address.text().toStdString()) || !validName(name.text()))
             {
-                status.setText(QObject::tr("Enter a numeric IPv4 address and a valid ASCII player name (1-32 bytes)."));
+                status.setText(mtTr("Enter a numeric IPv4 address and a valid ASCII player name (1-32 bytes)."));
                 return false;
             }
             prefs.setValue("name", name.text());
@@ -428,7 +560,7 @@ namespace Launcher::Multiplayer
         };
         auto validateRegistry = [&] {
             if (!registry.text().isEmpty() && !mwmp::validServerAddress(registry.text().toStdString()))
-            { status.setText(QObject::tr("Invalid private registry IPv4.")); return false; }
+            { status.setText(mtTr("Invalid private registry IPv4.")); return false; }
             if (worlds.currentData().toString().isEmpty())
             {
                 prefs.setValue("registryAddress", registry.text());
@@ -460,10 +592,10 @@ namespace Launcher::Multiplayer
         QObject::connect(&host, &QPushButton::clicked, &dialog, [&] {
             if (controller.active() || !validateRegistry()) return;
             if (!mwmp::validServerAddress(hostAddress.text().toStdString()) || !validHostname(hostname.text()))
-            { status.setText(QObject::tr("Enter your adapter IPv4 and a valid ASCII server name (1-100 bytes).")); return; }
-            if (discovery.isChecked() && hostPort.value() == 65535) { status.setText(QObject::tr("Discovery needs a game port below 65535.")); return; }
-            if (QMessageBox::question(&dialog, QObject::tr("Start private server"),
-                QObject::tr("Start one server for this content profile? Use only your own adapter address and a trusted private network. Do not start a second server on the same save.")) != QMessageBox::Yes) return;
+            { status.setText(mtTr("Enter your adapter IPv4 and a valid ASCII server name (1-100 bytes).")); return; }
+            if (discovery.isChecked() && hostPort.value() == 65535) { status.setText(mtTr("Discovery needs a game port below 65535.")); return; }
+            if (QMessageBox::question(&dialog, mtTr("Start private server"),
+                mtTr("Start one server for this content profile? Use only your own adapter address and a trusted private network. Do not start a second server on the same save.")) != QMessageBox::Yes) return;
             try
             {
                 const auto id=worlds.currentData().toString();
@@ -500,14 +632,14 @@ namespace Launcher::Multiplayer
                 }
                 if (!controller.start(root.absoluteFilePath("tes3mp-server.exe"),root.absolutePath(),args,
                     hostAddress.text(),hostPort.value())) throw std::runtime_error("Server already running");
-                status.setText(QObject::tr("Starting managed server. Join My Server becomes available after native readiness."));
+                status.setText(mtTr("Starting managed server. Join My Server becomes available after native readiness."));
             }
             catch (const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
         auto joinGame = [&] {
             if (!validate()) return;
             if (controller.active() && address.text() == controller.address() && port.value() == controller.port() && !controller.isReady())
-            { status.setText(QObject::tr("Your server is not ready yet.")); return; }
+            { status.setText(mtTr("Your server is not ready yet.")); return; }
             try
             {
                 QByteArray script;
@@ -517,14 +649,14 @@ namespace Launcher::Multiplayer
                 if (remote.cancelled) return;
                 if (remote.complete && (!remote.buildMatches || (remote.enforced && !modsMatch(local,remote.entries))))
                 {
-                    status.setText(QObject::tr("Server build or ordered mod requirements do not match. Open Mod Manager for details."));
+                    status.setText(mtTr("Server build or ordered mod requirements do not match. Open Mod Manager for details."));
                     showModManager(&dialog,manifest,address.text(),port.value(),profileName,true);
                     return;
                 }
                 if (!remote.complete || !remote.enforced)
                 {
-                    if (QMessageBox::question(&dialog,QObject::tr("Content compatibility unverified"),
-                        QObject::tr("A complete enforced mod check is unavailable. Continue using the game's own connection checks?"))
+                    if (QMessageBox::question(&dialog,mtTr("Content compatibility unverified"),
+                        mtTr("A complete enforced mod check is unavailable. Continue using the game's own connection checks?"))
                         !=QMessageBox::Yes) return;
                 }
             }
@@ -537,7 +669,7 @@ namespace Launcher::Multiplayer
             env.insert("OSG_LIBRARY_PATH", root.absoluteFilePath("osgPlugins-3.6.5"));
             client.setProcessEnvironment(env);
             if (client.startDetached()) dialog.accept();
-            else status.setText(QObject::tr("Cannot start game client."));
+            else status.setText(mtTr("Cannot start game client."));
         };
         QObject::connect(&join, &QPushButton::clicked, &dialog, joinGame);
         QObject::connect(&own, &QPushButton::clicked, &dialog, [&] {
@@ -551,13 +683,14 @@ namespace Launcher::Multiplayer
             const bool active = controller.active();
             host.setEnabled(!active);
             hostGroup.setEnabled(!active);
+            backupWorld.setEnabled(!active); restoreWorld.setEnabled(!active); refreshBackups.setEnabled(!active);
             saveWorld.setEnabled(!active && !worlds.currentData().toString().isEmpty());
             editMods.setEnabled(!active);
             registry.setEnabled(!active); registryPort.setEnabled(!active);
             stop.setEnabled(active && !controller.isStopping());
             restart.setEnabled(controller.isReady());
             own.setEnabled(controller.isReady());
-            serverState.setText(QObject::tr("Server: %1 | Players: %2 | Endpoint: %3:%4")
+            serverState.setText(mtTr("Server: %1 | Players: %2 | Endpoint: %3:%4")
                 .arg(controller.status(),controller.players(),controller.address()).arg(controller.port()));
             const auto output = controller.log();
             if (logs.toPlainText() != output)
@@ -573,6 +706,7 @@ namespace Launcher::Multiplayer
         QObject::connect(&serverTimer,&QTimer::timeout,&dialog,updateServer);
         serverTimer.start(250);
         updateServer();
+        if (controller.active()) tabs.setCurrentIndex(1);
         QObject::connect(&close, &QPushButton::clicked, &dialog, &QDialog::reject);
         if (smokeTest) QTimer::singleShot(0, &dialog, &QDialog::reject);
         return dialog.exec() == 2;
