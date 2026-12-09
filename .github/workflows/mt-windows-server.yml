@@ -1,8 +1,8 @@
-name: Morrowind Together - 0.9.9 Release Candidate Validation
+name: Morrowind Together - 0.9.9.1 Multiplayer Launcher Validation
 on:
   workflow_dispatch:
   push:
-    branches: [release-candidate-0.9.9]
+    branches: [multiplayer-launcher-0.9.9.1]
 permissions:
   contents: read
 concurrency:
@@ -94,7 +94,7 @@ jobs:
       shell: pwsh
       run: |
         $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}"
-        cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi' '-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO' "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64" "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" "-DRakNet_ROOT=$pwd/deps/crabnet" -DBUILD_MORROWIND_TOGETHER_SERVER=ON -DBUILD_MT_RUNTIME_PROBE=ON -DBUILD_MORROWIND_TOGETHER_CLIENT=ON -DBUILD_MORROWIND_TOGETHER_TRANSPORT=OFF -DBUILD_OPENMW=ON -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF -DBUILD_MWINIIMPORTER=OFF -DBUILD_OPENCS=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_LTO_BUILD=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+        cmake -S . -B build-server -G Ninja -DCMAKE_BUILD_TYPE=Release '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi' '-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO' "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" "-DCMAKE_PREFIX_PATH=$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64" "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" "-DRakNet_ROOT=$pwd/deps/crabnet" -DBUILD_MORROWIND_TOGETHER_SERVER=ON -DBUILD_MT_RUNTIME_PROBE=ON -DBUILD_MORROWIND_TOGETHER_CLIENT=ON -DBUILD_MORROWIND_TOGETHER_TRANSPORT=OFF -DBUILD_OPENMW=ON -DBUILD_LAUNCHER=ON -DBUILD_WIZARD=ON -DBUILD_MWINIIMPORTER=ON -DBUILD_OPENCS=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF -DBUILD_BENCHMARKS=OFF -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF -DOPENMW_LTO_BUILD=OFF -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Compile and link tes3mp-server
@@ -107,6 +107,12 @@ jobs:
       shell: pwsh
       run: |
         cmake --build build-server --target openmw --parallel 2 -- -k 10 2>&1 | Tee-Object -FilePath client-build.log
+        exit $LASTEXITCODE
+
+    - name: Compile OpenMW multiplayer launcher and setup wizard
+      shell: pwsh
+      run: |
+        cmake --build build-server --target openmw-launcher openmw-wizard openmw-iniimporter --parallel 2 -- -k 10 2>&1 | Tee-Object -FilePath launcher-build.log
         exit $LASTEXITCODE
 
     - name: Smoke test linked server executable
@@ -140,7 +146,7 @@ jobs:
       shell: pwsh
       run: |
         $deps = "$pwd/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows"
-        ./tools/morrowind-together/release/package.ps1 -BuildDir build-server -DependencyDir $deps -OutputDir release-output
+        ./tools/morrowind-together/release/package.ps1 -BuildDir build-server -DependencyDir $deps -OutputDir release-output -QtDir "$pwd/deps/Qt/${{ env.QT_VER }}/msvc2019_64"
 
     - name: Validate packaged local profile utility
       shell: pwsh
@@ -226,10 +232,10 @@ jobs:
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-0.9.9-Windows-x64
+        name: Morrowind-Together-0.9.9.1-Windows-x64
         path: |
-          release-output/Morrowind-Together-0.9.9-Windows-x64.zip
-          release-output/Morrowind-Together-0.9.9-Windows-x64.zip.sha256
+          release-output/Morrowind-Together-0.9.9.1-Windows-x64.zip
+          release-output/Morrowind-Together-0.9.9.1-Windows-x64.zip.sha256
         if-no-files-found: error
 
     - name: Upload compilation diagnostics
@@ -240,6 +246,7 @@ jobs:
         path: |
           server-build.log
           client-build.log
+          launcher-build.log
           engine-runtime/server.log
           engine-runtime/client.log
           engine-runtime/render-peer.log
