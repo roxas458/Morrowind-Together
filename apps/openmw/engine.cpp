@@ -1054,8 +1054,11 @@ void OMW::Engine::go()
         mMtSession = std::make_unique<mwmp::ClientSession>();
         const int result = mMtSession->connect(mMtPort, manifest, mMtName, mMtAddress);
         if (result != 0)
+        {
+            Log(Debug::Error) << "MT_ENGINE_CONNECTION_FAILED " << result << ": " << mwmp::connectionErrorText(result);
             throw std::runtime_error("Morrowind Together connection failed (" + std::to_string(result) + "): "
                 + std::string(mwmp::connectionErrorText(result)));
+        }
         mMtRemoteView = std::make_unique<mwmp::RemotePlayerView>(*mWorld->getRenderingManager()->getLightRoot(), *mResourceSystem);
         mWindowManager->setInteractiveConsoleHandler([this](std::string_view command) {
             return mMtSession && mwmp::handleInteractionCommand(command, *mMtSession, *mWindowManager);
