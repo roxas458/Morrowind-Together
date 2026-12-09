@@ -1,5 +1,13 @@
 #pragma once
-#include <boost/asio.hpp>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 #include <array>
 #include <chrono>
 #include <string>
@@ -13,11 +21,75 @@ namespace mwmp
     // Private discovery only. No gameplay messages, no player names, no world writes.
     class Discovery
     {
-        using Udp = boost::asio::ip::udp;
         using Clock = std::chrono::steady_clock;
-        boost::asio::io_context io;
-        Udp::socket socket{io};
-        Udp::endpoint master;
+#ifdef _WIN32
+        using Socket = SOCKET;
+        using AddressLength = int;
+        static constexpr Socket invalidSocket = INVALID_SOCKET;
+#else
+        using Socket = int;
+        using AddressLength = socklen_t;
+        static constexpr Socket invalidSocket = -1;
+#endif
+        // RAII also closes partially initialized sockets if construction fails.
+        struct DatagramSocket
+        {
+            Socket handle = invalidSocket;
+#ifdef _WIN32
+            bool started = false;
+#endif
+            ~DatagramSocket()
+            {
+#ifdef _WIN32
+                if (handle != invalidSocket) closesocket(handle);
+                if (started) WSACleanup();
+#else
+                if (handle != invalidSocket) ::close(handle);
+#endif
+            }
+            DatagramSocket() = default;
+            DatagramSocket(const DatagramSocket&) = delete;
+            DatagramSocket& operator=(const DatagramSocket&) = delete;
+            void open(const sockaddr_in& endpoint)
+            {
+#ifdef _WIN32
+                WSADATA data{};
+                if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
+                    throw std::runtime_error("Cannot initialize Winsock");
+                started = true;
+#endif
+                handle = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+                if (handle == invalidSocket)
+                    throw std::runtime_error("Cannot create discovery socket");
+                if (::bind(handle, reinterpret_cast<const sockaddr*>(&endpoint), sizeof(endpoint)) != 0)
+                    throw std::runtime_error("Cannot bind discovery socket");
+#ifdef _WIN32
+                u_long mode = 1;
+                if (ioctlsocket(handle, FIONBIO, &mode) != 0)
+#else
+                const int flags = fcntl(handle, F_GETFL, 0);
+                if (flags == -1 || fcntl(handle, F_SETFL, flags | O_NONBLOCK) == -1)
+#endif
+                    throw std::runtime_error("Cannot configure nonblocking discovery socket");
+            }
+            void send(const std::string& data, const sockaddr_in& destination) const
+            {
+                ::sendto(handle, data.data(), static_cast<int>(data.size()), 0,
+                    reinterpret_cast<const sockaddr*>(&destination), sizeof(destination));
+            }
+        };
+        DatagramSocket socket;
+        sockaddr_in master{};
+        static sockaddr_in endpoint(const std::string& address, unsigned port)
+        {
+            sockaddr_in result{};
+            result.sin_family = AF_INET;
+            result.sin_port = htons(static_cast<unsigned short>(port));
+            // Address validated by validServerAddress before conversion.
+            if (inet_pton(AF_INET, address.c_str(), &result.sin_addr) != 1)
+                throw std::runtime_error("Invalid discovery IPv4");
+            return result;
+        }
         std::string commit, profile, name;
         unsigned port, capacity;
         bool passworded;
@@ -36,36 +108,37 @@ namespace mwmp
             : commit(clean(build, 64)), profile(clean(content, 80)), name(clean(serverName, 100)),
               port(gamePort), capacity(maxPlayers), passworded(password)
         {
-            if (!validServerAddress(address) || gamePort >= 65535)
+            if (!validServerAddress(address) || gamePort == 0 || gamePort >= 65535)
                 throw std::runtime_error("Discovery requires a specific IPv4 and game port below 65535");
             if (!masterAddress.empty())
             {
                 if (!validServerAddress(masterAddress) || masterPort < 1 || masterPort > 65535)
                     throw std::runtime_error("Invalid private registry endpoint");
-                master = Udp::endpoint(boost::asio::ip::make_address_v4(masterAddress), static_cast<unsigned short>(masterPort));
             }
-            socket.open(Udp::v4());
-            socket.bind(Udp::endpoint(boost::asio::ip::make_address_v4(address), static_cast<unsigned short>(gamePort + 1)));
-            socket.non_blocking(true);
+            socket.open(endpoint(address, gamePort + 1));
+            if (!masterAddress.empty())
+                master = endpoint(masterAddress, masterPort);
         }
         void tick(unsigned players)
         {
-            boost::system::error_code ec;
             const auto now = Clock::now();
-            if (master.port() && now >= nextRegistration)
+            if (master.sin_port != 0 && now >= nextRegistration)
             {
                 const auto msg = "MTB1\tREGISTER\t" + std::to_string(port);
-                socket.send_to(boost::asio::buffer(msg), master, 0, ec);
+                socket.send(msg, master);
                 nextRegistration = now + std::chrono::seconds(3);
             }
             // Bound discovery work independently of the gameplay packet budget.
             for (int i = 0; i < 8; ++i)
             {
                 std::array<char, 128> buffer{};
-                Udp::endpoint from;
-                const auto size = socket.receive_from(boost::asio::buffer(buffer), from, 0, ec);
-                if (ec) break;
-                const std::string request(buffer.data(), size);
+                sockaddr_in from{};
+                AddressLength fromLength = sizeof(from);
+                const auto size = ::recvfrom(socket.handle, buffer.data(), static_cast<int>(buffer.size()), 0,
+                    reinterpret_cast<sockaddr*>(&from), &fromLength);
+                if (size < 0) break;
+                if (from.sin_family != AF_INET || static_cast<std::size_t>(size) >= buffer.size()) continue;
+                const std::string request(buffer.data(), static_cast<std::size_t>(size));
                 const std::string prefix = "MTB1\tPING\t";
                 if (request.size() != prefix.size() + 16 || request.compare(0, prefix.size(), prefix) != 0) continue;
                 const auto nonce = request.substr(prefix.size());
@@ -74,7 +147,7 @@ namespace mwmp
                     + "\t" + std::to_string(std::min(players, capacity)) + "\t" + std::to_string(capacity)
                     + "\t" + std::to_string(TES3MP_PROTO_VERSION) + "\t0.9.9.2\t" + commit
                     + "\t" + profile + "\t" + (passworded ? "1" : "0") + "\t" + name;
-                socket.send_to(boost::asio::buffer(response), from, 0, ec);
+                socket.send(response, from);
             }
         }
     };
