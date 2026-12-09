@@ -156,7 +156,10 @@ namespace mwmp
             mAnimation->setRemoteRenderOnly(true);
             mAnimation->showWeapons(appearance.rightHandShown);
             mAnimation->showCarriedLeft(appearance.leftHandShown);
-            mAnimation->setAccumulation(osg::Vec3f(1.f, 1.f, 1.f));
+            // Match native actor animation: remove horizontal root motion,
+            // but preserve the skeleton's authored vertical root offset.
+            // Resetting Z to zero can sink the body below the foot origin.
+            mAnimation->setAccumulation(osg::Vec3f(1.f, 1.f, 0.f));
             mAnimation->runAnimation(0.f);
             const auto& race = store.get<ESM::Race>().find(mBase.mRace)->mData;
             const float height = appearance.male ? race.mMaleHeight : race.mFemaleHeight;
