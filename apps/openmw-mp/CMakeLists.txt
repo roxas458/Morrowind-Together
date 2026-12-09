@@ -222,6 +222,7 @@ add_custom_command(TARGET tes3mp-server POST_BUILD
 
 if(WIN32)
     target_compile_definitions(tes3mp-server PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(tes3mp-server ws2_32 mswsock)
 endif()
 
 # Test-only client: real CrabNet transport, no game assets or gameplay simulation.
