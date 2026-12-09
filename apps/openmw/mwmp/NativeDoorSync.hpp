@@ -12,7 +12,8 @@ namespace mwmp
             || !target.door.present || !validObjectState(cell, target)
             || captureCell(*ptr.getCell()->getCell()) != cell
             || !ptr.getRefData().isEnabled() || !target.enabled || !target.count
-            || ptr.getCellRef().getCount() <= 0 || !ptr.getClass().getScript(ptr).empty()) return false;
+            || ptr.getCellRef().getCount() <= 0 || !ptr.getClass().getScript(ptr).empty()
+            || ptr.getRefData().getLuaScripts() || ptr.getRefData().isDeletedByContentFile()) return false;
         const auto local = captureObjectState(ptr, cell);
         if (!local || !local->door.present || local->kind != ObjectKind::Door
             || objectKey(*local) != objectKey(target)
