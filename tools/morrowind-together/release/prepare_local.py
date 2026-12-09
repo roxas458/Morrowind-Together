@@ -21,6 +21,10 @@ def main():
     if not args.profile or not all(c.isascii() and (c.isalnum() or c in "_-") for c in args.profile):
         parser.error("Use an ASCII folder name (letters, digits, underscore or hyphen)")
     root = Path(__file__).resolve().parent
+    # Packaged optional utilities live in tools/, but profiles still belong
+    # beside the game and server executables. Retain the old layout as fallback.
+    if root.name == "tools" and (root.parent / "tes3mp-server.exe").is_file():
+        root = root.parent
     profile = root / args.profile
     if profile.exists():
         parser.error("Profile already exists; choose a different name. Existing saves are not overwritten.")
