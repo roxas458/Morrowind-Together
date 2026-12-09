@@ -624,7 +624,20 @@ void Launcher::MainDialog::play()
     // Launch the game detached
 
 #ifdef MT_LAUNCHER
-    if (mGameInvoker->startProcess(QLatin1String("tes3mp"), true))
+    const QDir root(QCoreApplication::applicationDirPath());
+    QProcess offline;
+    offline.setProgram(root.absoluteFilePath("tes3mp.exe"));
+    offline.setWorkingDirectory(root.absolutePath());
+    offline.setArguments({"--resources", root.absoluteFilePath("resources")});
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("OSG_LIBRARY_PATH", root.absoluteFilePath("osgPlugins-3.6.5"));
+    offline.setProcessEnvironment(env);
+    if (!offline.startDetached())
+    {
+        QMessageBox::warning(this, tr("Launch failed"), tr("Cannot start the packaged game client."));
+        return;
+    }
+    if (true)
 #else
     if (mGameInvoker->startProcess(QLatin1String("openmw"), true))
 #endif
