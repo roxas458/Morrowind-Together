@@ -1,8 +1,8 @@
-name: Morrowind Together - 0.9.8.1 LAN Package Validation
+name: Morrowind Together - 0.9.9 Release Candidate Validation
 on:
   workflow_dispatch:
   push:
-    branches: [remote-connection-0.9.8.1]
+    branches: [release-candidate-0.9.9]
 permissions:
   contents: read
 concurrency:
@@ -166,6 +166,15 @@ jobs:
         Write-Host 'MT_LAN_PROFILE_OK'
         exit 0
 
+    - name: Validate release candidate content and generated server
+      shell: pwsh
+      timeout-minutes: 3
+      run: |
+        $python = (Get-Command python).Source
+        $env:PATH = "$env:MT_PACKAGE_TEST_DIR;$env:SystemRoot/System32;$env:SystemRoot"
+        & $python tools/morrowind-together/runtime/verify_candidate.py --package $env:MT_PACKAGE_TEST_DIR --work rc-validation
+        exit $LASTEXITCODE
+
     - name: Fetch pinned upstream OpenMW example suite
       shell: pwsh
       run: |
@@ -213,14 +222,14 @@ jobs:
         & $python tools/morrowind-together/runtime/engine_runtime.py --build $env:MT_PACKAGE_TEST_DIR --suite example-suite --work engine-runtime @extra
         exit $LASTEXITCODE
 
-    - name: Upload verified local-test candidate
+    - name: Upload verified release candidate
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-0.9.8.1-Windows-x64
+        name: Morrowind-Together-0.9.9-Windows-x64
         path: |
-          release-output/Morrowind-Together-0.9.8.1-Windows-x64.zip
-          release-output/Morrowind-Together-0.9.8.1-Windows-x64.zip.sha256
+          release-output/Morrowind-Together-0.9.9-Windows-x64.zip
+          release-output/Morrowind-Together-0.9.9-Windows-x64.zip.sha256
         if-no-files-found: error
 
     - name: Upload compilation diagnostics
@@ -249,6 +258,7 @@ jobs:
           player-recovery.log
           player-recovery-error.log
           long-session-*/**/*.log
+          rc-validation/*.log
           long-session-*/memory.csv
           long-session-*/world.mtw*
           build-server/CMakeCache.txt
