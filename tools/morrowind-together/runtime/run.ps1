@@ -122,6 +122,7 @@ try {
                 if (-not $c.WaitForExit(20000) -or $c.ExitCode -ne 0) { throw 'Player session reconnect test failed' }
                 $sessionLog = Get-Content player-session.log -Raw
                 if ($sessionLog -notmatch 'MT_SESSION_RECONNECT_OK') { throw 'Missing reconnect validation marker' }
+                if ($sessionLog -notmatch 'MT_SESSION_GENERATION_OK') { throw 'Missing session generation validation marker' }
                 if ($sessionLog -notmatch 'MT_PLAYER_TRAFFIC_SESSION_OK') { throw 'Missing snapshot suppression reconnect validation' }
                 Write-Host $sessionLog
             } finally { if (-not $c.HasExited) { Stop-Process -Id $c.Id -Force } }
