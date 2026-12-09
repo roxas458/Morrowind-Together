@@ -527,7 +527,7 @@ namespace Launcher::Multiplayer
                     .toLocalTime().toString(Qt::ISODate)+" | "+id;
                 bool ok=false;
                 const auto item=QInputDialog::getItem(&dialog,mtTr("Restore this world"),
-                    mtTr("Select a backup"),labels,qMax(0,ids.indexOf(backupList.currentItem()?backupList.currentItem()->data(Qt::UserRole).toString():QString())),false,&ok);
+                    mtTr("Select a backup"),labels,qMax(0,static_cast<int>(ids.indexOf(backupList.currentItem()?backupList.currentItem()->data(Qt::UserRole).toString():QString()))),false,&ok);
                 if (!ok || !labels.contains(item)) return;
                 if (QMessageBox::question(&dialog,mtTr("Confirm restore"),
                     mtTr("Replace the selected world's current state with this backup? Existing generations will be archived first."))
