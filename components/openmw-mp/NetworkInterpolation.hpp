@@ -2,11 +2,12 @@
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 
 namespace mwmp
 {
     inline constexpr float interpolationTeleportDistance = 1024.f;
-    inline constexpr float npcCorrectionInterval = 0.05f;
+    inline constexpr auto npcCorrectionInterval = std::chrono::milliseconds(50);
 
     inline float shortestRotationDelta(float from, float to)
     {
@@ -16,6 +17,13 @@ namespace mwmp
     inline float interpolationFrameTime(float dt)
     {
         return std::isfinite(dt) ? std::clamp(dt, 0.f, 0.25f) : 0.f;
+    }
+
+    inline float smoothNetworkAngle(float current, float target, float alpha)
+    {
+        const float delta = shortestRotationDelta(current, target);
+        return std::abs(delta) < 0.005f ? target
+            : std::remainder(current + delta * alpha, 6.28318530718f);
     }
 
     struct NetworkPose
@@ -106,6 +114,8 @@ namespace mwmp
 
     inline bool interpolationSelfTest()
     {
+        if (std::abs(shortestRotationDelta(3.13f, smoothNetworkAngle(3.13f, -3.13f, 0.5f))) > 0.013f
+            || smoothNetworkAngle(0.f, 0.001f, 0.5f) != 0.001f) return false;
         PlayerSnapshot a;
         a.sequence = 1;
         a.cell = PlayerCell::interior("mt-interpolation");
