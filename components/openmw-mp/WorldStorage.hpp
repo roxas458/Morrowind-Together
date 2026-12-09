@@ -195,6 +195,58 @@ namespace mwmp
         return decodePersistentWorld(bytes, identity, result);
     }
 
+    enum class WorldLoadSource { NewWorld, Primary, Backup, RecoveredTemporary, RecoveredBackupTemporary };
+
+    inline bool incompatibleStorage(WorldStorageStatus status)
+    {
+        return status == WorldStorageStatus::WrongIdentity || status == WorldStorageStatus::UnsupportedVersion;
+    }
+
+    // Prefer a committed generation. Recover a verified staged file only when neither
+    // committed generation is valid. Never silently overwrite another world or a future format.
+    inline WorldLoadSource loadPersistentWorld(const std::filesystem::path& path, std::string_view identity,
+        PersistentWorld& result)
+    {
+        namespace fs = std::filesystem;
+        using Status = WorldStorageStatus;
+        const auto backup = storageSibling(path, ".bak");
+        const auto temporary = storageSibling(path, ".tmp");
+        const auto backupTemp = storageSibling(path, ".bak.tmp");
+        PersistentWorld primaryState, backupState, stagedState, stagedBackupState;
+        const auto primary = readPersistentWorld(path, identity, primaryState);
+        const auto previous = readPersistentWorld(backup, identity, backupState);
+        const auto staged = readPersistentWorld(temporary, identity, stagedState);
+        const auto stagedBackup = readPersistentWorld(backupTemp, identity, stagedBackupState);
+        if (incompatibleStorage(primary) || incompatibleStorage(previous)
+            || incompatibleStorage(staged) || incompatibleStorage(stagedBackup))
+            throw std::runtime_error("World storage generation identity or format version mismatch");
+        if (primary == Status::Valid)
+        {
+            result = std::move(primaryState);
+            return WorldLoadSource::Primary;
+        }
+        if (previous == Status::Valid)
+        {
+            result = std::move(backupState);
+            return WorldLoadSource::Backup;
+        }
+        if (staged == Status::Valid || stagedBackup == Status::Valid)
+        {
+            const bool useStaged = staged == Status::Valid;
+            // Atomic rename in the same directory; no truncation of the recovery source.
+            fs::rename(useStaged ? temporary : backupTemp, path);
+            result = useStaged ? std::move(stagedState) : std::move(stagedBackupState);
+            return useStaged ? WorldLoadSource::RecoveredTemporary : WorldLoadSource::RecoveredBackupTemporary;
+        }
+        if (primary == Status::Missing && previous == Status::Missing
+            && staged == Status::Missing && stagedBackup == Status::Missing)
+        {
+            result = {};
+            return WorldLoadSource::NewWorld;
+        }
+        throw std::runtime_error("No valid matching world storage generation; refusing to overwrite");
+    }
+
     // Only the configured server process may write this path. All paths stay on the same filesystem.
     inline void savePersistentWorld(const std::filesystem::path& path, std::string_view identity, const PersistentWorld& state)
     {
@@ -217,6 +269,13 @@ namespace mwmp
         if (existing != Status::Valid
             && ((existing == Status::Invalid && previous != Status::Valid) || previous == Status::Invalid))
             throw std::runtime_error("No valid matching world storage generation");
+        const auto staged = readPersistentWorld(temporary, identity, verified);
+        const auto stagedBackup = readPersistentWorld(backupTemp, identity, verified);
+        if (incompatibleStorage(staged) || incompatibleStorage(stagedBackup))
+            throw std::runtime_error("Temporary storage identity or format version mismatch");
+        if (existing != Status::Valid && previous != Status::Valid
+            && (staged != Status::Missing || stagedBackup != Status::Missing))
+            throw std::runtime_error("Uncommitted world storage generation requires startup recovery");
         if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
         {
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
