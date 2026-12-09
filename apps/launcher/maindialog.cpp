@@ -3,6 +3,9 @@
 #include <QCloseEvent>
 #include <QDir>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
+#include <QToolButton>
 #include <QStringList>
 #include <QTime>
 
@@ -76,8 +79,28 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
 
     createIcons();
 #ifdef MT_LAUNCHER
-    setWindowTitle(tr("Morrowind Together Launcher 1.0.0-rc1"));
-    auto* multiplayer = toolBar->addAction(Multiplayer::mtTr("Multiplayer"));
+    setWindowTitle(tr("Morrowind Together Launcher 1.0.0-rc2"));
+    // Match the existing 48px TextUnderIcon toolbar actions, rather than
+    // inserting a text-only action centered in the icon row.
+    QPixmap multiplayerPixmap(48, 48);
+    multiplayerPixmap.fill(Qt::transparent);
+    {
+        QPainter painter(&multiplayerPixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor("#382d1e"), 1.5));
+        painter.setBrush(QColor("#bba47b"));
+        painter.drawEllipse(QRectF(27, 5, 13, 13));
+        painter.drawRoundedRect(QRectF(23, 20, 21, 21), 6, 6);
+        painter.setBrush(QColor("#e7d7b8"));
+        painter.drawEllipse(QRectF(8, 4, 15, 15));
+        painter.drawRoundedRect(QRectF(4, 21, 24, 23), 7, 7);
+    }
+    auto* multiplayer = toolBar->addAction(QIcon(multiplayerPixmap), Multiplayer::mtTr("Multiplayer"));
+    if (auto* button = qobject_cast<QToolButton*>(toolBar->widgetForAction(multiplayer)))
+    {
+        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setIconSize(toolBar->iconSize());
+    }
     connect(multiplayer, &QAction::triggered, this, [this] {
         if (!writeSettings()) return;
         if (!mGameSettings.hasMaster())
