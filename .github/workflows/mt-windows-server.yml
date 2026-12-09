@@ -253,45 +253,7 @@ jobs:
         $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
         if ($files.Count -ne ($lines.Count + 1)) { throw 'Unexpected staged file count' }
         foreach ($line in $lines) {
-          if ($line -notmatch '^([a-f0-9]{64})  (.+)
-
-    - name: Upload compilation diagnostics
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: server-compilation-diagnostics
-        path: |
-          server-build.log
-          client-build.log
-          launcher-build.log
-          engine-runtime/server.log
-          engine-runtime/client.log
-          engine-runtime/render-peer.log
-          engine-runtime/client-debugger.log
-          engine-runtime/config/openmw.log
-          player-a.log
-          player-a-error.log
-          player-b.log
-          player-b-error.log
-          player-session.log
-          player-session-error.log
-          runtime-stdout.log
-          runtime-stderr.log
-          runtime-recovery-stdout.log
-          runtime-recovery-stderr.log
-          player-recovery.log
-          player-recovery-error.log
-          long-session-*/**/*.log
-          rc-validation/*.log
-          browser-validation/*.log
-          managed-validation/*.log
-          long-session-*/memory.csv
-          long-session-*/world.mtw*
-          build-server/CMakeCache.txt
-          build-server/CMakeFiles/CMakeConfigureLog.yaml
-          build-server/compile_commands.json
-        if-no-files-found: warn
-) { throw 'Invalid package manifest' }
+          if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw 'Invalid package manifest' }
           $expected = $Matches[1]
           $relative = $Matches[2]
           $file = Join-Path $stage $relative
