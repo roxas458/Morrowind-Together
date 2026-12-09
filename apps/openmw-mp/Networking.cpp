@@ -121,8 +121,8 @@ void Networking::processSystemPacket(RakNet::Packet *packet)
         {
             if (isPassworded())
             {
-                LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "Wrong server password %s used by client at %s",
-                    baseSystem.serverPassword.c_str(), packet->systemAddress.ToString());
+                LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "Wrong server password used by client at %s",
+                    packet->systemAddress.ToString());
                 kickPlayer(player->guid);
                 return;
             }
