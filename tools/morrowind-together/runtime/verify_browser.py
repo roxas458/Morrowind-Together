@@ -20,7 +20,7 @@ def main():
     fixture.write_bytes(b"123456789")
     second = work / "MT-browser-addon.esp"
     second.write_bytes(b"mod fixture")
-    subprocess.run([sys.executable, str(package / "prepare_local.py"), str(fixture), str(second),
+    subprocess.run([sys.executable, str(package / "tools" / "prepare_local.py"), str(fixture), str(second),
                     "--profile", "browser-test"], cwd=package, check=True, timeout=30)
     profile = package / "browser-test"
     identity = "mt-" + hashlib.sha256((profile / "manifest.json").read_bytes().strip()).hexdigest()
@@ -35,7 +35,7 @@ def main():
     ip, port, master_port = "127.0.0.1", 25565, 25561
     nonce = b"0123456789abcdef"
     with (work / "master.log").open("wb") as ml, (work / "server.log").open("wb") as sl:
-        master = subprocess.Popen([sys.executable, str(package / "mt_master.py"),
+        master = subprocess.Popen([sys.executable, str(package / "tools" / "mt_master.py"),
                                    "--bind", ip, "--port", str(master_port)], cwd=package,
                                   stdout=ml, stderr=subprocess.STDOUT)
         server = None
@@ -73,7 +73,7 @@ def main():
                         raise RuntimeError("Game server did not register")
                     time.sleep(.2)
                 fields = query(b"MTB1\tPING\t" + nonce, (ip,port+1))
-                if (fields[:8] != [b"MTB1",b"PONG",nonce,b"25565",b"0",b"4",b"49",b"0.9.9.6"]
+                if (fields[:8] != [b"MTB1",b"PONG",nonce,b"25565",b"0",b"4",b"49",b"0.9.9.7"]
                         or len(fields) != 12 or fields[9] != identity.encode() or fields[10] != b"0"):
                     raise RuntimeError(f"Unexpected discovery metadata: {fields}")
                 for content, expected in [(identity,0), ("wrong-profile",7)]:
