@@ -1,5 +1,6 @@
 #include "Discovery.hpp"
 #include "ManagedServer.hpp"
+#include "WorldSnapshots.hpp"
 #include <memory>
 #include <iostream>
 #include <algorithm>
@@ -155,6 +156,9 @@ boost::program_options::variables_map launchOptions(int argc, char *argv[])
             ("world-save", bpo::value<std::string>()->default_value(""), "opt-in persistent world file")
             ("world-save-id", bpo::value<std::string>()->default_value(""), "identity of the matching world and content profile")
             ("mt-managed", bpo::bool_switch()->default_value(false), "launcher-owned stdin control")
+            ("mt-bind-address", bpo::value<std::string>()->default_value(""), "override managed profile bind IPv4")
+            ("mt-bind-port", bpo::value<int>()->default_value(0), "override managed profile port")
+            ("mt-content-id", bpo::value<std::string>()->default_value(""), "separate discovery content identity")
             ("mt-hostname", bpo::value<std::string>()->default_value(""), "override server display name")
             ("mt-max-players", bpo::value<int>()->default_value(0), "override server capacity")
             ("mt-discovery", bpo::bool_switch()->default_value(false), "opt-in private discovery on game port plus one")
@@ -177,7 +181,7 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 0.9.9.4"
+        std::cout << "Morrowind Together 0.9.9.5"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
@@ -203,6 +207,22 @@ int main(int argc, char *argv[])
         catch (const std::exception& e)
         {
             std::cerr << "World storage self-test failed: " << e.what() << '\n';
+            return 1;
+        }
+    }
+    if ((argc == 5 && std::string_view(argv[1]) == "--mt-world-backup")
+        || (argc == 6 && std::string_view(argv[1]) == "--mt-world-restore"))
+    {
+        try
+        {
+            if (argc == 5) createWorldSnapshot(std::filesystem::path(argv[2]),argv[3],argv[4]);
+            else restoreWorldSnapshot(std::filesystem::path(argv[2]),argv[3],argv[4],argv[5]);
+            std::cout << "MT_WORLD_SNAPSHOT_OK" << std::endl;
+            return 0;
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "World snapshot operation failed: " << e.what() << std::endl;
             return 1;
         }
     }
@@ -324,6 +344,21 @@ int main(int argc, char *argv[])
     }
     std::string address = mgr.getString("localAddress", "General");
     int port = mgr.getInt("port", "General");
+    const auto bindAddress=variables["mt-bind-address"].as<std::string>();
+    const int bindPort=variables["mt-bind-port"].as<int>();
+    const auto contentId=variables["mt-content-id"].as<std::string>();
+    if (!bindAddress.empty() || bindPort != 0 || !contentId.empty())
+    {
+        if (!managed || !validServerAddress(bindAddress) || bindPort < 1 || bindPort > 65535
+            || contentId.size()!=67 || contentId.compare(0,3,"mt-")!=0
+            || contentId.find_first_not_of("0123456789abcdef",3)!=std::string::npos)
+        {
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_ERROR,"Invalid managed profile endpoint or content identity");
+            return 1;
+        }
+        address=bindAddress;
+        port=bindPort;
+    }
 
     if (players < 1 || players > 65535 || port < 1 || port > 65535)
         throw std::runtime_error("Invalid server port or maximumPlayers");
@@ -451,7 +486,7 @@ int main(int argc, char *argv[])
             try
             {
                 discovery = std::make_unique<Discovery>(address, static_cast<unsigned>(port), static_cast<unsigned>(players),
-                    hostname, commitHash, variables["world-save-id"].as<std::string>(),
+                    hostname, commitHash, contentId.empty() ? variables["world-save-id"].as<std::string>() : contentId,
                     networking.isPassworded(), variables["mt-master-address"].as<std::string>(),
                     variables["mt-master-port"].as<unsigned>());
                 LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_DISCOVERY_READY port=%d", port + 1);
