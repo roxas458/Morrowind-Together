@@ -16,7 +16,7 @@ def main():
     work.mkdir(parents=True, exist_ok=False)
     fixture = work / "MT-managed.esm"
     fixture.write_bytes(b"123456789")
-    subprocess.run([sys.executable,str(package/"prepare_local.py"),str(fixture),
+    subprocess.run([sys.executable,str(package/"tools"/"prepare_local.py"),str(fixture),
                     "--profile","managed-test"],cwd=package,check=True,timeout=30)
     profile = package/"managed-test"
     identity = "mt-"+hashlib.sha256((profile/"manifest.json").read_bytes().strip()).hexdigest()
