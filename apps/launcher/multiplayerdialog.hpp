@@ -19,6 +19,7 @@
 #include <QSet>
 #include <QSpinBox>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <boost/crc.hpp>
@@ -128,7 +129,7 @@ namespace Launcher::Multiplayer
             QStringLiteral("--mt-player-name"), name, QStringLiteral("--resources"), root.absoluteFilePath("resources")};
     }
 
-    inline void showDialog(QWidget* parent, const QStringList& paths)
+    inline void showDialog(QWidget* parent, const QStringList& paths, bool smokeTest = false)
     {
         const QDir root(QCoreApplication::applicationDirPath());
         QSettings prefs(root.absoluteFilePath("mt-launcher.ini"), QSettings::IniFormat);
@@ -207,6 +208,7 @@ namespace Launcher::Multiplayer
             else status.setText(QObject::tr("Cannot start game client."));
         });
         QObject::connect(&close, &QPushButton::clicked, &dialog, &QDialog::reject);
+        if (smokeTest) QTimer::singleShot(0, &dialog, &QDialog::reject);
         dialog.exec();
     }
 
@@ -227,6 +229,7 @@ namespace Launcher::Multiplayer
             const auto args = clientArguments("26.1.2.3", 25565, "Guest", root);
             if (args.value(1) != "26.1.2.3" || args.value(3) != "25565" || args.value(5) != "Guest") return 4;
             if (mwmp::validServerAddress("0.0.0.0") || validName("bad#name")) return 5;
+            showDialog(nullptr, {fixture}, true);
             return 0;
         }
         catch (...) { return 6; }
