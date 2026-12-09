@@ -18,6 +18,7 @@
 #include <csignal>
 
 #include "Networking.hpp"
+#include <components/openmw-mp/RuntimeBudget.hpp>
 #include <components/openmw-mp/Packets/Object/ObjectAuthority.hpp>
 #include "MasterClient.hpp"
 #include "Cell.hpp"
@@ -1258,15 +1259,34 @@ int Networking::mainLoop(bool headless)
     sigIntHandler.sa_flags = 0;
 #endif
     
+    ServerRuntimeWindow runtimeWindow;
+    auto nextAuthoritySweep = RuntimeClock::now();
+    auto nextRuntimeReport = nextAuthoritySweep + std::chrono::seconds(30);
+    const auto reportRuntime = [&]() {
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO,
+            "MT_RUNTIME_STATS ticks=%llu packets=%llu budgetStops=%llu maxWorkUs=%llu maxSaveUs=%llu",
+            static_cast<unsigned long long>(runtimeWindow.ticks),
+            static_cast<unsigned long long>(runtimeWindow.packets),
+            static_cast<unsigned long long>(runtimeWindow.budgetStops),
+            static_cast<unsigned long long>(runtimeWindow.maxWorkUs),
+            static_cast<unsigned long long>(runtimeWindow.maxSaveUs));
+        runtimeWindow = {};
+    };
     while (running && !killLoop)
     {
-        expireNpcAuthority(std::chrono::steady_clock::now());
-        expireObjectAuthority(std::chrono::steady_clock::now());
-        const auto questNow = std::chrono::steady_clock::now();
+        const auto questNow = RuntimeClock::now();
+        if (questNow >= nextAuthoritySweep)
+        {
+            expireNpcAuthority(questNow);
+            expireObjectAuthority(questNow);
+            nextAuthoritySweep = questNow + authoritySweepInterval;
+        }
         if (sharedWorld.expire(questNow)) broadcastSharedWorld();
         if (!worldStoragePath.empty() && questNow >= nextWorldStorageSave)
         {
+            const auto saveStart = RuntimeClock::now();
             flushWorldStorage();
+            runtimeWindow.recordSave(RuntimeClock::now() - saveStart);
             nextWorldStorageSave = questNow + std::chrono::seconds(30);
         }
         if (questNow >= nextQuestAuthorityRefresh)
@@ -1281,8 +1301,14 @@ int Networking::mainLoop(bool headless)
 #endif
         if (!headless && kbhit() && getch() == '\n')
             break;
-        for (packet=peer->Receive(); packet; peer->DeallocatePacket(packet), packet=peer->Receive())
+        PacketDrainBudget budget(RuntimeClock::now());
+        bool drained = false;
+        // Test the budget before receiving: never dequeue an unprocessed packet.
+        for (; running && !killLoop && budget.canReceive(RuntimeClock::now()); peer->DeallocatePacket(packet))
         {
+            packet = peer->Receive();
+            if (!packet) { drained = true; break; }
+            budget.recordPacket();
             if (!packet->data || packet->length == 0)
                 continue;
             if (getMasterClient() && getMasterClient()->Process(packet))
@@ -1339,11 +1365,21 @@ int Networking::mainLoop(bool headless)
             }
         }
         TimerAPI::Tick();
+        const auto workEnd = RuntimeClock::now();
+        runtimeWindow.recordTick(budget.processed(), !drained && !budget.canReceive(workEnd), workEnd - questNow);
+        if (workEnd >= nextRuntimeReport)
+        {
+            reportRuntime();
+            nextRuntimeReport = workEnd + std::chrono::seconds(30);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     TimerAPI::Terminate();
+    const auto saveStart = RuntimeClock::now();
     if (!flushWorldStorage() && exitCode == 0) exitCode = 1;
+    runtimeWindow.recordSave(RuntimeClock::now() - saveStart);
+    reportRuntime();
     return exitCode;
 }
 
