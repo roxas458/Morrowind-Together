@@ -139,6 +139,7 @@ namespace  mwmp
         void processPreviewChat(RakNet::Packet* packet);
         void processNpcSnapshot(RakNet::Packet* packet);
         void processObjectSnapshot(RakNet::Packet* packet);
+        void processDoorRequest(RakNet::Packet* packet);
         void expireObjectAuthority(std::chrono::steady_clock::time_point now);
         void releaseObjectAuthority(RakNet::RakNetGUID owner, const PlayerCell& cell, std::uint32_t sequence);
         void expireNpcAuthority(std::chrono::steady_clock::time_point now);
@@ -148,6 +149,7 @@ namespace  mwmp
         struct ObjectEntry { ObjectBatch value; std::chrono::steady_clock::time_point received; };
         std::map<std::pair<RakNet::RakNetGUID, PlayerCell>, ObjectEntry> previewObjects;
         std::map<RakNet::RakNetGUID, std::uint32_t> previewObjectSequences;
+        std::map<RakNet::RakNetGUID, std::pair<std::uint32_t, std::chrono::steady_clock::time_point>> doorRequests;
         struct ChatEntry { std::uint32_t sequence = 0; std::chrono::steady_clock::time_point received; };
         std::map<RakNet::RakNetGUID, ChatEntry> previewChat;
         struct StatisticsEntry { PlayerStatistics value; std::chrono::steady_clock::time_point received; };
