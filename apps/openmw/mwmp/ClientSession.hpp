@@ -48,6 +48,7 @@ namespace mwmp
             PlayerIdentity identity;
             std::string text;
         };
+        std::uint64_t playerSnapshotsSuppressed() const;
         bool publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete = false,
             bool suppressUnchanged = false);
         const std::map<NpcOwnerCell, ObjectBatch>& objectSnapshots() const;
