@@ -1,4 +1,6 @@
-# Morrowind Together 1.0.0 RC1 — Community Testing
+# Morrowind Together 1.0.0 RC1 — Withdrawn
+
+**Withdrawn from community testing. Do not distribute RC1.** Two-PC testing found guest NPC stutter, sunken remote avatars, restricted door interaction and a misaligned launcher action. A stabilization candidate is being developed on `stabilization-1.0.0-rc2`. Existing RC1 build artifacts are retained only for diagnostic comparison.
 
 **Experimental Windows x64 pre-release, not a stable release.** Built on OpenMW 0.51.0 with adapted TES3MP 0.8.1 networking and protocol 49.
 
