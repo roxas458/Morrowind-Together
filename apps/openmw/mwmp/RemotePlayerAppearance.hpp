@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/PlayerSnapshot.hpp>
+#include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/loadbody.hpp>
@@ -78,6 +79,7 @@ namespace mwmp
         osg::ref_ptr<MWRender::NpcAnimation> mAnimation;
         std::string mMotionGroup;
         MotionGroup mRequestedMotion = MotionGroup::Count;
+        float mMotionSpeed = 1.f;
         PlayerAppearance mIdentity;
 
         static std::array<std::string, 19> equippedIds(const MWWorld::InventoryStore& inv)
@@ -206,6 +208,7 @@ namespace mwmp
         {
             const auto index = static_cast<unsigned>(motion.group);
             if (index >= motionNames.size()) return false;
+            if (mRequestedMotion == MotionGroup::Count) mMotionSpeed = motion.speed;
             if (motion.group != mRequestedMotion)
             {
                 mRequestedMotion = motion.group;
@@ -228,14 +231,16 @@ namespace mwmp
                     if (!mMotionGroup.empty()) mAnimation->disable(mMotionGroup);
                     mMotionGroup = std::move(next);
                     if (!mMotionGroup.empty())
-                        mAnimation->play(mMotionGroup, 1, MWRender::BlendMask_All, false, motion.speed,
+                        mAnimation->play(mMotionGroup, 1, MWRender::BlendMask_All, false, mMotionSpeed,
                                          "start", "stop", 0.f, std::numeric_limits<std::uint32_t>::max(), true);
                 }
             }
+            const float frameTime = interpolationFrameTime(dt);
+            const float alpha = 1.f - std::exp(-12.f * frameTime);
+            mMotionSpeed = std::lerp(mMotionSpeed, motion.speed, alpha);
             if (!mMotionGroup.empty())
-                mAnimation->adjustSpeedMult(mMotionGroup, motion.speed);
-            const float alpha = 1.f - std::exp(-12.f * std::clamp(dt, 0.f, 0.2f));
-            const auto smooth = [alpha](float previous, float target) { return previous + (target - previous) * alpha; };
+                mAnimation->adjustSpeedMult(mMotionGroup, mMotionSpeed);
+            const auto smooth = [alpha](float previous, float target) { return smoothNetworkAngle(previous, target, alpha); };
             mAnimation->setHeadYaw(smooth(mAnimation->getHeadYaw(), motion.headYaw));
             mAnimation->setHeadPitch(smooth(mAnimation->getHeadPitch(), motion.headPitch));
             mAnimation->setUpperBodyYawRadians(smooth(mAnimation->getUpperBodyYawRadians(), motion.upperBodyYaw));
@@ -244,7 +249,7 @@ namespace mwmp
             float before = 0.f, after = 0.f;
             const bool active = !mMotionGroup.empty() && mAnimation->getInfo(mMotionGroup, &before);
             // The returned root movement is deliberately ignored; network transforms own translation.
-            mAnimation->runAnimation(std::clamp(dt, 0.f, 0.2f));
+            mAnimation->runAnimation(std::min(frameTime, 0.2f));
             return active && mAnimation->getInfo(mMotionGroup, &after) && std::abs(after - before) > 0.00001f;
         }
     };
