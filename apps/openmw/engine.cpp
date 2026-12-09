@@ -996,9 +996,10 @@ void OMW::Engine::prepareEngine()
 
 // Initialise and enter main loop.
 #ifdef MT_CLIENT_INTEGRATION
-void OMW::Engine::setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames, bool remoteValidation)
+void OMW::Engine::setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames, bool remoteValidation, const std::string& address)
 {
     mMtPort = port;
+    mMtAddress = address;
     mMtName = name;
     mMtRuntimeFrames = runtimeFrames;
     mMtRemoteValidation = remoteValidation;
@@ -1051,7 +1052,7 @@ void OMW::Engine::go()
             manifest.emplace_back(name, mwmp::clientFileChecksum(mFileCollections.getPath(name)));
         }
         mMtSession = std::make_unique<mwmp::ClientSession>();
-        const int result = mMtSession->connect(mMtPort, manifest, mMtName);
+        const int result = mMtSession->connect(mMtPort, manifest, mMtName, mMtAddress);
         if (result != 0)
             throw std::runtime_error("Morrowind Together connection failed (" + std::to_string(result) + "): "
                 + std::string(mwmp::connectionErrorText(result)));
