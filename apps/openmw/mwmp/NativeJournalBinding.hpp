@@ -14,9 +14,14 @@ namespace mwmp
         const auto* dialogue = store->get<ESM::Dialogue>().search(ESM::RefId::stringRefId(quest));
         if (!dialogue || dialogue->mType != ESM::Dialogue::Journal) return std::nullopt;
         const auto id = ESM::RefId::stringRefId(info);
+        std::optional<std::int32_t> stage;
         for (const auto& entry : dialogue->mInfo)
-            if (entry.mId == id && entry.mData.mJournalIndex != -1 && entry.mQuestStatus != ESM::DialInfo::QS_Name)
-                return entry.mData.mJournalIndex;
-        return std::nullopt;
+            if (entry.mId == id)
+            {
+                if (stage || entry.mData.mJournalIndex == -1 || entry.mQuestStatus == ESM::DialInfo::QS_Name)
+                    return std::nullopt;
+                stage = entry.mData.mJournalIndex;
+            }
+        return stage;
     }
 }
