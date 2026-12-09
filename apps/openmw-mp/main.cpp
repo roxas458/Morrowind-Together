@@ -305,7 +305,11 @@ int main(int argc, char *argv[])
         throw std::runtime_error("Invalid server display name");
     const bool managed = variables["mt-managed"].as<bool>();
     const std::filesystem::path worldPath(variables["world-save"].as<std::string>());
-    if (managed && worldPath.empty()) throw std::runtime_error("Managed server requires persistent world storage");
+    if (managed && worldPath.empty())
+    {
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_ERROR, "Managed server requires persistent world storage");
+        return 1;
+    }
     std::unique_ptr<WorldFileLock> worldLock;
     std::unique_ptr<ManagedInput> managedInput;
     try
