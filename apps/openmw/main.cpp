@@ -110,7 +110,8 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
         if (variables["skip-menu"].as<bool>() || variables["new-game"].as<bool>()
             || !variables["load-savegame"].as<Files::MaybeQuotedPath>().u8string().empty())
             throw std::runtime_error("Connection preview cannot start or load a game automatically");
-        engine.setMultiplayerPreview(mtPort, variables["mt-player-name"].as<std::string>(), mtFrames, mtRemote);
+        engine.setMultiplayerPreview(mtPort, variables["mt-player-name"].as<std::string>(), mtFrames, mtRemote,
+            variables["mt-server-address"].as<std::string>());
     }
 #endif
 
