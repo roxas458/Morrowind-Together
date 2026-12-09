@@ -1193,7 +1193,6 @@ void signalHandler(int signum)
 
 void Networking::configureWorldStorage(const std::filesystem::path& path, const std::string& identity)
 {
-    using Status = WorldStorageStatus;
     if (path.empty())
     {
         if (!identity.empty()) throw std::runtime_error("--world-save-id requires --world-save");
@@ -1201,21 +1200,14 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     }
     if (!validWorldStorageId(identity)) throw std::runtime_error("--world-save requires a nonempty ASCII --world-save-id");
     PersistentWorld loaded;
-    const auto primary = readPersistentWorld(path, identity, loaded);
-    if (primary == Status::WrongIdentity || primary == Status::UnsupportedVersion)
-        throw std::runtime_error("World storage identity or format version mismatch");
-    if (primary != Status::Valid)
-    {
-        const auto backup = readPersistentWorld(storageSibling(path, ".bak"), identity, loaded);
-        if (backup == Status::Valid)
-        {
-            LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "MT_WORLD_STORAGE_BACKUP_LOADED");
-            worldStorageDirty = true; // repair primary at the next flush, retaining the good backup
-        }
-        else if (primary != Status::Missing || backup != Status::Missing)
-            throw std::runtime_error("No valid matching world storage generation; refusing to overwrite");
-    }
-    worldRecovered = primary == Status::Valid || worldStorageDirty;
+    const auto source = loadPersistentWorld(path, identity, loaded);
+    worldRecovered = source != WorldLoadSource::NewWorld;
+    worldStorageDirty = source == WorldLoadSource::Backup;
+    if (source == WorldLoadSource::Backup)
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "MT_WORLD_STORAGE_BACKUP_LOADED");
+    else if (source == WorldLoadSource::RecoveredTemporary || source == WorldLoadSource::RecoveredBackupTemporary)
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "MT_WORLD_STORAGE_STAGED_RECOVERED %s",
+            source == WorldLoadSource::RecoveredTemporary ? "primary" : "backup");
     for (const auto& [cell, progress] : loaded.cells)
         if (progress.archive) recoveredCells.insert(cell);
     if (!questAuthority.restore(loaded.quests)) throw std::runtime_error("Invalid persisted quest archive");
@@ -1288,9 +1280,11 @@ int Networking::mainLoop(bool headless)
         if (!worldStoragePath.empty() && questNow >= nextWorldStorageSave)
         {
             const auto saveStart = RuntimeClock::now();
-            flushWorldStorage();
-            runtimeWindow.recordSave(RuntimeClock::now() - saveStart);
-            nextWorldStorageSave = questNow + std::chrono::seconds(30);
+            const bool saved = flushWorldStorage();
+            const auto saveEnd = RuntimeClock::now();
+            runtimeWindow.recordSave(saveEnd - saveStart);
+            // Keep dirty data and retry failed writes promptly, without a busy loop.
+            nextWorldStorageSave = saveEnd + (saved ? std::chrono::seconds(30) : std::chrono::seconds(5));
         }
         if (questNow >= nextQuestAuthorityRefresh)
         {
