@@ -1,5 +1,8 @@
 #pragma once
 #include <QDialog>
+#include "mtappearance.hpp"
+#include <QColor>
+#include <QBrush>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QTableWidget>
@@ -73,20 +76,20 @@ namespace Launcher::Multiplayer
             const auto& wanted=remote[i];
             const int j=localIndex.value(wanted.name.toCaseFolded(),-1);
             QStringList reasons;
-            if (j<0) reasons << QObject::tr("Missing / not enabled");
+            if (j<0) reasons << mtTr("Missing / not enabled");
             else
             {
-                if (j!=i) reasons << QObject::tr("Wrong load order");
+                if (j!=i) reasons << mtTr("Wrong load order");
                 if (!wanted.hashes.isEmpty() && !wanted.hashes.contains(local[j].hashes.value(0)))
-                    reasons << QObject::tr("CRC32 mismatch");
+                    reasons << mtTr("CRC32 mismatch");
             }
             result.append(ModDifference{wanted.name,j,i,reasons.isEmpty()
-                ? (wanted.hashes.isEmpty() ? QObject::tr("Checksum not required") : QObject::tr("Match"))
+                ? (wanted.hashes.isEmpty() ? mtTr("Checksum not required") : mtTr("Match"))
                 : reasons.join("; "),reasons.isEmpty()});
         }
         for (int i=0;i<local.size();++i)
             if (!remoteIndex.contains(local[i].name.toCaseFolded()))
-                result.append(ModDifference{local[i].name,i,-1,QObject::tr("Extra enabled file"),false});
+                result.append(ModDifference{local[i].name,i,-1,mtTr("Extra enabled file"),false});
         return result;
     }
     inline bool modsMatch(const ModList& local,const ModList& remote)
@@ -99,7 +102,7 @@ namespace Launcher::Multiplayer
     {
         QStringList result;
         for (auto hash : hashes) result << QString::number(hash,16).rightJustified(8,'0').toUpper();
-        return result.isEmpty() ? QObject::tr("Any") : result.join(", ");
+        return result.isEmpty() ? mtTr("Any") : result.join(", ");
     }
     struct RemoteMods
     {
@@ -114,12 +117,13 @@ namespace Launcher::Multiplayer
     {
         RemoteMods result;
         if (!mwmp::validServerAddress(address.toStdString()) || port<1 || port>=65535)
-        { result.error=QObject::tr("No discovery endpoint for this address or port."); return result; }
+        { result.error=mtTr("No discovery endpoint for this address or port."); return result; }
         QDialog dialog(parent);
-        dialog.setWindowTitle(QObject::tr("Checking server mods"));
+        applyMorrowindStyle(dialog);
+        dialog.setWindowTitle(mtTr("Checking server mods"));
         QVBoxLayout layout(&dialog);
-        QLabel label(QObject::tr("Requesting server content requirements..."));
-        QPushButton cancel(QObject::tr("Cancel"));
+        QLabel label(mtTr("Requesting server content requirements..."));
+        QPushButton cancel(mtTr("Cancel"));
         layout.addWidget(&label); layout.addWidget(&cancel);
         QObject::connect(&cancel,&QPushButton::clicked,&dialog,&QDialog::reject);
         QUdpSocket socket;
@@ -142,7 +146,7 @@ namespace Launcher::Multiplayer
         auto tick=[&] {
             const auto now=clock.elapsed();
             if ((total<0 && now>2500) || now>30000)
-            { fail(QObject::tr("Server did not return a complete mod list. Discovery may be disabled or unreachable.")); return; }
+            { fail(mtTr("Server did not return a complete mod list. Discovery may be disabled or unreachable.")); return; }
             int count=0;
             for (int i=0;i<(total<0?1:total) && count<16;++i)
                 if (!rows.contains(i) && (!sent.contains(i) || now-sent.value(i)>=500))
@@ -167,7 +171,7 @@ namespace Launcher::Multiplayer
                 if (total<0)
                 { total=count; protocol=f[5]; build=f[6]; enforcement=f[7]; }
                 if (total!=count || protocol!=f[5] || build!=f[6] || enforcement!=f[7])
-                { fail(QObject::tr("Server requirements changed during retrieval.")); return; }
+                { fail(mtTr("Server requirements changed during retrieval.")); return; }
                 if (total>0)
                 {
                     const auto name=QString::fromLatin1(f[8]);
@@ -187,10 +191,10 @@ namespace Launcher::Multiplayer
                         if (!valid) continue;
                     }
                     if (rows.contains(index) && (rows[index].name!=entry.name || rows[index].hashes!=entry.hashes))
-                    { fail(QObject::tr("Server changed a content requirement during retrieval.")); return; }
+                    { fail(mtTr("Server changed a content requirement during retrieval.")); return; }
                     rows.insert(index,entry);
                 }
-                label.setText(QObject::tr("Received %1 / %2 requirements").arg(rows.size()).arg(total));
+                label.setText(mtTr("Received %1 / %2 requirements").arg(rows.size()).arg(total));
                 if (rows.size()==total)
                 {
                     QSet<QString> seen;
@@ -198,7 +202,7 @@ namespace Launcher::Multiplayer
                     {
                         auto entry=rows.value(i);
                         if (seen.contains(entry.name.toCaseFolded()))
-                        { fail(QObject::tr("Server returned duplicate filenames.")); return; }
+                        { fail(mtTr("Server returned duplicate filenames.")); return; }
                         seen.insert(entry.name.toCaseFolded());
                         result.entries.append(entry);
                     }
@@ -213,7 +217,7 @@ namespace Launcher::Multiplayer
         QTimer::singleShot(0,&dialog,tick);
         dialog.exec();
         timer.stop();
-        if (!result.complete && result.error.isEmpty()) { result.cancelled=true; result.error=QObject::tr("Check cancelled."); }
+        if (!result.complete && result.error.isEmpty()) { result.cancelled=true; result.error=mtTr("Check cancelled."); }
         return result;
     }
 
@@ -222,16 +226,18 @@ namespace Launcher::Multiplayer
     {
         const auto local=parseManifest(manifest);
         QDialog dialog(parent);
-        dialog.setWindowTitle(QObject::tr("Morrowind Together - Multiplayer Mod Manager"));
-        dialog.resize(940,510);
+        dialog.setWindowTitle(mtTr("Morrowind Together - Multiplayer Mod Manager"));
+        applyMorrowindStyle(dialog);
+        dialog.resize(990,540);
         QVBoxLayout layout(&dialog);
-        QLabel info(QObject::tr("OpenMW profile: %1 | %2 enabled files. Edit and clone profiles in Data Files.").arg(profileName).arg(local.size()));
+        QLabel info(mtTr("OpenMW profile: %1 | %2 enabled files. Edit and clone profiles in Data Files.").arg(profileName).arg(local.size()));
         info.setWordWrap(true); layout.addWidget(&info);
-        QLabel status(QObject::tr("Local manifest. Compare with a live server or import a host manifest."));
+        QLabel status(mtTr("Local manifest. Compare with a live server or import a host manifest."));
         status.setWordWrap(true); layout.addWidget(&status);
         QTableWidget table(0,6);
-        table.setHorizontalHeaderLabels({QObject::tr("Content file"),QObject::tr("Local order"),QObject::tr("Server order"),
-            QObject::tr("Local CRC32"),QObject::tr("Server CRC32"),QObject::tr("Status")});
+        table.setHorizontalHeaderLabels({mtTr("Content file"),mtTr("Local order"),mtTr("Server order"),
+            mtTr("Local CRC32"),mtTr("Server CRC32"),mtTr("Status")});
+        table.setAlternatingRowColors(true);
         table.setEditTriggers(QAbstractItemView::NoEditTriggers);
         table.horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
         table.horizontalHeader()->setStretchLastSection(true);
@@ -241,48 +247,52 @@ namespace Launcher::Multiplayer
             for (int i=0;i<values.size();++i) table.setItem(row,i,new QTableWidgetItem(values[i]));
         };
         for (int i=0;i<local.size();++i)
-            add({local[i].name,QString::number(i+1),"-",hashesText(local[i].hashes),"-",QObject::tr("Enabled")});
+            add({local[i].name,QString::number(i+1),"-",hashesText(local[i].hashes),"-",mtTr("Enabled")});
         auto display=[&](const ModList& remote,const QString& prefix) {
             table.setRowCount(0);
             for (const auto& d:compareMods(local,remote))
+            {
                 add({d.name,d.localIndex<0?"-":QString::number(d.localIndex+1),
                     d.remoteIndex<0?"-":QString::number(d.remoteIndex+1),
                     d.localIndex<0?"-":hashesText(local[d.localIndex].hashes),
                     d.remoteIndex<0?"-":hashesText(remote[d.remoteIndex].hashes),d.status});
-            status.setText(prefix+" "+(modsMatch(local,remote)?QObject::tr("Ordered requirements match."):
-                QObject::tr("Content mismatch. Correct the Data Files profile before joining.")));
+                table.item(table.rowCount()-1,5)->setForeground(QBrush(QColor(d.matches?"#b9cf9a":"#efbd87")));
+            }
+            status.setText(prefix+" "+(modsMatch(local,remote)?mtTr("Ordered requirements match."):
+                mtTr("Content mismatch. Correct the Data Files profile before joining.")));
         };
         QHBoxLayout controls;
-        QPushButton check(QObject::tr("Check live server")),importFile(QObject::tr("Import host manifest")),
-            exportFile(QObject::tr("Export local manifest")),close(QObject::tr("Close"));
+        QPushButton check(mtTr("Check live server")),importFile(mtTr("Import host manifest")),
+            exportFile(mtTr("Export local manifest")),close(mtTr("Close"));
+        check.setObjectName("mtPrimary");
         controls.addWidget(&check);controls.addWidget(&importFile);controls.addWidget(&exportFile);controls.addWidget(&close);
         layout.addLayout(&controls);
         auto checkLive=[&] {
             const auto remote=fetchServerMods(&dialog,address,port);
             if (!remote.complete) { status.setText(remote.error); return; }
-            display(remote.entries,remote.buildMatches?QObject::tr("Live server:"):
-                QObject::tr("Live server uses a different build."));
-            if (!remote.enforced) status.setText(status.text()+" "+QObject::tr("Server does not enforce content."));
+            display(remote.entries,remote.buildMatches?mtTr("Live server:"):
+                mtTr("Live server uses a different build."));
+            if (!remote.enforced) status.setText(status.text()+" "+mtTr("Server does not enforce content."));
         };
         QObject::connect(&check,&QPushButton::clicked,&dialog,checkLive);
         QObject::connect(&importFile,&QPushButton::clicked,&dialog,[&] {
-            const auto path=QFileDialog::getOpenFileName(&dialog,QObject::tr("Open host manifest"),{},QObject::tr("JSON manifests (*.json)"));
+            const auto path=QFileDialog::getOpenFileName(&dialog,mtTr("Open host manifest"),{},mtTr("JSON manifests (*.json)"));
             if (path.isEmpty()) return;
             QFile file(path);
             try
             {
                 if (!file.open(QIODevice::ReadOnly) || file.size()>512*1024) throw std::runtime_error("Cannot read bounded manifest");
-                display(parseManifest(file.read(512*1024+1)),QObject::tr("Imported manifest (not a live server check):"));
+                display(parseManifest(file.read(512*1024+1)),mtTr("Imported manifest (not a live server check):"));
             }
             catch(const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
         QObject::connect(&exportFile,&QPushButton::clicked,&dialog,[&] {
-            const auto path=QFileDialog::getSaveFileName(&dialog,QObject::tr("Export enabled content"),"manifest.json",QObject::tr("JSON manifests (*.json)"));
+            const auto path=QFileDialog::getSaveFileName(&dialog,mtTr("Export enabled content"),"manifest.json",mtTr("JSON manifests (*.json)"));
             if (path.isEmpty()) return;
             QSaveFile file(path);
             if (!file.open(QIODevice::WriteOnly) || file.write(manifest+"\n")!=manifest.size()+1 || !file.commit())
-                status.setText(QObject::tr("Manifest export failed."));
-            else status.setText(QObject::tr("Exported names and CRC32 only; no game data copied."));
+                status.setText(mtTr("Manifest export failed."));
+            else status.setText(mtTr("Exported names and CRC32 only; no game data copied."));
         });
         QObject::connect(&close,&QPushButton::clicked,&dialog,&QDialog::reject);
         if (fetchImmediately) QTimer::singleShot(0,&dialog,checkLive);
