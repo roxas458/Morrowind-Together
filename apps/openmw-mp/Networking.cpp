@@ -1242,7 +1242,7 @@ bool Networking::flushWorldStorage()
     }
 }
 
-int Networking::mainLoop(bool headless)
+int Networking::mainLoop(bool headless, const std::function<void()>& discoveryTick)
 {
     RakNet::Packet *packet;
 
@@ -1269,6 +1269,7 @@ int Networking::mainLoop(bool headless)
     };
     while (running && !killLoop)
     {
+        if (discoveryTick) discoveryTick();
         const auto questNow = RuntimeClock::now();
         if (questNow >= nextAuthoritySweep)
         {
