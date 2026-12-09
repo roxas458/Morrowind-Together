@@ -112,7 +112,8 @@ struct mwmp::ClientSession::Impl
     PlayerSnapshot lastPlayerSnapshot;
     std::chrono::steady_clock::time_point lastPlayerSnapshotSend{};
     std::uint64_t playerSnapshotsSuppressed = 0;
-    std::uint32_t npcSequence = 0, objectSequence = 0;
+    std::uint32_t npcSequence = 0, objectSequence = 0, doorSequence = 0;
+    std::vector<ObjectBatch> doorRequests;
     std::map<NpcOwnerCell, ObjectBatch> objects;
     ObjectBindingSummary objectBinding;
     unsigned doorsChanged = 0, containersChanged = 0, objectTransformsChanged = 0;
@@ -193,6 +194,8 @@ void mwmp::ClientSession::disconnect()
     mImpl->lastPlayerSnapshotSend = {};
     mImpl->playerSnapshotsSuppressed = 0;
     mImpl->npcSequence = 0;
+    mImpl->doorSequence = 0;
+    mImpl->doorRequests.clear();
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
     mImpl->objectWatermarks.clear(); mImpl->objectSentAt.clear(); mImpl->objectGrantedAt.clear();
@@ -421,6 +424,31 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
 std::uint64_t mwmp::ClientSession::playerSnapshotsSuppressed() const
 {
     return mImpl->playerSnapshotsSuppressed;
+}
+
+bool mwmp::ClientSession::requestDoor(const PlayerCell& cell, ObjectState door)
+{
+    if (!isConnected() || !worldReplayReady() || !mImpl->sequence
+        || mImpl->publishedCell != cell || !hasRemoteObjectAuthority(cell)
+        || mImpl->doorSequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    if (!ordinaryDoor(door)) return false;
+    door.door.motion = door.door.motion == DoorMotion::Opening
+        || (door.door.motion == DoorMotion::Idle && door.door.angle > doorMaxAngle * 0.5f)
+        ? DoorMotion::Closing : DoorMotion::Opening;
+    ObjectBatch request{mImpl->doorSequence + 1, cell, {std::move(door)}, false};
+    if (!validDoorRequest(request)) return false;
+    RakNet::BitStream out;
+    if (!writeObjectBatch(out, mImpl->peer->GetMyGUID(), request, 1024, ID_MT_DOOR_REQUEST)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->doorSequence = request.sequence;
+    return true;
+}
+
+std::vector<mwmp::ObjectBatch> mwmp::ClientSession::takeDoorRequests()
+{
+    std::vector<ObjectBatch> result;
+    result.swap(mImpl->doorRequests);
+    return result;
 }
 
 bool mwmp::ClientSession::publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete, bool suppressUnchanged)
@@ -824,7 +852,7 @@ bool mwmp::ClientSession::poll()
             return false;
         }
         const auto id = packet->data[0];
-        const unsigned cap = id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
+        const unsigned cap = id == ID_MT_DOOR_REQUEST ? 1024u : id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
             : id == ID_MT_WORLD_REPLAY ? maxWorldReplayPacketBytes
@@ -840,7 +868,7 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS && id != ID_MT_WORLD_REPLAY) continue;
+            && id != ID_MT_DOOR_REQUEST && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS && id != ID_MT_WORLD_REPLAY) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
@@ -911,6 +939,15 @@ bool mwmp::ClientSession::poll()
             QuestAuthoritySnapshot value;
             if (guid == packet->guid && readQuestAuthority(input, value) && value.revision > mImpl->questAuthority.revision)
                 mImpl->questAuthority = std::move(value);
+            continue;
+        }
+        if (type == ID_MT_DOOR_REQUEST)
+        {
+            ObjectBatch request;
+            if (readObjectBatch(input, request) && validDoorRequest(request)
+                && !isLocalPlayer(guid.g) && hasLocalObjectAuthority(request.cell)
+                && mImpl->doorRequests.size() < 32)
+                mImpl->doorRequests.push_back(std::move(request));
             continue;
         }
         if (type == ID_MT_OBJECT_RELEASE)
