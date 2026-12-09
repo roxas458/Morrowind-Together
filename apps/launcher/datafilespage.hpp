@@ -65,6 +65,7 @@ namespace Launcher
         // void writeConfig(QString profile = QString());
         void saveSettings(const QString& profile = "");
         bool loadSettings();
+        QStringList selectedFilePaths() const;
 
     signals:
         void signalProfileChanged(int index);
@@ -165,11 +166,6 @@ namespace Launcher
         void slotCopySelectedItemsPaths();
         void slotOpenSelectedItemsPaths();
 
-        /**
-         * Returns the file paths of all selected content files
-         * @return the file paths of all selected content files
-         */
-        QStringList selectedFilePaths() const;
         QList<Config::SettingValue> selectedArchivePaths() const;
         QList<Config::SettingValue> selectedDirectoriesPaths() const;
     };
