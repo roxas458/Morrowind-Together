@@ -1059,6 +1059,13 @@ void OMW::Engine::go()
             throw std::runtime_error("Morrowind Together connection failed (" + std::to_string(result) + "): "
                 + std::string(mwmp::connectionErrorText(result)));
         }
+        mWorld->setMtDoorRequestHandler([this](const MWWorld::Ptr& ptr) {
+            if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected()
+                || ptr.isEmpty() || !ptr.isInCell()) return false;
+            const auto cell = mwmp::captureCell(*ptr.getCell()->getCell());
+            const auto state = mwmp::captureObjectState(ptr, cell);
+            return state && mMtSession->requestDoor(cell, *state);
+        });
         mMtRemoteView = std::make_unique<mwmp::RemotePlayerView>(*mWorld->getRenderingManager()->getLightRoot(), *mResourceSystem);
         mWindowManager->setInteractiveConsoleHandler([this](std::string_view command) {
             return mMtSession && mwmp::handleInteractionCommand(command, *mMtSession, *mWindowManager);
@@ -1316,6 +1323,22 @@ void OMW::Engine::go()
                     if (mMtSession->isLocalPlayer(key.first) && mMtSession->hasLocalObjectAuthority(batch.cell))
                         ownedContainerCells.insert(batch.cell);
                 mWorld->setMtContainerAuthority(mMtSession->isConnected(), std::move(ownedContainerCells));
+                const auto doorRequests = mMtSession->takeDoorRequests();
+                if (haveLocal && mMtSession->isConnected() && !doorRequests.empty())
+                {
+                    const auto cells = mwmp::activeNpcCells(mWorld->getPlayerPtr(), mWorld->getWorldScene());
+                    for (const auto& request : doorRequests)
+                    {
+                        const auto store = cells.find(request.cell);
+                        if (store == cells.end() || !mMtSession->hasLocalObjectAuthority(request.cell)) continue;
+                        mwmp::ObjectCellClaims claims;
+                        claims.add(request);
+                        mwmp::bindNativeObjects(store->second, request, claims,
+                            [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& door) {
+                                return mwmp::applyNativeDoorRequest(*mWorld, ptr, request.cell, door);
+                            });
+                    }
+                }
             }
             if (!mMtRemoteValidation)
             {
@@ -1706,7 +1729,11 @@ void OMW::Engine::go()
 #ifdef MT_CLIENT_INTEGRATION
     mViewer->stopThreading();
     mtReportRuntime();
-    if (mMtSession) mWindowManager->setInteractiveConsoleHandler({});
+    if (mMtSession)
+    {
+        mWindowManager->setInteractiveConsoleHandler({});
+        mWorld->setMtDoorRequestHandler({});
+    }
     mtGroundItems.clear(*mWorld);
     mtNpcLifecycle.clear(*mWorld);
     mMtRemoteView.reset();
