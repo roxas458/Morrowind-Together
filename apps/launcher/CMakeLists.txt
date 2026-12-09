@@ -62,6 +62,11 @@ openmw_add_executable(openmw-launcher
 
 add_dependencies(openmw-launcher qm-files)
 
+if(WIN32 AND BUILD_MORROWIND_TOGETHER_CLIENT)
+    target_compile_definitions(openmw-launcher PRIVATE MT_LAUNCHER)
+    target_sources(openmw-launcher PRIVATE multiplayerdialog.hpp)
+endif()
+
 if (WIN32)
     INSTALL(TARGETS openmw-launcher RUNTIME DESTINATION ".")
 endif (WIN32)
