@@ -37,6 +37,7 @@ namespace mwmp
         int connect(unsigned short port, const ClientManifest& manifest, const std::string& name);
         bool poll();
         bool isConnected() const;
+        std::uint64_t sessionGeneration() const;
         int reconnect();
         bool publishSnapshot(const PlayerCell& cell, const std::array<float, 3>& position,
                              const std::array<float, 3>& rotation, const PlayerAppearance& appearance = {}, const PlayerMotion& motion = {});
@@ -111,6 +112,7 @@ namespace mwmp
         void disconnect();
     private:
         int connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name);
+        std::uint64_t mSessionGeneration = 0;
         unsigned short mLastPort = 0;
         ClientManifest mLastManifest;
         std::string mLastName;
