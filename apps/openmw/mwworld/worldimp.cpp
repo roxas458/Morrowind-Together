@@ -3,6 +3,7 @@
 #include <components/openmw-mp/ObjectActivation.hpp>
 #include <limits>
 #include "../mwmp/PlayerCellCapture.hpp"
+#include "../mwmp/NativeContainerState.hpp"
 
 #include <charconv>
 #include <vector>
@@ -2383,7 +2384,9 @@ namespace MWWorld
     {
         if (!mMtContainerAuthorityActive || ptr.isEmpty() || !ptr.isInCell()) return true;
         const auto type = ptr.getType();
-        if (type != ESM::REC_ALCH && type != ESM::REC_INGR && type != ESM::REC_MISC) return true;
+        if (!mwmp::simpleContainerItemType(type)) return true;
+        // New categories participate only if the individual item is eligible for replication.
+        if ((type == ESM::REC_BOOK || type == ESM::REC_CLOT) && !mwmp::simpleContainerItem(ptr)) return true;
         return mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
     }
 
