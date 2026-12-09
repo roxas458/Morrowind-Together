@@ -1154,6 +1154,7 @@ void OMW::Engine::go()
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
     bool mtWasConnected = mMtSession && mMtSession->isConnected();
+    auto mtSessionGeneration = mMtSession ? mMtSession->sessionGeneration() : 0;
     mwmp::PlayerCell mtLastPublishedCell;
     bool mtFixtureExterior = false;
     bool mtSawInteriorHide = false, mtSawInteriorReturn = false, mtSawExterior = false,
@@ -1196,9 +1197,13 @@ void OMW::Engine::go()
             const bool connected = mMtSession->poll();
             mwmp::enableRewardCapture(connected && !mMtRemoteValidation
                 && mStateManager->getState() == MWBase::StateManager::State_Running);
-            if (connected != mtWasConnected)
+            const auto generation = mMtSession->sessionGeneration();
+            if (connected != mtWasConnected || generation != mtSessionGeneration)
             {
                 mtGroundItems.clear(*mWorld);
+                mtNpcLifecycle.clear(*mWorld);
+                if (mMtRemoteView) mMtRemoteView->update({}, {}, 0.f);
+                mtSessionGeneration = generation;
                 if (!connected)
                 {
                     Log(Debug::Warning) << "Morrowind Together connection closed; /mt reconnect to join again";
