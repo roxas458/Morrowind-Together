@@ -31,6 +31,12 @@ namespace mwmp
                 else print("Reconnect failed (" + std::to_string(result) + "). Retry with /mt reconnect.");
             }
         }
+        else if (command == "/mt netstats")
+        {
+            print("Player snapshots skipped: " + std::to_string(session.playerSnapshotsSuppressed())
+                + ", NPC snapshots skipped: " + std::to_string(session.npcSuppressedCount())
+                + ", object snapshots skipped: " + std::to_string(session.objectSuppressedCount()));
+        }
         else if (command == "/mt npcstatus")
         {
             const auto& status = session.npcBindingSummary();
@@ -355,7 +361,7 @@ namespace mwmp
                 print("Use a remote player's slot from /mt players.");
             else print(mute ? "Player muted for this session." : "Player unmuted.");
         }
-        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority | /mt world | /mt weather | /mt globals | /mt cells | /mt recovery");
+        else print("/mt players | /mt say <message> | /mt mute <slot> | /mt unmute <slot> | /mt disconnect | /mt reconnect | /mt npcs | /mt npcstatus | /mt netstats | /mt objects | /mt objectstatus | /mt quests | /mt journal | /mt topics | /mt queststages | /mt questapply | /mt questcompletions | /mt questfinish | /mt dialogues | /mt dialoguetopics | /mt dialoguechoices | /mt questrewards | /mt questauthority | /mt world | /mt weather | /mt globals | /mt cells | /mt recovery");
         return true;
     }
     inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
