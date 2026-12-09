@@ -119,7 +119,8 @@ namespace mwmp
             if (!masterAddress.empty())
                 master = endpoint(masterAddress, masterPort);
         }
-        void tick(unsigned players)
+        template<class Requirements>
+        void tick(unsigned players, const Requirements& requirements, bool enforced)
         {
             const auto now = Clock::now();
             if (master.sin_port != 0 && now >= nextRegistration)
@@ -139,13 +140,45 @@ namespace mwmp
                 if (size < 0) break;
                 if (from.sin_family != AF_INET || static_cast<std::size_t>(size) >= buffer.size()) continue;
                 const std::string request(buffer.data(), static_cast<std::size_t>(size));
+                // Separate bounded read-only query; gameplay pre-init remains authoritative.
+                const std::string modPrefix = "MTB1\tMODS\t";
+                if (request.compare(0, modPrefix.size(), modPrefix) == 0)
+                {
+                    const auto tail = request.substr(modPrefix.size());
+                    if (tail.size() < 18 || tail.size() > 21 || tail[16] != '\t') continue;
+                    const auto nonce = tail.substr(0,16);
+                    const auto indexText = tail.substr(17);
+                    if (nonce.find_first_not_of("0123456789abcdef") != std::string::npos
+                        || indexText.find_first_not_of("0123456789") != std::string::npos) continue;
+                    unsigned index = 0;
+                    for (char c : indexText) index = index * 10 + static_cast<unsigned>(c - '0');
+                    if (requirements.size() > 1000 || (requirements.empty() ? index != 0 : index >= requirements.size())) continue;
+                    std::string reply = "MTB1\tMOD\t" + nonce + "\t" + std::to_string(requirements.size())
+                        + "\t" + std::to_string(index) + "\t" + std::to_string(TES3MP_PROTO_VERSION)
+                        + "\t" + commit + "\t" + (enforced ? "1" : "0");
+                    if (!requirements.empty())
+                    {
+                        const auto& entry = requirements[index];
+                        if (entry.first.empty() || entry.first.size() > 256 || entry.second.size() > 50
+                            || clean(entry.first,256) != entry.first) continue;
+                        reply += "\t" + entry.first + "\t";
+                        for (const auto hash : entry.second)
+                        {
+                            if (reply.back() != '\t') reply += ",";
+                            reply += std::to_string(hash);
+                        }
+                    }
+                    else reply += "\t\t";
+                    if (reply.size() <= 1200) socket.send(reply,from);
+                    continue;
+                }
                 const std::string prefix = "MTB1\tPING\t";
                 if (request.size() != prefix.size() + 16 || request.compare(0, prefix.size(), prefix) != 0) continue;
                 const auto nonce = request.substr(prefix.size());
                 if (nonce.find_first_not_of("0123456789abcdef") != std::string::npos) continue;
                 const auto response = "MTB1\tPONG\t" + nonce + "\t" + std::to_string(port)
                     + "\t" + std::to_string(std::min(players, capacity)) + "\t" + std::to_string(capacity)
-                    + "\t" + std::to_string(TES3MP_PROTO_VERSION) + "\t0.9.9.3\t" + commit
+                    + "\t" + std::to_string(TES3MP_PROTO_VERSION) + "\t0.9.9.4\t" + commit
                     + "\t" + profile + "\t" + (passworded ? "1" : "0") + "\t" + name;
                 socket.send(response, from);
             }
