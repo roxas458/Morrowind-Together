@@ -227,12 +227,13 @@ void mwmp::ClientSession::disconnect()
     mImpl->peer.reset();
 }
 
-int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& manifest, const std::string& name)
+int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& manifest, const std::string& name,
+    const std::string& address)
 {
     disconnect();
     try
     {
-        const int result = connectImpl(port, manifest, name);
+        const int result = connectImpl(port, manifest, name, address);
         if (result != 0)
         {
             disconnect();
@@ -241,6 +242,7 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
         mLastManifest = manifest;
         mLastName = name;
         mLastPort = port;
+        mLastAddress = address;
         ++mSessionGeneration;
         return 0;
     }
@@ -280,12 +282,14 @@ int mwmp::ClientSession::reconnect()
     if (isConnected() || !mLastPort) return 1;
     const auto manifest = mLastManifest;
     const auto name = mLastName;
-    return connect(mLastPort, manifest, name);
+    const auto address = mLastAddress;
+    return connect(mLastPort, manifest, name, address);
 }
 
-int mwmp::ClientSession::connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name)
+int mwmp::ClientSession::connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name,
+    const std::string& address)
 {
-    if (!port || manifest.empty() || manifest.size() > 1000 || name.empty() || name.size() > 32)
+    if (!validServerAddress(address) || !port || manifest.empty() || manifest.size() > 1000 || name.empty() || name.size() > 32)
         return 1;
     PacketPreInit::PluginContainer files;
     for (const auto& [file, crc] : manifest)
@@ -295,12 +299,13 @@ int mwmp::ClientSession::connectImpl(unsigned short port, const ClientManifest& 
     }
     auto& peer = mImpl->peer;
     peer.reset(RakNet::RakPeerInterface::GetInstance());
-    RakNet::SocketDescriptor socket(0, "127.0.0.1");
+    RakNet::SocketDescriptor socket(0, address.starts_with("127.") ? "127.0.0.1" : "0.0.0.0");
     if (peer->Startup(1, &socket, 1) != RakNet::CRABNET_STARTED) return 2;
     std::string hash(Version::getCommitHash());
     hash.erase(std::remove(hash.begin(), hash.end(), '\r'), hash.end());
     const std::string version = std::string(TES3MP_VERSION) + std::to_string(TES3MP_PROTO_VERSION) + hash;
-    if (peer->Connect("127.0.0.1", port, version.c_str(), static_cast<int>(version.size()))
+    std::cout << "MT_CLIENT_ENDPOINT " << address << ":" << port << std::endl;
+    if (peer->Connect(address.c_str(), port, version.c_str(), static_cast<int>(version.size()))
             != RakNet::CONNECTION_ATTEMPT_STARTED) return 3;
     enum class Stage { Connecting, PreInit, Handshake };
     Stage stage = Stage::Connecting;
