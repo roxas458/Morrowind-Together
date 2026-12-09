@@ -1,5 +1,6 @@
 #pragma once
 #include <QDialog>
+#include <functional>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QLineEdit>
@@ -22,7 +23,8 @@
 namespace Launcher::Multiplayer
 {
     inline bool browseServers(QWidget* parent, QLineEdit& address, QSpinBox& port,
-        const QString& registryAddress, int registryPort, const QString& contentIdentity, bool test = false)
+        const QString& registryAddress, int registryPort, const QString& contentIdentity, bool test = false,
+        const std::function<void(const QString&,int)>& inspectMods = {})
     {
         QDialog window(parent);
         window.setWindowTitle(QObject::tr("Morrowind Together - Server Browser (private test)"));
@@ -45,8 +47,10 @@ namespace Launcher::Multiplayer
         layout.addWidget(&table);
         QHBoxLayout actions;
         QPushButton refresh(QObject::tr("Refresh")), select(QObject::tr("Select server")), close(QObject::tr("Close"));
+        QPushButton inspect(QObject::tr("Inspect server mods"));
+        inspect.setEnabled(false);
         select.setEnabled(false);
-        actions.addWidget(&refresh); actions.addWidget(&select); actions.addWidget(&close);
+        actions.addWidget(&refresh); actions.addWidget(&select); actions.addWidget(&inspect); actions.addWidget(&close);
         layout.addLayout(&actions);
         QUdpSocket socket;
         QTimer timeout;
@@ -75,7 +79,8 @@ namespace Launcher::Multiplayer
         auto selection = [&] {
             const int row = table.currentRow();
             select.setEnabled(row >= 0 && !table.isRowHidden(row)
-                && table.item(row, 0)->data(Qt::UserRole).toBool());
+                && table.item(row, 0) && table.item(row, 0)->data(Qt::UserRole).toBool());
+            inspect.setEnabled(static_cast<bool>(inspectMods) && row >= 0 && !table.isRowHidden(row) && table.item(row,1));
         };
         QObject::connect(&search, &QLineEdit::textChanged, &window, [&]{ filter(); selection(); });
         QObject::connect(&table, &QTableWidget::itemSelectionChanged, &window, selection);
@@ -86,6 +91,11 @@ namespace Launcher::Multiplayer
             port.setValue(table.item(row, 1)->data(Qt::UserRole + 1).toInt());
             window.accept();
         };
+        QObject::connect(&inspect,&QPushButton::clicked,&window,[&] {
+            const int row=table.currentRow();
+            if (inspectMods && inspect.isEnabled() && row>=0 && table.item(row,1))
+                inspectMods(table.item(row,1)->data(Qt::UserRole).toString(),table.item(row,1)->data(Qt::UserRole+1).toInt());
+        });
         QObject::connect(&select, &QPushButton::clicked, &window, choose);
         QObject::connect(&table, &QTableWidget::cellDoubleClicked, &window, [&](int, int){ choose(); });
         QObject::connect(&close, &QPushButton::clicked, &window, &QDialog::reject);
@@ -160,7 +170,7 @@ namespace Launcher::Multiplayer
         auto run = [&] {
             if (socket.state() == QAbstractSocket::UnconnectedState && !socket.bind(QHostAddress(QHostAddress::AnyIPv4), 0))
             { status.setText(socket.errorString()); if (test) window.reject(); return; }
-            table.setRowCount(0); select.setEnabled(false); sent.clear(); discovered.clear(); masterAnswered=false;
+            table.setRowCount(0); select.setEnabled(false); inspect.setEnabled(false); sent.clear(); discovered.clear(); masterAnswered=false;
             nonce = QByteArray::number(QRandomGenerator::global()->generate64(),16).rightJustified(16,'0');
             clock.restart(); timeout.start(2500); refresh.setEnabled(false);
             status.setText(QObject::tr("Searching for private servers..."));
