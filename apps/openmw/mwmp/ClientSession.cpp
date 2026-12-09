@@ -1,4 +1,6 @@
 #include "ClientSession.hpp"
+#include <components/openmw-mp/RuntimeSelection.hpp>
+#include <components/openmw-mp/RuntimeBudget.hpp>
 #include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <components/openmw-mp/PlayerSnapshotTraffic.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerSnapshot.hpp>
@@ -1372,6 +1374,20 @@ namespace
         const auto visitor = [&](int handle, const NpcState&) { handles.push_back(handle); };
         const auto result = bindNpcBatch(room, batch, index, visitor);
         if (result != NpcBindingSummary{2, 1, 1, 1} || handles != std::vector<int>{7, 8}) return false;
+        const RequestedStaticRefs requested(batch.actors);
+        NpcBindingIndex<int> filtered;
+        const auto add = [&](int file, unsigned ref, std::string_view base, int handle) {
+            if (requested.contains(file, ref)) filtered.add(file, ref, base, handle);
+        };
+        add(0, 42, "MT-NPC-fixture", 7);
+        add(1, 42, "mt-npc-fixture", 8);
+        add(0, 43, "other", 9);
+        add(0, 44, "duplicate", 10);
+        add(0, 44, "duplicate", 11);
+        add(-1, 45, "generated", 12);
+        add(0, 123, "unrequested", 13);
+        handles.clear();
+        if (bindNpcBatch(room, batch, filtered, visitor) != result || handles != std::vector<int>{7, 8}) return false;
         handles.clear();
         return bindNpcBatch(PlayerCell::interior("other"), batch, index, visitor) == NpcBindingSummary{}
             && bindNpcBatch({}, batch, index, visitor) == NpcBindingSummary{} && handles.empty();
@@ -1632,6 +1648,19 @@ namespace
         };
         const auto summary = bindObjectBatch(room, batch, index, claims, visit);
         if (summary != ObjectBindingSummary{2, 1, 1, 1, 1} || visits != 2) return false;
+        const RequestedStaticRefs requested(batch.objects);
+        ObjectBindingIndex<int> filtered;
+        const auto add = [&](int file, unsigned ref, std::string_view base, ObjectKind kind, int handle) {
+            if (requested.contains(file, ref)) filtered.add(file, ref, base, kind, handle);
+        };
+        add(0, 77, "FIXTURE", ObjectKind::Door, 1);
+        add(1, 77, "fixture", ObjectKind::Door, 2);
+        add(0, 78, "fixture", ObjectKind::Container, 3);
+        add(0, 79, "fixture", ObjectKind::Activator, 4);
+        add(0, 79, "fixture", ObjectKind::Activator, 5);
+        add(0, 123, "unrequested", ObjectKind::Door, 6);
+        visits = 0;
+        if (bindObjectBatch(room, batch, filtered, claims, visit) != summary || visits != 2) return false;
         if (bindObjectBatch(PlayerCell::interior("other"), batch, index, claims, visit) != ObjectBindingSummary{}
             || visits != 2) return false;
         auto wrong = door; wrong.baseId = "different";
@@ -2505,6 +2534,8 @@ namespace
 
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        if (!mwmp::runtimeSelectionSelfTest() || !mwmp::clientRuntimeWindowSelfTest()) return 94;
+        std::cout << "MT_CLIENT_RUNTIME_POLICY_OK" << std::endl;
         if (!mwmp::interpolationSelfTest()) return 93;
         std::cout << "MT_INTERPOLATION_POLICY_OK" << std::endl;
         if (!mwmp::playerSnapshotTrafficTest()) return 90;
