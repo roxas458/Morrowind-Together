@@ -1,15 +1,6 @@
-name: Morrowind Together - 1.0.0-rc1 Community Testing Prerelease
+name: Morrowind Together - 1.0.0-rc2 Stabilization Validation
 on:
   workflow_dispatch:
-    inputs:
-      publish_prerelease:
-        description: 'Publish RC1 to Releases after all validation steps succeed'
-        type: boolean
-        default: false
-      redistribution_reviewed:
-        description: 'Confirm upstream and dependency license/source obligations have been reviewed'
-        type: boolean
-        default: false
 permissions:
   contents: read
 concurrency:
@@ -279,8 +270,8 @@ jobs:
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-1.0.0-rc1-Windows-x64
-        path: release-output/Morrowind-Together-1.0.0-rc1-Windows-x64/
+        name: Morrowind-Together-1.0.0-rc2-Windows-x64
+        path: release-output/Morrowind-Together-1.0.0-rc2-Windows-x64/
         if-no-files-found: error
         include-hidden-files: true
 
@@ -320,62 +311,3 @@ jobs:
           build-server/CMakeFiles/CMakeConfigureLog.yaml
           build-server/compile_commands.json
         if-no-files-found: warn
-
-  publish:
-    name: Publish explicitly requested RC1 prerelease
-    needs: server
-    if: ${{ inputs.publish_prerelease && inputs.redistribution_reviewed && needs.server.result == 'success' }}
-    runs-on: windows-2022
-    permissions:
-      contents: write
-    steps:
-    - name: Download verified game files from this run
-      uses: actions/download-artifact@v4
-      with:
-        name: Morrowind-Together-1.0.0-rc1-Windows-x64
-        path: candidate/Morrowind-Together-1.0.0-rc1-Windows-x64
-
-    - name: Verify the exact candidate and create a single release ZIP
-      shell: pwsh
-      run: |
-        $name = 'Morrowind-Together-1.0.0-rc1-Windows-x64'
-        $stage = (Resolve-Path "candidate/$name").Path
-        $build = Get-Content -LiteralPath (Join-Path $stage 'MT-BUILD.json') -Raw | ConvertFrom-Json
-        if ($build.sourceCommit -ne $env:GITHUB_SHA -or $build.version -ne '1.0.0-rc1' -or $build.protocol -ne 49) {
-          throw 'Candidate version/commit/protocol mismatch'
-        }
-        $lines = @(Get-Content -LiteralPath (Join-Path $stage 'MT-FILES.sha256') -Encoding utf8)
-        $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
-        if ($files.Count -ne ($lines.Count + 1)) { throw 'Candidate file count mismatch' }
-        foreach ($line in $lines) {
-          if ($line -notmatch '^([a-f0-9]{64})  (.+)$') { throw 'Invalid package manifest' }
-          $expected = $Matches[1]
-          $relative = $Matches[2]
-          $file = Join-Path $stage $relative
-          if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
-              (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
-            throw "Candidate file mismatch: $relative"
-          }
-        }
-        $out = (New-Item -ItemType Directory release-assets).FullName
-        $zip = Join-Path $out "$name.zip"
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::CreateFromDirectory($stage,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
-        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-        "$hash  $name.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
-        Copy-Item (Join-Path $stage 'docs/MT-RELEASE-NOTES.md') (Join-Path $out 'notes.md')
-        "MT_RELEASE_ARCHIVE=$zip" >> $env:GITHUB_ENV
-        "MT_RELEASE_NOTES=$(Join-Path $out 'notes.md')" >> $env:GITHUB_ENV
-
-    - name: Create GitHub prerelease without replacing an existing release
-      shell: pwsh
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        $tag = 'v1.0.0-rc1'
-        # Create an immutable tag for the exact validated commit. The REST
-        # create-ref endpoint fails if this tag already exists; never retag.
-        gh api --method POST "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:GITHUB_SHA"
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot create unique RC1 tag; inspect any existing tag/release' }
-        gh release create $tag "$env:MT_RELEASE_ARCHIVE" "$env:MT_RELEASE_ARCHIVE.sha256" --repo "$env:GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title 'Morrowind Together 1.0.0 RC1 - Community Testing' --notes-file "$env:MT_RELEASE_NOTES"
-        if ($LASTEXITCODE -ne 0) { throw 'Release publication failed; the new tag may remain. Inspect before retrying; no existing release was overwritten.' }
