@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QCoreApplication>
+#include <QCheckBox>
+#include "serverbrowser.hpp"
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QDir>
@@ -62,13 +64,11 @@ namespace Launcher::Multiplayer
         QString identity;
     };
 
-    inline Profile prepareProfile(const QDir& root, const QStringList& paths, const QString& address, int port)
+    inline QByteArray contentManifest(const QStringList& paths, QByteArray& script)
     {
-        if (!mwmp::validServerAddress(address.toStdString()) || port < 1 || port > 65535)
-            throw std::runtime_error("Invalid IPv4 address or port");
         QJsonArray entries;
         QSet<QString> seen;
-        QByteArray script("function OnRequestDataFileList()\n");
+        script = "function OnRequestDataFileList()\n";
         for (const auto& path : paths)
         {
             const QString name = QFileInfo(path).fileName();
@@ -94,8 +94,21 @@ namespace Launcher::Multiplayer
             script += "    tes3mp.AddDataFileRequirement(\"" + name.toUtf8() + "\", \"" + QByteArray::number(sum) + "\")\n";
         }
         if (entries.isEmpty() || entries.size() > 1000) throw std::runtime_error("Select 1-1000 game content files first");
-        const QByteArray manifest = QJsonDocument(entries).toJson(QJsonDocument::Compact);
-        const QByteArray identity = "mt-" + QCryptographicHash::hash(manifest, QCryptographicHash::Sha256).toHex();
+        return QJsonDocument(entries).toJson(QJsonDocument::Compact);
+    }
+
+    inline QByteArray contentIdentity(const QByteArray& manifest)
+    {
+        return "mt-" + QCryptographicHash::hash(manifest, QCryptographicHash::Sha256).toHex();
+    }
+
+    inline Profile prepareProfile(const QDir& root, const QStringList& paths, const QString& address, int port)
+    {
+        if (!mwmp::validServerAddress(address.toStdString()) || port < 1 || port > 65535)
+            throw std::runtime_error("Invalid IPv4 address or port");
+        QByteArray script;
+        const QByteArray manifest = contentManifest(paths, script);
+        const QByteArray identity = contentIdentity(manifest);
         const QByteArray key = QCryptographicHash::hash(identity + ":" + address.toUtf8() + ":" + QByteArray::number(port),
             QCryptographicHash::Sha256).toHex().left(24);
         const QString relative = QStringLiteral("mt-host-") + QString::fromLatin1(key);
@@ -148,14 +161,26 @@ namespace Launcher::Multiplayer
         form.addRow(QObject::tr("Player name"), &name);
         form.addRow(QObject::tr("Server IPv4"), &address);
         form.addRow(QObject::tr("UDP port"), &port);
+        QLineEdit registry(prefs.value("registryAddress", "").toString());
+        registry.setPlaceholderText(QObject::tr("Optional private registry IPv4"));
+        QSpinBox registryPort;
+        registryPort.setRange(1,65535);
+        registryPort.setValue(prefs.value("registryPort",25561).toInt());
+        QCheckBox discovery(QObject::tr("Advertise this host on the trusted private network"));
+        discovery.setChecked(prefs.value("discovery",true).toBool());
+        form.addRow(QObject::tr("Registry IPv4"), &registry);
+        form.addRow(QObject::tr("Registry port"), &registryPort);
+        form.addRow(&discovery);
         layout.addLayout(&form);
         QLabel status(QObject::tr("Start a server on the host PC, then join using its address."));
         status.setWordWrap(true);
         layout.addWidget(&status);
         QPushButton host(QObject::tr("Create / Start Server"));
-        QPushButton join(QObject::tr("Join Game"));
+        QPushButton join(QObject::tr("Join Game / Direct Connect"));
+        QPushButton browser(QObject::tr("Browse Servers"));
         QPushButton close(QObject::tr("Close"));
         layout.addWidget(&host);
+        layout.addWidget(&browser);
         layout.addWidget(&join);
         layout.addWidget(&close);
         auto validate = [&] {
@@ -167,11 +192,33 @@ namespace Launcher::Multiplayer
             prefs.setValue("name", name.text());
             prefs.setValue("address", address.text());
             prefs.setValue("port", port.value());
+            prefs.setValue("registryAddress", registry.text());
+            prefs.setValue("registryPort", registryPort.value());
+            prefs.setValue("discovery", discovery.isChecked());
             prefs.sync();
             return true;
         };
+        auto validateRegistry = [&] {
+            if (!registry.text().isEmpty() && !mwmp::validServerAddress(registry.text().toStdString()))
+            { status.setText(QObject::tr("Invalid private registry IPv4.")); return false; }
+            prefs.setValue("registryAddress", registry.text());
+            prefs.setValue("registryPort", registryPort.value());
+            prefs.sync();
+            return true;
+        };
+        QObject::connect(&browser, &QPushButton::clicked, &dialog, [&] {
+            if (!validateRegistry()) return;
+            try
+            {
+                QByteArray script;
+                const auto identity = contentIdentity(contentManifest(paths, script));
+                browseServers(&dialog, address, port, registry.text(), registryPort.value(), QString::fromLatin1(identity));
+            }
+            catch (const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
+        });
         QObject::connect(&host, &QPushButton::clicked, &dialog, [&] {
-            if (!validate()) return;
+            if (!validate() || !validateRegistry()) return;
+            if (discovery.isChecked() && port.value() == 65535) { status.setText(QObject::tr("Discovery needs a game port below 65535.")); return; }
             if (QMessageBox::question(&dialog, QObject::tr("Start private server"),
                 QObject::tr("Start one server for this content profile? Use only your own adapter address and a trusted private network. Do not start a second server on the same save.")) != QMessageBox::Yes) return;
             try
@@ -180,8 +227,15 @@ namespace Launcher::Multiplayer
                 QProcess server;
                 server.setProgram(root.absoluteFilePath("tes3mp-server.exe"));
                 server.setWorkingDirectory(root.absolutePath());
-                server.setArguments({"--config", profile.directory + "/server.cfg", "--world-save",
-                    profile.directory + "/world.mtw", "--world-save-id", profile.identity});
+                QStringList args{"--config", profile.directory + "/server.cfg", "--world-save",
+                    profile.directory + "/world.mtw", "--world-save-id", profile.identity};
+                if (discovery.isChecked())
+                {
+                    args << "--mt-discovery";
+                    if (!registry.text().isEmpty())
+                        args << "--mt-master-address" << registry.text() << "--mt-master-port" << QString::number(registryPort.value());
+                }
+                server.setArguments(args);
 #ifdef Q_OS_WIN
                 server.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
                     args->flags &= ~CREATE_NO_WINDOW;
