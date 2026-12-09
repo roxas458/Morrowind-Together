@@ -1,8 +1,6 @@
 name: Morrowind Together - 0.9.9.2 Server Browser & Master Server Validation
 on:
   workflow_dispatch:
-  push:
-    branches: [server-browser-0.9.9.2]
 permissions:
   contents: read
 concurrency:
