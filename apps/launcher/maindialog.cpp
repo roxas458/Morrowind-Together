@@ -76,7 +76,7 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
 
     createIcons();
 #ifdef MT_LAUNCHER
-    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.2"));
+    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.3"));
     auto* multiplayer = toolBar->addAction(tr("Multiplayer"));
     connect(multiplayer, &QAction::triggered, this, [this] {
         if (!writeSettings()) return;
@@ -582,6 +582,16 @@ bool Launcher::MainDialog::writeSettings()
 
 void Launcher::MainDialog::closeEvent(QCloseEvent* event)
 {
+#ifdef MT_LAUNCHER
+    if (Multiplayer::managedServer().active())
+    {
+        event->ignore();
+        if (QMessageBox::question(this,tr("Server running"),
+            tr("Save and stop the managed server? Close the launcher again after the server stops.")) == QMessageBox::Yes)
+            Multiplayer::managedServer().stop();
+        return;
+    }
+#endif
     writeSettings();
     event->accept();
 }
@@ -605,6 +615,13 @@ void Launcher::MainDialog::wizardFinished(int exitCode, QProcess::ExitStatus exi
 
 void Launcher::MainDialog::play()
 {
+#ifdef MT_LAUNCHER
+    if (Multiplayer::managedServer().active())
+    {
+        QMessageBox::warning(this,tr("Server running"),tr("Stop the managed server before launching offline or closing the launcher."));
+        return;
+    }
+#endif
     if (!writeSettings())
         return qApp->quit();
 
