@@ -240,6 +240,7 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
         mLastManifest = manifest;
         mLastName = name;
         mLastPort = port;
+        ++mSessionGeneration;
         return 0;
     }
     catch (...)
@@ -248,6 +249,8 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
         throw;
     }
 }
+
+std::uint64_t mwmp::ClientSession::sessionGeneration() const { return mSessionGeneration; }
 
 bool mwmp::ClientSession::isConnected() const
 {
@@ -1296,10 +1299,11 @@ namespace
                 && session.playerSnapshotsSuppressed() == 0 && !session.sendChat("offline");
         };
         if (!clean() || session.reconnect() == 0) return 40;
+        const auto initialGeneration = session.sessionGeneration();
         for (unsigned round = 0; round < 3; ++round)
         {
             const int result = round == 0 ? session.connect(port, manifest, "SessionProbe") : session.reconnect();
-            if (result != 0 || !session.isConnected()) return 41;
+            if (result != 0 || !session.isConnected() || session.sessionGeneration() != initialGeneration + round + 1) return 41;
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
             bool ready = false, chatSent = false, ownChat = false;
             unsigned joins = 0;
@@ -1346,11 +1350,13 @@ namespace
             if (round == 0)
             {
                 // A failed attempt must not retain transport or overwrite the last successful destination.
-                if (session.connect(port, {{"MT-test.esm", 54321u}}, "RejectedSession") != 6 || !clean())
+                if (session.connect(port, {{"MT-test.esm", 54321u}}, "RejectedSession") != 6 || !clean()
+                    || session.sessionGeneration() != initialGeneration + 1)
                     return 46;
             }
         }
         std::cout << "MT_PLAYER_TRAFFIC_SESSION_OK" << std::endl;
+        std::cout << "MT_SESSION_GENERATION_OK" << std::endl;
         std::cout << "MT_SESSION_RECONNECT_OK" << std::endl;
         return 0;
     }
