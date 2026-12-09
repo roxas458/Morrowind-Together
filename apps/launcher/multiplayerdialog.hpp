@@ -5,6 +5,7 @@
 #include "serverbrowser.hpp"
 #include "managedserver.hpp"
 #include "modmanager.hpp"
+#include "serverprofiles.hpp"
 #include <QPlainTextEdit>
 #include <QFileDialog>
 #include <QSaveFile>
@@ -77,6 +78,7 @@ namespace Launcher::Multiplayer
     {
         QString directory;
         QString identity;
+        QString contentId;
     };
 
     inline QByteArray contentManifest(const QStringList& paths, QByteArray& script)
@@ -117,7 +119,8 @@ namespace Launcher::Multiplayer
         return "mt-" + QCryptographicHash::hash(manifest, QCryptographicHash::Sha256).toHex();
     }
 
-    inline Profile prepareProfile(const QDir& root, const QStringList& paths, const QString& address, int port)
+    inline Profile prepareProfile(const QDir& root, const QStringList& paths, const QString& address, int port,
+        const QString& namedId = {}, bool create = true)
     {
         if (!mwmp::validServerAddress(address.toStdString()) || port < 1 || port > 65535)
             throw std::runtime_error("Invalid IPv4 address or port");
@@ -126,9 +129,13 @@ namespace Launcher::Multiplayer
         const QByteArray identity = contentIdentity(manifest);
         const QByteArray key = QCryptographicHash::hash(identity + ":" + address.toUtf8() + ":" + QByteArray::number(port),
             QCryptographicHash::Sha256).toHex().left(24);
-        const QString relative = QStringLiteral("mt-host-") + QString::fromLatin1(key);
+        const QString relative = namedId.isEmpty() ? QStringLiteral("mt-host-") + QString::fromLatin1(key)
+            : QFileInfo(namedProfileDirectory(root,namedId)).fileName();
         const QString directory = root.absoluteFilePath(relative);
-        const QByteArray config = "[General]\nlocalAddress = " + address.toUtf8() + "\nport = " + QByteArray::number(port)
+        if (QFileInfo(directory).isSymLink()) throw std::runtime_error("Symbolic profile directory not supported");
+        const auto configAddress = namedId.isEmpty() ? address.toUtf8() : QByteArray("127.0.0.1");
+        const int configPort = namedId.isEmpty() ? port : 25565;
+        const QByteArray config = "[General]\nlocalAddress = " + configAddress + "\nport = " + QByteArray::number(configPort)
             + "\nmaximumPlayers = 4\nhostname = Morrowind Together private test\nlogLevel = 1\npassword =\n"
             "[Plugins]\nhome = ./" + relative.toUtf8() + "/server\nplugins = local.lua\n"
             "[MasterServer]\nenabled = false\naddress = localhost\nport = 25561\nrate = 10000\n";
@@ -142,13 +149,15 @@ namespace Launcher::Multiplayer
         }
         else
         {
+            if (!create) throw std::runtime_error("Server profile has not been created yet");
             if (!root.mkdir(relative) || !QDir(directory).mkpath("server/scripts") || !QDir(directory).mkpath("server/data"))
                 throw std::runtime_error("Cannot create server profile directory");
             createFile(directory + "/manifest.json", manifest + "\n");
             createFile(directory + "/server.cfg", config);
             createFile(directory + "/server/scripts/local.lua", script);
         }
-        return {directory, QString::fromLatin1(identity)};
+        const auto contentId=QString::fromLatin1(identity);
+        return {directory, namedId.isEmpty()?contentId:namedWorldIdentity(namedId,contentId),contentId};
     }
 
     inline QStringList clientArguments(const QString& address, int port, const QString& name, const QDir& root)
@@ -206,6 +215,20 @@ namespace Launcher::Multiplayer
         hostname.setMaxLength(100);
         QSpinBox capacity; capacity.setRange(1,64);
         capacity.setValue(prefs.value("capacity",4).toInt());
+        QComboBox worlds;
+        worlds.addItem(QObject::tr("Legacy / automatic world"),QString());
+        QPushButton newWorld(QObject::tr("New world")), saveWorld(QObject::tr("Save profile settings"));
+        QPushButton backupWorld(QObject::tr("Back up world")), restoreWorld(QObject::tr("Restore backup"));
+        QHBoxLayout worldActions;
+        worldActions.addWidget(&newWorld); worldActions.addWidget(&saveWorld);
+        QHBoxLayout snapshotActions;
+        snapshotActions.addWidget(&backupWorld); snapshotActions.addWidget(&restoreWorld);
+        QLabel worldInfo;
+        worldInfo.setWordWrap(true);
+        hostForm.addRow(QObject::tr("Server profile"),&worlds);
+        hostForm.addRow(&worldActions);
+        hostForm.addRow(&snapshotActions);
+        hostForm.addRow(&worldInfo);
         hostForm.addRow(QObject::tr("Server name"), &hostname);
         hostForm.addRow(QObject::tr("Host adapter IPv4"), &hostAddress);
         hostForm.addRow(QObject::tr("Host UDP port"), &hostPort);
@@ -249,6 +272,141 @@ namespace Launcher::Multiplayer
         layout.addWidget(&browser);
         layout.addWidget(&join);
         layout.addWidget(&close);
+        auto readSelection = [&] {
+            const auto id=worlds.currentData().toString();
+            if (id.isEmpty())
+            {
+                hostname.setText(prefs.value("hostname","Morrowind Together private test").toString());
+                hostAddress.setText(prefs.value("hostAddress","127.0.0.1").toString());
+                hostPort.setValue(prefs.value("hostPort",25565).toInt());
+                capacity.setValue(prefs.value("capacity",4).toInt());
+                registry.setText(prefs.value("registryAddress","").toString());
+                registryPort.setValue(prefs.value("registryPort",25561).toInt());
+                discovery.setChecked(prefs.value("discovery",true).toBool());
+                worldInfo.setText(QObject::tr("Legacy: world selected by content, address and port."));
+            }
+            else
+            {
+                try
+                {
+                    const auto p=readServerProfile(root,id);
+                    hostname.setText(p.hostname); hostAddress.setText(p.address);
+                    hostPort.setValue(p.port); capacity.setValue(p.capacity);
+                    registry.setText(p.registry); registryPort.setValue(p.registryPort);
+                    discovery.setChecked(p.discovery);
+                    worldInfo.setText(QObject::tr("World: %1 | Bound OpenMW content profile: %2").arg(p.label,p.contentProfile));
+                }
+                catch(const std::exception& e) { worldInfo.setText(QString::fromUtf8(e.what())); }
+            }
+            prefs.setValue("serverProfile",id);
+            prefs.sync();
+        };
+        auto refreshWorlds=[&](const QString& id) {
+            worlds.blockSignals(true);
+            worlds.clear();
+            worlds.addItem(QObject::tr("Legacy / automatic world"),QString());
+            for (const auto& p:listServerProfiles(root)) worlds.addItem(p.label+" ["+p.id.left(8)+"]",p.id);
+            worlds.setCurrentIndex(qMax(0,worlds.findData(id)));
+            worlds.blockSignals(false);
+            readSelection();
+        };
+        auto captureSettings=[&](const QString& id,const QString& label,const QString& contentId,const QString& contentName) {
+            ServerProfileSettings p;
+            p.id=id; p.label=label; p.contentId=contentId; p.contentProfile=contentName;
+            p.hostname=hostname.text(); p.address=hostAddress.text(); p.port=hostPort.value();
+            p.capacity=capacity.value(); p.registry=registry.text(); p.registryPort=registryPort.value();
+            p.discovery=discovery.isChecked();
+            if (!validProfileSettings(p)) throw std::runtime_error("Invalid server profile fields");
+            return p;
+        };
+        refreshWorlds(prefs.value("serverProfile","").toString());
+        QObject::connect(&worlds,qOverload<int>(&QComboBox::currentIndexChanged),&dialog,[&](int) { readSelection(); });
+        QObject::connect(&newWorld,&QPushButton::clicked,&dialog,[&] {
+            if (controller.active()) return;
+            bool ok=false;
+            const auto label=QInputDialog::getText(&dialog,QObject::tr("Create independent world"),
+                QObject::tr("Profile name"),QLineEdit::Normal,{},&ok).trimmed();
+            if (!ok || label.isEmpty()) return;
+            try
+            {
+                QByteArray script;
+                const auto manifest=contentManifest(paths,script);
+                const auto id=newWorldId();
+                const auto p=captureSettings(id,label,QString::fromLatin1(contentIdentity(manifest)),profileName);
+                if (QFileInfo::exists(namedProfileDirectory(root,id))) throw std::runtime_error("Profile already exists");
+                prepareProfile(root,paths,p.address,p.port,id);
+                writeServerProfile(root,p);
+                refreshWorlds(id);
+                status.setText(QObject::tr("Independent world created. Start Server to initialize its save."));
+            }
+            catch(const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
+        });
+        auto saveSettingsForWorld=[&](bool rename) {
+            const auto id=worlds.currentData().toString();
+            if (id.isEmpty()) return;
+            const auto old=readServerProfile(root,id);
+            auto label=old.label;
+            if (rename)
+            {
+                bool ok=false;
+                label=QInputDialog::getText(&dialog,QObject::tr("Save server profile"),
+                    QObject::tr("Profile name"),QLineEdit::Normal,label,&ok).trimmed();
+                if (!ok) return;
+            }
+            writeServerProfile(root,captureSettings(id,label,old.contentId,old.contentProfile));
+            if (rename) refreshWorlds(id);
+        };
+        QObject::connect(&saveWorld,&QPushButton::clicked,&dialog,[&] {
+            if (controller.active()) return;
+            try { saveSettingsForWorld(true); status.setText(QObject::tr("Profile settings saved.")); }
+            catch(const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
+        });
+        auto selectedWorld=[&]() -> Profile {
+            const auto id=worlds.currentData().toString();
+            if (id.isEmpty()) return prepareProfile(root,paths,hostAddress.text(),hostPort.value(),{},false);
+            const auto p=readServerProfile(root,id);
+            const auto dir=namedProfileDirectory(root,id);
+            const auto manifest=readFile(dir+"/manifest.json").trimmed();
+            parseManifest(manifest);
+            if (QString::fromLatin1(contentIdentity(manifest))!=p.contentId)
+                throw std::runtime_error("Stored profile manifest does not match its identity");
+            return {dir,namedWorldIdentity(id,p.contentId),p.contentId};
+        };
+        QObject::connect(&backupWorld,&QPushButton::clicked,&dialog,[&] {
+            if (controller.active()) return;
+            try
+            {
+                const auto p=selectedWorld();
+                const auto id=newWorldId();
+                runSnapshotOperation(&dialog,root,{"--mt-world-backup",p.directory+"/world.mtw",p.identity,id});
+                status.setText(QObject::tr("Verified backup created: %1").arg(id));
+            }
+            catch(const std::exception& e) { QMessageBox::warning(&dialog,QObject::tr("Backup failed"),QString::fromUtf8(e.what())); }
+        });
+        QObject::connect(&restoreWorld,&QPushButton::clicked,&dialog,[&] {
+            if (controller.active()) return;
+            try
+            {
+                const auto p=selectedWorld();
+                const auto ids=snapshotIds(p.directory);
+                if (ids.isEmpty()) { status.setText(QObject::tr("No backups for this world.")); return; }
+                QStringList labels;
+                for (const auto& id:ids) labels << QFileInfo(p.directory+"/backups/"+id+"/snapshot.mtw").lastModified()
+                    .toLocalTime().toString(Qt::ISODate)+" | "+id;
+                bool ok=false;
+                const auto item=QInputDialog::getItem(&dialog,QObject::tr("Restore this world"),
+                    QObject::tr("Select a backup"),labels,0,false,&ok);
+                if (!ok || !labels.contains(item)) return;
+                if (QMessageBox::question(&dialog,QObject::tr("Confirm restore"),
+                    QObject::tr("Replace the selected world's current state with this backup? Existing generations will be archived first."))
+                    !=QMessageBox::Yes) return;
+                const auto safety=newWorldId();
+                runSnapshotOperation(&dialog,root,{"--mt-world-restore",p.directory+"/world.mtw",p.identity,
+                    ids[labels.indexOf(item)],safety});
+                status.setText(QObject::tr("World restored. Pre-restore archive: %1").arg(safety));
+            }
+            catch(const std::exception& e) { QMessageBox::warning(&dialog,QObject::tr("Restore failed"),QString::fromUtf8(e.what())); }
+        });
         auto validate = [&] {
             if (!mwmp::validServerAddress(address.text().toStdString()) || !validName(name.text()))
             {
@@ -301,7 +459,16 @@ namespace Launcher::Multiplayer
                 QObject::tr("Start one server for this content profile? Use only your own adapter address and a trusted private network. Do not start a second server on the same save.")) != QMessageBox::Yes) return;
             try
             {
-                const auto profile = prepareProfile(root, paths, hostAddress.text(), hostPort.value());
+                const auto id=worlds.currentData().toString();
+                if (!id.isEmpty())
+                {
+                    const auto stored=readServerProfile(root,id);
+                    QByteArray script;
+                    if (QString::fromLatin1(contentIdentity(contentManifest(paths,script)))!=stored.contentId)
+                        throw std::runtime_error("Selected OpenMW content differs from this world. Switch Data Files profile or create a new world.");
+                    saveSettingsForWorld(false);
+                }
+                const auto profile = prepareProfile(root, paths, hostAddress.text(), hostPort.value(),id,id.isEmpty());
                 prefs.setValue("hostAddress",hostAddress.text());
                 prefs.setValue("hostPort",hostPort.value());
                 prefs.setValue("hostname",hostname.text());
@@ -312,6 +479,9 @@ namespace Launcher::Multiplayer
                     profile.directory + "/world.mtw", "--world-save-id", profile.identity,
                     "--mt-managed", "--headless", "--no-logs", "--mt-hostname", hostname.text(),
                     "--mt-max-players", QString::number(capacity.value())};
+                if (!id.isEmpty())
+                    args << "--mt-bind-address" << hostAddress.text() << "--mt-bind-port" << QString::number(hostPort.value())
+                         << "--mt-content-id" << profile.contentId;
                 if (discovery.isChecked())
                 {
                     args << "--mt-discovery";
@@ -371,6 +541,7 @@ namespace Launcher::Multiplayer
             const bool active = controller.active();
             host.setEnabled(!active);
             hostGroup.setEnabled(!active);
+            saveWorld.setEnabled(!active && !worlds.currentData().toString().isEmpty());
             editMods.setEnabled(!active);
             registry.setEnabled(!active); registryPort.setEnabled(!active);
             stop.setEnabled(active && !controller.isStopping());
@@ -411,6 +582,18 @@ namespace Launcher::Multiplayer
             createFile(p.directory + "/world.mtw", "save sentinel");
             const auto repeat = prepareProfile(root, {fixture}, "127.0.0.1", 25565);
             if (p.directory != repeat.directory || readFile(p.directory + "/world.mtw") != "save sentinel") return 3;
+            const auto idA=newWorldId(), idB=newWorldId();
+            const auto a=prepareProfile(root,{fixture},"127.0.0.1",25565,idA);
+            const auto b=prepareProfile(root,{fixture},"127.0.0.1",25565,idB);
+            const auto moved=prepareProfile(root,{fixture},"127.0.0.1",25575,idA,false);
+            if (a.identity==b.identity || a.contentId!=b.contentId || a.directory==b.directory
+                || a.identity!=moved.identity || a.directory!=moved.directory || a.contentId!=p.contentId) return 15;
+            ServerProfileSettings saved;
+            saved.id=idA; saved.label="Test world"; saved.contentProfile="Fixture"; saved.contentId=a.contentId;
+            saved.hostname="Test host"; saved.address="127.0.0.1";
+            writeServerProfile(root,saved);
+            saved.port=25575; writeServerProfile(root,saved);
+            if (readServerProfile(root,idA).port!=25575 || listServerProfiles(root).size()!=1) return 16;
             const auto args = clientArguments("26.1.2.3", 25565, "Guest", root);
             if (args.value(1) != "26.1.2.3" || args.value(3) != "25565" || args.value(5) != "Guest") return 4;
             if (mwmp::validServerAddress("0.0.0.0") || validName("bad#name") || !validHostname("Private server")
