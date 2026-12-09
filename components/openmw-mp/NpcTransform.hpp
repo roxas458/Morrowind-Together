@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/NpcSnapshot.hpp>
+#include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -24,7 +25,7 @@ namespace mwmp
 
     inline float npcAngleDelta(float from, float to)
     {
-        return std::remainder(to - from, 6.28318530718f);
+        return shortestRotationDelta(from, to);
     }
 
     // Exponential convergence with bounded dt; large discrepancies snap to the authoritative
@@ -43,8 +44,8 @@ namespace mwmp
             const float delta = target.position[i] - current.position[i];
             distanceSquared += delta * delta;
         }
-        const float alpha = 1.f - std::exp(-8.f * std::clamp(elapsed, 0.f, 0.25f));
-        const bool snap = distanceSquared > 1024.f * 1024.f;
+        const float alpha = 1.f - std::exp(-8.f * interpolationFrameTime(elapsed));
+        const bool snap = distanceSquared > interpolationTeleportDistance * interpolationTeleportDistance;
         NpcTransform result = current;
         for (unsigned i = 0; i < 3; ++i)
         {
