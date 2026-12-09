@@ -76,7 +76,7 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
 
     createIcons();
 #ifdef MT_LAUNCHER
-    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.1"));
+    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.2"));
     auto* multiplayer = toolBar->addAction(tr("Multiplayer"));
     connect(multiplayer, &QAction::triggered, this, [this] {
         if (!writeSettings()) return;
