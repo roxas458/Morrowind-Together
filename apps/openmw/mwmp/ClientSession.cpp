@@ -253,6 +253,23 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
 
 std::uint64_t mwmp::ClientSession::sessionGeneration() const { return mSessionGeneration; }
 
+mwmp::SessionUiState mwmp::ClientSession::uiState() const
+{
+    const bool connected = isConnected();
+    return sessionUiState(connected,
+        connected && mImpl->roster.contains(mImpl->peer->GetMyGUID().g), worldReplayReady());
+}
+
+bool mwmp::ClientSession::isMuted(RemotePlayerId id) const
+{
+    return mImpl->muted.contains(id);
+}
+
+bool mwmp::ClientSession::canReconnect() const
+{
+    return !isConnected() && mLastPort != 0;
+}
+
 bool mwmp::ClientSession::isConnected() const
 {
     return mImpl->connected && static_cast<bool>(mImpl->peer);
@@ -1299,12 +1316,14 @@ namespace
                 && session.regionalWeather().empty() && !session.sharedWorld().revision && !session.sharedGlobals().revision
                 && session.playerSnapshotsSuppressed() == 0 && !session.sendChat("offline");
         };
-        if (!clean() || session.reconnect() == 0) return 40;
+        if (!clean() || session.reconnect() == 0 || session.canReconnect()
+            || session.uiState() != mwmp::SessionUiState::Offline) return 40;
         const auto initialGeneration = session.sessionGeneration();
         for (unsigned round = 0; round < 3; ++round)
         {
             const int result = round == 0 ? session.connect(port, manifest, "SessionProbe") : session.reconnect();
             if (result != 0 || !session.isConnected() || session.sessionGeneration() != initialGeneration + round + 1) return 41;
+            if (session.uiState() != mwmp::SessionUiState::WaitingForPresence || session.canReconnect()) return 96;
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
             bool ready = false, chatSent = false, ownChat = false;
             unsigned joins = 0;
@@ -1339,7 +1358,7 @@ namespace
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
-            if (!ready) return 44;
+            if (!ready || session.uiState() != mwmp::SessionUiState::Ready) return 44;
             const auto before = session.playerSnapshotsSuppressed();
             for (unsigned repeat = 0; repeat < 3; ++repeat)
                 if (!session.publishSnapshot(mwmp::PlayerCell::interior("MT-session-probe"), {1.f, 2.f, 3.f},
@@ -1347,7 +1366,7 @@ namespace
             if (session.playerSnapshotsSuppressed() <= before) return 92;
             session.disconnect();
             session.disconnect();
-            if (!clean()) return 45;
+            if (!clean() || !session.canReconnect() || session.uiState() != mwmp::SessionUiState::Offline) return 45;
             if (round == 0)
             {
                 // A failed attempt must not retain transport or overwrite the last successful destination.
@@ -1357,6 +1376,7 @@ namespace
             }
         }
         std::cout << "MT_PLAYER_TRAFFIC_SESSION_OK" << std::endl;
+        std::cout << "MT_MULTIPLAYER_UI_SESSION_OK" << std::endl;
         std::cout << "MT_SESSION_GENERATION_OK" << std::endl;
         std::cout << "MT_SESSION_RECONNECT_OK" << std::endl;
         return 0;
@@ -2560,6 +2580,8 @@ namespace
 
     int runSnapshotProbe(unsigned short port, bool first)
     {
+        static_assert(mwmp::multiplayerUiSelfTest());
+        std::cout << "MT_MULTIPLAYER_UI_POLICY_OK" << std::endl;
         static_assert(mwmp::gameplayCompatibilitySelfTest());
         if (!gameplayItemCodecTest()) return 95;
         std::cout << "MT_GAMEPLAY_COMPATIBILITY_OK" << std::endl;
