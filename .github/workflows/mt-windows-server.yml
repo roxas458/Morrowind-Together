@@ -1,4 +1,4 @@
-name: Morrowind Together - 0.9.9.6 Launcher UI & UX Polish Validation
+name: Morrowind Together - 0.9.9.7 Clean Package & Multiplayer Validation
 on:
   workflow_dispatch:
 permissions:
@@ -151,19 +151,19 @@ jobs:
       run: |
         $fixture = Join-Path $pwd 'MT-release-test.esm'
         [IO.File]::WriteAllBytes($fixture, [Text.Encoding]::ASCII.GetBytes('123456789'))
-        python "$env:MT_PACKAGE_TEST_DIR/prepare_local.py" $fixture --profile ci-profile
+        python "$env:MT_PACKAGE_TEST_DIR/tools/prepare_local.py" $fixture --profile ci-profile
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $manifest = Get-Content "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json" -Raw
         if ($manifest -notmatch '3421780262') { throw 'Profile CRC fixture mismatch' }
         $before = (Get-FileHash "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json").Hash
-        python "$env:MT_PACKAGE_TEST_DIR/prepare_local.py" $fixture --profile ci-profile
+        python "$env:MT_PACKAGE_TEST_DIR/tools/prepare_local.py" $fixture --profile ci-profile
         if ($LASTEXITCODE -eq 0) { throw 'Existing profile was not protected' }
         if ((Get-FileHash "$env:MT_PACKAGE_TEST_DIR/ci-profile/manifest.json").Hash -ne $before) { throw 'Existing manifest changed' }
         Remove-Item "$env:MT_PACKAGE_TEST_DIR/ci-profile" -Recurse -Force
-        python "$env:MT_PACKAGE_TEST_DIR/prepare_local.py" $fixture --profile ci-lan-profile --bind-address 26.1.2.3
+        python "$env:MT_PACKAGE_TEST_DIR/tools/prepare_local.py" $fixture --profile ci-lan-profile --bind-address 26.1.2.3
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         if ((Get-Content "$env:MT_PACKAGE_TEST_DIR/ci-lan-profile/server.cfg" -Raw) -notmatch 'localAddress = 26\.1\.2\.3') { throw 'LAN profile bind address mismatch' }
-        python "$env:MT_PACKAGE_TEST_DIR/prepare_local.py" $fixture --profile ci-invalid-profile --bind-address 0.0.0.0
+        python "$env:MT_PACKAGE_TEST_DIR/tools/prepare_local.py" $fixture --profile ci-invalid-profile --bind-address 0.0.0.0
         if ($LASTEXITCODE -eq 0 -or (Test-Path "$env:MT_PACKAGE_TEST_DIR/ci-invalid-profile")) { throw 'Unsafe bind address was accepted' }
         Remove-Item "$env:MT_PACKAGE_TEST_DIR/ci-lan-profile" -Recurse -Force
         Write-Host 'MT_RELEASE_PROFILE_OK'
@@ -244,15 +244,74 @@ jobs:
         & $python tools/morrowind-together/runtime/engine_runtime.py --build $env:MT_PACKAGE_TEST_DIR --suite example-suite --work engine-runtime @extra
         exit $LASTEXITCODE
 
-    - name: Upload verified release candidate
+    - name: Verify clean staging directory was not altered by runtime tests
+      shell: pwsh
+      run: |
+        $stage = $env:MT_PACKAGE_STAGE_DIR
+        $manifest = Join-Path $stage 'MT-FILES.sha256'
+        $lines = @(Get-Content -LiteralPath $manifest -Encoding utf8)
+        $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File -Force)
+        if ($files.Count -ne ($lines.Count + 1)) { throw 'Unexpected staged file count' }
+        foreach ($line in $lines) {
+          if ($line -notmatch '^([a-f0-9]{64})  (.+)
+
+    - name: Upload compilation diagnostics
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: server-compilation-diagnostics
+        path: |
+          server-build.log
+          client-build.log
+          launcher-build.log
+          engine-runtime/server.log
+          engine-runtime/client.log
+          engine-runtime/render-peer.log
+          engine-runtime/client-debugger.log
+          engine-runtime/config/openmw.log
+          player-a.log
+          player-a-error.log
+          player-b.log
+          player-b-error.log
+          player-session.log
+          player-session-error.log
+          runtime-stdout.log
+          runtime-stderr.log
+          runtime-recovery-stdout.log
+          runtime-recovery-stderr.log
+          player-recovery.log
+          player-recovery-error.log
+          long-session-*/**/*.log
+          rc-validation/*.log
+          browser-validation/*.log
+          managed-validation/*.log
+          long-session-*/memory.csv
+          long-session-*/world.mtw*
+          build-server/CMakeCache.txt
+          build-server/CMakeFiles/CMakeConfigureLog.yaml
+          build-server/compile_commands.json
+        if-no-files-found: warn
+) { throw 'Invalid package manifest' }
+          $expected = $Matches[1]
+          $relative = $Matches[2]
+          $file = Join-Path $stage $relative
+          if (-not (Test-Path -LiteralPath $file -PathType Leaf) -or
+              (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
+            throw "Staged runtime file changed: $relative"
+          }
+        }
+        Write-Host 'MT_PRISTINE_PACKAGE_OK'
+
+    # GitHub Actions creates its own ZIP for an artifact. Upload the pristine
+    # directory contents, not our separately generated release ZIP or the test copy.
+    - name: Upload verified game files (single extraction)
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-0.9.9.6-Windows-x64
-        path: |
-          release-output/Morrowind-Together-0.9.9.6-Windows-x64.zip
-          release-output/Morrowind-Together-0.9.9.6-Windows-x64.zip.sha256
+        name: Morrowind-Together-0.9.9.7-Windows-x64
+        path: release-output/Morrowind-Together-0.9.9.7-Windows-x64/
         if-no-files-found: error
+        include-hidden-files: true
 
     - name: Upload compilation diagnostics
       if: always()
