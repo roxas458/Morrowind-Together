@@ -1,3 +1,5 @@
+#include "Discovery.hpp"
+#include <memory>
 #include <iostream>
 #include <algorithm>
 #include <filesystem>
@@ -151,6 +153,9 @@ boost::program_options::variables_map launchOptions(int argc, char *argv[])
             ("headless", bpo::bool_switch()->default_value(false), "disable interactive console input")
             ("world-save", bpo::value<std::string>()->default_value(""), "opt-in persistent world file")
             ("world-save-id", bpo::value<std::string>()->default_value(""), "identity of the matching world and content profile")
+            ("mt-discovery", bpo::bool_switch()->default_value(false), "opt-in private discovery on game port plus one")
+            ("mt-master-address", bpo::value<std::string>()->default_value(""), "private discovery registry IPv4")
+            ("mt-master-port", bpo::value<unsigned>()->default_value(25561), "private discovery registry port")
             ("no-logs", bpo::value<bool>()->implicit_value(true)->default_value(false),
              "Do not write logs. Useful for daemonizing.");
 
@@ -413,7 +418,25 @@ int main(int argc, char *argv[])
         networking.configureWorldStorage(std::filesystem::path(variables["world-save"].as<std::string>()),
             variables["world-save-id"].as<std::string>());
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server initialization finished; entering network loop");
-        code = networking.mainLoop(variables["headless"].as<bool>());
+        std::unique_ptr<Discovery> discovery;
+        if (variables["mt-discovery"].as<bool>())
+        {
+            try
+            {
+                discovery = std::make_unique<Discovery>(address, static_cast<unsigned>(port), static_cast<unsigned>(players),
+                    mgr.getString("hostname", "General"), commitHash, variables["world-save-id"].as<std::string>(),
+                    networking.isPassworded(), variables["mt-master-address"].as<std::string>(),
+                    variables["mt-master-port"].as<unsigned>());
+                LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_DISCOVERY_READY port=%d", port + 1);
+            }
+            catch (const std::exception& e)
+            {
+                LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "Discovery unavailable; direct connect remains available: %s", e.what());
+            }
+        }
+        code = networking.mainLoop(variables["headless"].as<bool>(), [&] {
+            if (discovery) discovery->tick(static_cast<unsigned>(Players::getPlayers()->size()));
+        });
 
         if (networking.getMasterClient())
             networking.getMasterClient()->Stop();
