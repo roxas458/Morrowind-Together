@@ -7,7 +7,7 @@
 namespace mwmp
 {
     inline constexpr float interpolationTeleportDistance = 1024.f;
-    inline constexpr auto npcCorrectionInterval = std::chrono::milliseconds(50);
+    inline constexpr auto npcCorrectionInterval = std::chrono::milliseconds(33);
 
     inline float shortestRotationDelta(float from, float to)
     {
