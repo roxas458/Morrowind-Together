@@ -8,6 +8,7 @@
 #include "serverprofiles.hpp"
 #include "mtappearance.hpp"
 #include <QTabWidget>
+#include <QGridLayout>
 #include <QScrollArea>
 #include <QListWidget>
 #include <QGuiApplication>
@@ -174,11 +175,11 @@ namespace Launcher::Multiplayer
     }
 
     inline bool showDialog(QWidget* parent, const QStringList& paths, bool smokeTest = false,
-        const QString& profileName = {})
+        const QString& profileName = {}, const QString& languageOverride = {})
     {
         const QDir root(QCoreApplication::applicationDirPath());
         QSettings prefs(root.absoluteFilePath("mt-launcher.ini"), QSettings::IniFormat);
-        activeLanguage()=configuredLanguage();
+        activeLanguage()=languageOverride.isEmpty()?configuredLanguage():languageOverride;
         QDialog dialog(parent);
         dialog.setWindowTitle(mtTr("Morrowind Together - Multiplayer"));
         applyMorrowindStyle(dialog);
@@ -213,11 +214,13 @@ namespace Launcher::Multiplayer
         profileLabel.setObjectName("mtMuted");
         layout.addWidget(&profileLabel);
         QTabWidget tabs;
+        tabs.setUsesScrollButtons(true);
         layout.addWidget(&tabs,1);
         // Scrollable pages keep all operations reachable on smaller screens.
         auto addPage=[&](const QString& name) {
             auto* area=new QScrollArea(&tabs);
             auto* page=new QWidget;
+            page->setObjectName("mtPage");
             auto* pageLayout=new QVBoxLayout(page);
             pageLayout->setContentsMargins(14,12,14,12);
             pageLayout->setSpacing(10);
@@ -321,6 +324,25 @@ namespace Launcher::Multiplayer
         pageHint(savesPage,mtTr("Select or create a world on the Host tab."));
         hostForm.addRow(mtTr("Server name"), &hostname);
         hostForm.addRow(mtTr("Host adapter IPv4"), &hostAddress);
+        QComboBox adapters;
+        adapters.addItem(mtTr("Choose local adapter"),QString());
+        QSet<QString> adapterAddresses;
+        for (const auto& iface:QNetworkInterface::allInterfaces())
+            if (iface.flags().testFlag(QNetworkInterface::IsUp))
+                for (const auto& entry:iface.addressEntries())
+                {
+                    if (entry.ip().protocol()!=QAbstractSocket::IPv4Protocol) continue;
+                    const auto ip=entry.ip().toString();
+                    if (!mwmp::validServerAddress(ip.toStdString()) || adapterAddresses.contains(ip)) continue;
+                    adapterAddresses.insert(ip);
+                    adapters.addItem(iface.humanReadableName()+"  |  "+ip,ip);
+                }
+        QObject::connect(&adapters,qOverload<int>(&QComboBox::activated),&dialog,[&](int index) {
+            const auto ip=adapters.itemData(index).toString();
+            if (!ip.isEmpty()) hostAddress.setText(ip);
+            adapters.setCurrentIndex(0);
+        });
+        hostForm.addRow(&adapters);
         hostForm.addRow(mtTr("Host UDP port"), &hostPort);
         hostForm.addRow(mtTr("Maximum players"), &capacity);
         hostForm.addRow(&discovery);
@@ -338,11 +360,11 @@ namespace Launcher::Multiplayer
         QPushButton browser(mtTr("Browse Servers"));
         QPushButton close(mtTr("Close"));
         QPushButton stop(mtTr("Stop & Save")), restart(mtTr("Restart")), own(mtTr("Join My Server"));
-        QHBoxLayout serverButtons;
-        serverButtons.addWidget(&host);
-        serverButtons.addWidget(&stop);
-        serverButtons.addWidget(&restart);
-        serverButtons.addWidget(&own);
+        QGridLayout serverButtons;
+        serverButtons.addWidget(&host,0,0);
+        serverButtons.addWidget(&own,0,1);
+        serverButtons.addWidget(&stop,1,0);
+        serverButtons.addWidget(&restart,1,1);
         host.setObjectName("mtPrimary"); join.setObjectName("mtPrimary");
         hostPage->addLayout(&serverButtons);
         QPushButton copyHost(mtTr("Copy connection address"));
@@ -495,7 +517,7 @@ namespace Launcher::Multiplayer
                     auto* item=new QListWidgetItem(stamp+"  |  "+id.left(8),&backupList);
                     item->setData(Qt::UserRole,id);
                 }
-                if (!backupList.count()) backupList.addItem(mtTr("No verified snapshot files found."));
+                if (!backupList.count()) backupList.addItem(mtTr("No snapshot files found."));
             }
             catch(const std::exception& e) { backupList.addItem(QString::fromUtf8(e.what())); }
         };
@@ -708,7 +730,16 @@ namespace Launcher::Multiplayer
         updateServer();
         if (controller.active()) tabs.setCurrentIndex(1);
         QObject::connect(&close, &QPushButton::clicked, &dialog, &QDialog::reject);
-        if (smokeTest) QTimer::singleShot(0, &dialog, &QDialog::reject);
+        if (smokeTest)
+        {
+            if (tabs.count()!=6 || tabs.tabText(0)!=mtTr("Join") || tabs.tabText(3)!=mtTr("Saves")
+                || localFiles.rowCount()!=fileOrder || dialog.styleSheet().isEmpty())
+                throw std::runtime_error("Multiplayer tab layout self-test failed");
+            QTimer::singleShot(0,&dialog,[&] {
+                for (int i=0;i<tabs.count();++i) if (i!=3) tabs.setCurrentIndex(i);
+                dialog.reject();
+            });
+        }
         return dialog.exec() == 2;
     }
 
@@ -756,7 +787,14 @@ namespace Launcher::Multiplayer
             try { parseManifest("[[\"../bad.esm\",1]]"); }
             catch(const std::exception&) { rejected=true; }
             if (!rejected) return 12;
-            showDialog(nullptr, {fixture}, true);
+            const auto previousLanguage=activeLanguage();
+            activeLanguage()="ru";
+            if (mtTr("Join")==QStringLiteral("Join") || mtTr("Saves")==QStringLiteral("Saves")) return 17;
+            showDialog(nullptr,{fixture},true,"Fixture","ru");
+            activeLanguage()="en";
+            if (mtTr("Join")!=QStringLiteral("Join")) return 18;
+            showDialog(nullptr,{fixture},true,"Fixture","en");
+            activeLanguage()=previousLanguage;
             return 0;
         }
         catch (...) { return 6; }
