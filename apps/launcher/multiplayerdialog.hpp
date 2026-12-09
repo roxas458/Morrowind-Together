@@ -343,7 +343,7 @@ namespace Launcher::Multiplayer
         });
         auto saveSettingsForWorld=[&](bool rename) {
             const auto id=worlds.currentData().toString();
-            if (id.isEmpty()) return;
+            if (id.isEmpty()) return false;
             const auto old=readServerProfile(root,id);
             auto label=old.label;
             if (rename)
@@ -351,14 +351,15 @@ namespace Launcher::Multiplayer
                 bool ok=false;
                 label=QInputDialog::getText(&dialog,QObject::tr("Save server profile"),
                     QObject::tr("Profile name"),QLineEdit::Normal,label,&ok).trimmed();
-                if (!ok) return;
+                if (!ok) return false;
             }
             writeServerProfile(root,captureSettings(id,label,old.contentId,old.contentProfile));
             if (rename) refreshWorlds(id);
+            return true;
         };
         QObject::connect(&saveWorld,&QPushButton::clicked,&dialog,[&] {
             if (controller.active()) return;
-            try { saveSettingsForWorld(true); status.setText(QObject::tr("Profile settings saved.")); }
+            try { if (saveSettingsForWorld(true)) status.setText(QObject::tr("Profile settings saved.")); }
             catch(const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
         auto selectedWorld=[&]() -> Profile {
@@ -416,18 +417,24 @@ namespace Launcher::Multiplayer
             prefs.setValue("name", name.text());
             prefs.setValue("address", address.text());
             prefs.setValue("port", port.value());
-            prefs.setValue("registryAddress", registry.text());
-            prefs.setValue("registryPort", registryPort.value());
-            prefs.setValue("discovery", discovery.isChecked());
+            if (worlds.currentData().toString().isEmpty())
+            {
+                prefs.setValue("registryAddress", registry.text());
+                prefs.setValue("registryPort", registryPort.value());
+                prefs.setValue("discovery", discovery.isChecked());
+            }
             prefs.sync();
             return true;
         };
         auto validateRegistry = [&] {
             if (!registry.text().isEmpty() && !mwmp::validServerAddress(registry.text().toStdString()))
             { status.setText(QObject::tr("Invalid private registry IPv4.")); return false; }
-            prefs.setValue("registryAddress", registry.text());
-            prefs.setValue("registryPort", registryPort.value());
-            prefs.sync();
+            if (worlds.currentData().toString().isEmpty())
+            {
+                prefs.setValue("registryAddress", registry.text());
+                prefs.setValue("registryPort", registryPort.value());
+                prefs.sync();
+            }
             return true;
         };
         QObject::connect(&modManager,&QPushButton::clicked,&dialog,[&] {
@@ -469,11 +476,14 @@ namespace Launcher::Multiplayer
                     saveSettingsForWorld(false);
                 }
                 const auto profile = prepareProfile(root, paths, hostAddress.text(), hostPort.value(),id,id.isEmpty());
-                prefs.setValue("hostAddress",hostAddress.text());
-                prefs.setValue("hostPort",hostPort.value());
-                prefs.setValue("hostname",hostname.text());
-                prefs.setValue("capacity",capacity.value());
-                prefs.setValue("discovery",discovery.isChecked());
+                if (id.isEmpty())
+                {
+                    prefs.setValue("hostAddress",hostAddress.text());
+                    prefs.setValue("hostPort",hostPort.value());
+                    prefs.setValue("hostname",hostname.text());
+                    prefs.setValue("capacity",capacity.value());
+                    prefs.setValue("discovery",discovery.isChecked());
+                }
                 prefs.sync();
                 QStringList args{"--config", profile.directory + "/server.cfg", "--world-save",
                     profile.directory + "/world.mtw", "--world-save-id", profile.identity,
