@@ -274,7 +274,7 @@ namespace mwmp
         if (incompatibleStorage(staged) || incompatibleStorage(stagedBackup))
             throw std::runtime_error("Temporary storage identity or format version mismatch");
         if (existing != Status::Valid && previous != Status::Valid
-            && (staged != Status::Missing || stagedBackup != Status::Missing))
+            && (staged == Status::Valid || stagedBackup == Status::Valid))
             throw std::runtime_error("Uncommitted world storage generation requires startup recovery");
         if (!path.parent_path().empty()) fs::create_directories(path.parent_path());
         {
