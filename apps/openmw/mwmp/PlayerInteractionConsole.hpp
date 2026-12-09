@@ -405,16 +405,30 @@ namespace mwmp
         else print("Unknown command. Use /mt help.");
         return true;
     }
-    inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui)
+    inline void showInteractionEvents(ClientSession& session, MWGui::WindowManager& ui, bool notify = false)
     {
+        unsigned joined = 0, left = 0;
         for (const auto& event : session.takeInteractionEvents())
         {
             const std::string label = "[" + std::to_string(event.identity.slot) + "] " + event.identity.name;
             using Kind = ClientSession::InteractionEvent::Kind;
+            if (!session.isLocalPlayer(event.guid))
+            {
+                if (event.kind == Kind::Joined) ++joined;
+                if (event.kind == Kind::Left) ++left;
+            }
             const auto text = event.kind == Kind::Joined ? label + " joined"
                 : event.kind == Kind::Left ? label + " left" : label + ": " + event.text;
             // Console::print escapes MyGUI tags. Never execute remote strings.
             ui.printToConsole("[MT] " + text + "\n", MWBase::WindowManager::sConsoleColor_Info);
+        }
+        // Coalesce bursts into one notification. Remote chat stays in the escaped console.
+        if (notify && (joined || left))
+        {
+            std::string message = "Morrowind Together:";
+            if (joined) message += " joined " + std::to_string(joined);
+            if (left) message += " left " + std::to_string(left);
+            ui.messageBox(message, MWGui::ShowInDialogueMode_Never);
         }
     }
 }
