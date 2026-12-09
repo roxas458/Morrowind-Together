@@ -19,6 +19,8 @@
 #include <QTimer>
 #include <QMessageBox>
 #include <cmath>
+#include <QStringList>
+#include <string>
 #include <stdexcept>
 #include <components/openmw-mp/ServerAddress.hpp>
 #include <components/openmw-mp/Version.hpp>
@@ -102,7 +104,7 @@ namespace Launcher::Multiplayer
     struct RemoteMods
     {
         ModList entries;
-        bool complete=false, buildMatches=false, enforced=false;
+        bool complete=false, buildMatches=false, enforced=false, cancelled=false;
         QString error;
     };
 
@@ -184,6 +186,8 @@ namespace Launcher::Multiplayer
                         }
                         if (!valid) continue;
                     }
+                    if (rows.contains(index) && (rows[index].name!=entry.name || rows[index].hashes!=entry.hashes))
+                    { fail(QObject::tr("Server changed a content requirement during retrieval.")); return; }
                     rows.insert(index,entry);
                 }
                 label.setText(QObject::tr("Received %1 / %2 requirements").arg(rows.size()).arg(total));
@@ -209,7 +213,7 @@ namespace Launcher::Multiplayer
         QTimer::singleShot(0,&dialog,tick);
         dialog.exec();
         timer.stop();
-        if (!result.complete && result.error.isEmpty()) result.error=QObject::tr("Check cancelled.");
+        if (!result.complete && result.error.isEmpty()) { result.cancelled=true; result.error=QObject::tr("Check cancelled."); }
         return result;
     }
 
