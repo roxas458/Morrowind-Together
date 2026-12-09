@@ -2407,6 +2407,16 @@ namespace MWWorld
         return ptr.isInCell() && mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
     }
 
+    bool World::mtRequestDoor(const Ptr& ptr)
+    {
+        return mMtContainerAuthorityActive && mMtDoorRequestHandler
+            && !ptr.isEmpty() && ptr.isInCell() && ptr.getType() == ESM::REC_DOOR
+            && !ptr.getCellRef().getTeleport() && !ptr.getCellRef().isLocked()
+            && ptr.getCellRef().getTrap().empty() && ptr.getClass().getScript(ptr).empty()
+            && !ptr.getRefData().getLuaScripts() && ptr.getRefData().isEnabled()
+            && ptr.getCellRef().getCount() > 0 && mMtDoorRequestHandler(ptr);
+    }
+
     bool World::mtRecordActivatorUse(const Ptr& ptr)
     {
         if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_ACTI) return true;
