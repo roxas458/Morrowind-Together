@@ -652,7 +652,7 @@ void Launcher::MainDialog::play()
     offline.setProcessEnvironment(env);
     if (!offline.startDetached())
     {
-        QMessageBox::warning(this, tr("Launch failed"), Multiplayer::mtTr("Cannot start the packaged game client."));
+        QMessageBox::warning(this, Multiplayer::mtTr("Launch failed"), Multiplayer::mtTr("Cannot start the packaged game client."));
         return;
     }
     qApp->quit();
