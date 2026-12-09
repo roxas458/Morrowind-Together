@@ -90,7 +90,7 @@ namespace  mwmp
         static Networking *getPtr();
 
         void postInit();
-        void configureWorldStorage(const std::filesystem::path& path, const std::string& identity);
+        void configureWorldStorage(const std::filesystem::path& path, const std::string& identity, bool initializeEmpty = false);
 
         PacketPreInit::PluginContainer &getSamples();
     private:
