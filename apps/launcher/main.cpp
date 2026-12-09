@@ -73,6 +73,21 @@ int runLauncher(int argc, char* argv[])
 int main(int argc, char* argv[])
 {
 #ifdef MT_LAUNCHER
+    if (argc == 5 && std::string_view(argv[1]) == "--mt-mod-manager-test")
+    {
+        QApplication app(argc, argv);
+        try
+        {
+            QFile file(QString::fromLocal8Bit(argv[4]));
+            if (!file.open(QIODevice::ReadOnly) || file.size()>512*1024) return 14;
+            const auto local=Launcher::Multiplayer::parseManifest(file.read(512*1024+1));
+            const auto remote=Launcher::Multiplayer::fetchServerMods(nullptr,QString::fromLatin1(argv[2]),
+                QString::fromLatin1(argv[3]).toInt());
+            if (!remote.complete || !remote.buildMatches || !remote.enforced) return 14;
+            return Launcher::Multiplayer::modsMatch(local,remote.entries)?0:13;
+        }
+        catch (const std::exception&) { return 14; }
+    }
     if (argc == 5 && std::string_view(argv[1]) == "--mt-managed-test")
     {
         QApplication app(argc, argv);
