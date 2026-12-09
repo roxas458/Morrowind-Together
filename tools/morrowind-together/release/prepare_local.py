@@ -1,6 +1,7 @@
 """Create an isolated loopback test-server profile from your own ordered ESM/ESP files."""
 import argparse
 import hashlib
+import ipaddress
 import json
 from pathlib import Path
 import zlib
@@ -9,7 +10,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("content", nargs="+", type=Path, help="Local content files in client load order")
     parser.add_argument("--profile", default="local-profile", help="New folder name inside the package")
+    parser.add_argument("--bind-address", default="127.0.0.1", help="IPv4 of your trusted LAN/VPN adapter; defaults to loopback")
     args = parser.parse_args()
+    try:
+        address = ipaddress.IPv4Address(args.bind_address)
+        if address.packed[0] == 0 or address.packed[0] >= 224:
+            raise ValueError("not a unicast IPv4 address")
+    except ValueError:
+        parser.error("Use an explicit unicast IPv4 adapter address; never 0.0.0.0")
     if not args.profile or not all(c.isascii() and (c.isalnum() or c in "_-") for c in args.profile):
         parser.error("Use an ASCII folder name (letters, digits, underscore or hyphen)")
     root = Path(__file__).resolve().parent
@@ -46,7 +54,7 @@ def main():
     lua += ["end", "function OnServerPostInit()", '    tes3mp.LogMessage(1, "MT_LOCAL_SERVER_READY")', "end"]
     (scripts / "local.lua").write_text("\n".join(lua) + "\n", encoding="ascii")
     (profile / "server.cfg").write_text(
-        "[General]\nlocalAddress = 127.0.0.1\nport = 25565\nmaximumPlayers = 4\n"
+        f"[General]\nlocalAddress = {address}\nport = 25565\nmaximumPlayers = 4\n"
         "hostname = Morrowind Together local test\nlogLevel = 1\npassword =\n"
         f"[Plugins]\nhome = ./{args.profile}/server\nplugins = local.lua\n"
         "[MasterServer]\nenabled = false\naddress = localhost\nport = 25561\nrate = 10000\n",
@@ -57,7 +65,8 @@ def main():
         f'tes3mp-server.exe --config "{args.profile}/server.cfg" --world-save "{args.profile}/world.mtw" --world-save-id {identity}\n'
         'pause\n', encoding="ascii")
     print(f"Created {profile}. Start start-server.cmd. Use matching ordered content in both clients.")
-    print("Loopback only; no commercial content copied. Stop the server normally before backing up saves.")
+    print(f"Server bind address: {address}:25565. Use only a trusted private LAN/VPN; no public exposure.")
+    print("No commercial content copied. Stop the server normally before backing up saves.")
 
 if __name__ == "__main__":
     main()
