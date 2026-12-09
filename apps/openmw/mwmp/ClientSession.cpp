@@ -233,7 +233,16 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
     disconnect();
     try
     {
-        const int result = connectImpl(port, manifest, name, address);
+        int result = connectImpl(port, manifest, name, address);
+        // Retry only before transport acceptance. Use a fresh peer/socket, never
+        // replay a rejected manifest or an application handshake.
+        if (result == 9)
+        {
+            disconnect();
+            std::cerr << "MT_CLIENT_TRANSPORT_RETRY\n";
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            result = connectImpl(port, manifest, name, address);
+        }
         if (result != 0)
         {
             disconnect();
@@ -372,8 +381,8 @@ int mwmp::ClientSession::connectImpl(unsigned short port, const ClientManifest& 
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-    std::cerr << "MT_CLIENT_TIMEOUT stage=" << static_cast<int>(stage) << std::endl;
-    return 8;
+    std::cerr << ("MT_CLIENT_TIMEOUT stage=" + std::to_string(static_cast<int>(stage)) + "\n") << std::flush;
+    return stage == Stage::Connecting ? 9 : 8;
 }
 
 bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::array<float, 3>& position,
@@ -1208,6 +1217,9 @@ namespace
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
+        std::cerr << ("MT_RENDER_PEER_TIMEOUT seen=" + std::to_string(seen)
+            + " roster=" + std::to_string(session.roster().size())
+            + " remote=" + std::to_string(session.remoteSnapshots().size()) + "\n") << std::flush;
         return 34;
     }
 
