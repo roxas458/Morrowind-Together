@@ -25,6 +25,7 @@
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
 #include <components/openmw-mp/Packets/Object/ObjectSnapshot.hpp>
 #include <chrono>
+#include <functional>
 #include <map>
 
 class MasterClient;
@@ -56,7 +57,7 @@ namespace  mwmp
         int getAvgPing(RakNet::AddressOrGUID) const;
         unsigned short getPort() const;
 
-        int mainLoop(bool headless = false);
+        int mainLoop(bool headless = false, const std::function<void()>& discoveryTick = {});
 
         void stopServer(int code);
 
