@@ -3,6 +3,11 @@
 #include <QCoreApplication>
 #include <QCheckBox>
 #include "serverbrowser.hpp"
+#include "managedserver.hpp"
+#include <QPlainTextEdit>
+#include <QScrollBar>
+#include <QGroupBox>
+#include <QHBoxLayout>
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QDir>
@@ -38,6 +43,13 @@ namespace Launcher::Multiplayer
         if (name.isEmpty() || name.toUtf8().size() > 32) return false;
         for (auto c : name)
             if (c.unicode() < 32 || c.unicode() > 126 || c == QLatin1Char('#')) return false;
+        return true;
+    }
+
+    inline bool validHostname(const QString& name)
+    {
+        if (name.trimmed().isEmpty() || name.toUtf8().size() > 100) return false;
+        for (auto c : name) if (c.unicode() < 32 || c.unicode() > 126) return false;
         return true;
     }
 
@@ -148,6 +160,8 @@ namespace Launcher::Multiplayer
         QSettings prefs(root.absoluteFilePath("mt-launcher.ini"), QSettings::IniFormat);
         QDialog dialog(parent);
         dialog.setWindowTitle(QObject::tr("Morrowind Together - Multiplayer"));
+        dialog.resize(700, 740);
+        auto& controller = managedServer();
         QVBoxLayout layout(&dialog);
         QLabel intro(QObject::tr("Use the selected OpenMW content profile. Connect only to a trusted private LAN or VPN."));
         intro.setWordWrap(true);
@@ -170,8 +184,22 @@ namespace Launcher::Multiplayer
         discovery.setChecked(prefs.value("discovery",true).toBool());
         form.addRow(QObject::tr("Registry IPv4"), &registry);
         form.addRow(QObject::tr("Registry port"), &registryPort);
-        form.addRow(&discovery);
         layout.addLayout(&form);
+        QGroupBox hostGroup(QObject::tr("Host a private server"));
+        QFormLayout hostForm(&hostGroup);
+        QLineEdit hostAddress(prefs.value("hostAddress", "127.0.0.1").toString());
+        QSpinBox hostPort; hostPort.setRange(1,65535);
+        hostPort.setValue(prefs.value("hostPort",25565).toInt());
+        QLineEdit hostname(prefs.value("hostname","Morrowind Together private test").toString());
+        hostname.setMaxLength(100);
+        QSpinBox capacity; capacity.setRange(1,64);
+        capacity.setValue(prefs.value("capacity",4).toInt());
+        hostForm.addRow(QObject::tr("Server name"), &hostname);
+        hostForm.addRow(QObject::tr("Host adapter IPv4"), &hostAddress);
+        hostForm.addRow(QObject::tr("Host UDP port"), &hostPort);
+        hostForm.addRow(QObject::tr("Maximum players"), &capacity);
+        hostForm.addRow(&discovery);
+        layout.addWidget(&hostGroup);
         QLabel status(QObject::tr("Start a server on the host PC, then join using its address."));
         status.setWordWrap(true);
         layout.addWidget(&status);
@@ -179,7 +207,21 @@ namespace Launcher::Multiplayer
         QPushButton join(QObject::tr("Join Game / Direct Connect"));
         QPushButton browser(QObject::tr("Browse Servers"));
         QPushButton close(QObject::tr("Close"));
-        layout.addWidget(&host);
+        QPushButton stop(QObject::tr("Stop & Save")), restart(QObject::tr("Restart")), own(QObject::tr("Join My Server"));
+        QHBoxLayout serverButtons;
+        serverButtons.addWidget(&host);
+        serverButtons.addWidget(&stop);
+        serverButtons.addWidget(&restart);
+        serverButtons.addWidget(&own);
+        layout.addLayout(&serverButtons);
+        QLabel serverState;
+        serverState.setWordWrap(true);
+        layout.addWidget(&serverState);
+        QPlainTextEdit logs;
+        logs.setReadOnly(true);
+        logs.setPlaceholderText(QObject::tr("Server log will appear here"));
+        logs.setMinimumHeight(140);
+        layout.addWidget(&logs,1);
         layout.addWidget(&browser);
         layout.addWidget(&join);
         layout.addWidget(&close);
@@ -217,40 +259,41 @@ namespace Launcher::Multiplayer
             catch (const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
         QObject::connect(&host, &QPushButton::clicked, &dialog, [&] {
-            if (!validate() || !validateRegistry()) return;
-            if (discovery.isChecked() && port.value() == 65535) { status.setText(QObject::tr("Discovery needs a game port below 65535.")); return; }
+            if (controller.active() || !validateRegistry()) return;
+            if (!mwmp::validServerAddress(hostAddress.text().toStdString()) || !validHostname(hostname.text()))
+            { status.setText(QObject::tr("Enter your adapter IPv4 and a valid ASCII server name (1-100 bytes).")); return; }
+            if (discovery.isChecked() && hostPort.value() == 65535) { status.setText(QObject::tr("Discovery needs a game port below 65535.")); return; }
             if (QMessageBox::question(&dialog, QObject::tr("Start private server"),
                 QObject::tr("Start one server for this content profile? Use only your own adapter address and a trusted private network. Do not start a second server on the same save.")) != QMessageBox::Yes) return;
             try
             {
-                const auto profile = prepareProfile(root, paths, address.text(), port.value());
-                QProcess server;
-                server.setProgram(root.absoluteFilePath("tes3mp-server.exe"));
-                server.setWorkingDirectory(root.absolutePath());
+                const auto profile = prepareProfile(root, paths, hostAddress.text(), hostPort.value());
+                prefs.setValue("hostAddress",hostAddress.text());
+                prefs.setValue("hostPort",hostPort.value());
+                prefs.setValue("hostname",hostname.text());
+                prefs.setValue("capacity",capacity.value());
+                prefs.setValue("discovery",discovery.isChecked());
+                prefs.sync();
                 QStringList args{"--config", profile.directory + "/server.cfg", "--world-save",
-                    profile.directory + "/world.mtw", "--world-save-id", profile.identity};
+                    profile.directory + "/world.mtw", "--world-save-id", profile.identity,
+                    "--mt-managed", "--headless", "--no-logs", "--mt-hostname", hostname.text(),
+                    "--mt-max-players", QString::number(capacity.value())};
                 if (discovery.isChecked())
                 {
                     args << "--mt-discovery";
                     if (!registry.text().isEmpty())
                         args << "--mt-master-address" << registry.text() << "--mt-master-port" << QString::number(registryPort.value());
                 }
-                server.setArguments(args);
-#ifdef Q_OS_WIN
-                server.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
-                    args->flags &= ~CREATE_NO_WINDOW;
-                    args->flags |= CREATE_NEW_CONSOLE;
-                    args->startupInfo->dwFlags &= ~STARTF_USESTDHANDLES;
-                });
-#endif
-                if (!server.startDetached()) throw std::runtime_error("Cannot start dedicated server");
-                host.setEnabled(false);
-                status.setText(QObject::tr("Server process launched. Wait for the network-loop startup message in its console, then click Join Game. Stop the server normally before backing up saves."));
+                if (!controller.start(root.absoluteFilePath("tes3mp-server.exe"),root.absolutePath(),args,
+                    hostAddress.text(),hostPort.value())) throw std::runtime_error("Server already running");
+                status.setText(QObject::tr("Starting managed server. Join My Server becomes available after native readiness."));
             }
             catch (const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
-        QObject::connect(&join, &QPushButton::clicked, &dialog, [&] {
+        auto joinGame = [&] {
             if (!validate()) return;
+            if (controller.active() && address.text() == controller.address() && port.value() == controller.port() && !controller.isReady())
+            { status.setText(QObject::tr("Your server is not ready yet.")); return; }
             QProcess client;
             client.setProgram(root.absoluteFilePath("tes3mp.exe"));
             client.setWorkingDirectory(root.absolutePath());
@@ -260,7 +303,39 @@ namespace Launcher::Multiplayer
             client.setProcessEnvironment(env);
             if (client.startDetached()) dialog.accept();
             else status.setText(QObject::tr("Cannot start game client."));
+        };
+        QObject::connect(&join, &QPushButton::clicked, &dialog, joinGame);
+        QObject::connect(&own, &QPushButton::clicked, &dialog, [&] {
+            if (!controller.isReady()) return;
+            address.setText(controller.address()); port.setValue(controller.port());
+            joinGame();
         });
+        QObject::connect(&stop, &QPushButton::clicked, &dialog, [&] { controller.stop(); });
+        QObject::connect(&restart, &QPushButton::clicked, &dialog, [&] { controller.stop(true); });
+        auto updateServer = [&] {
+            const bool active = controller.active();
+            host.setEnabled(!active);
+            hostGroup.setEnabled(!active);
+            registry.setEnabled(!active); registryPort.setEnabled(!active);
+            stop.setEnabled(active && !controller.isStopping());
+            restart.setEnabled(controller.isReady());
+            own.setEnabled(controller.isReady());
+            serverState.setText(QObject::tr("Server: %1 | Players: %2 | Endpoint: %3:%4")
+                .arg(controller.status(),controller.players(),controller.address()).arg(controller.port()));
+            const auto output = controller.log();
+            if (logs.toPlainText() != output)
+            {
+                auto* scrollbar = logs.verticalScrollBar();
+                const bool atEnd = scrollbar->value() == scrollbar->maximum();
+                const int old = scrollbar->value();
+                logs.setPlainText(output);
+                scrollbar->setValue(atEnd ? scrollbar->maximum() : old);
+            }
+        };
+        QTimer serverTimer;
+        QObject::connect(&serverTimer,&QTimer::timeout,&dialog,updateServer);
+        serverTimer.start(250);
+        updateServer();
         QObject::connect(&close, &QPushButton::clicked, &dialog, &QDialog::reject);
         if (smokeTest) QTimer::singleShot(0, &dialog, &QDialog::reject);
         dialog.exec();
@@ -282,7 +357,8 @@ namespace Launcher::Multiplayer
             if (p.directory != repeat.directory || readFile(p.directory + "/world.mtw") != "save sentinel") return 3;
             const auto args = clientArguments("26.1.2.3", 25565, "Guest", root);
             if (args.value(1) != "26.1.2.3" || args.value(3) != "25565" || args.value(5) != "Guest") return 4;
-            if (mwmp::validServerAddress("0.0.0.0") || validName("bad#name")) return 5;
+            if (mwmp::validServerAddress("0.0.0.0") || validName("bad#name") || !validHostname("Private server")
+                || validHostname(" ") || validHostname("bad\nname")) return 5;
             showDialog(nullptr, {fixture}, true);
             return 0;
         }
