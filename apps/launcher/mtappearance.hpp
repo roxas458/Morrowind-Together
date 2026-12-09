@@ -215,7 +215,9 @@ namespace Launcher::Multiplayer
             {QString::fromUtf8("Save management"),QString::fromUtf8("Управление сохранениями")},
             {QString::fromUtf8("Private network only"),QString::fromUtf8("Только приватная сеть")},
             {QString::fromUtf8("Select or create a world on the Host tab."),QString::fromUtf8("Выберите или создайте мир на вкладке сервера.")},
-            {QString::fromUtf8("Launch failed"),QString::fromUtf8("Ошибка запуска")}
+            {QString::fromUtf8("Launch failed"),QString::fromUtf8("Ошибка запуска")},
+            {QString::fromUtf8("Choose local adapter"),QString::fromUtf8("Выбрать локальный адаптер")},
+            {QString::fromUtf8("No snapshot files found."),QString::fromUtf8("Файлы резервных копий не найдены.")}
         };
         const auto key=QString::fromUtf8(source);
         return dictionary.value(key,key);
@@ -251,6 +253,7 @@ namespace Launcher::Multiplayer
             QCheckBox:disabled, QLabel:disabled { color: #8e8573; }
             QPlainTextEdit { font-family: Consolas, monospace; }
             QScrollArea { background: transparent; border: none; }
+            QWidget#mtPage { background: #211f19; }
             QToolTip { background: #30291e; color: #f0dfbd; border: 1px solid #a68a53; }
         )QSS"));
     }
