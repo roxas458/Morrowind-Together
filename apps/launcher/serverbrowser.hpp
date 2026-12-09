@@ -24,7 +24,7 @@ namespace Launcher::Multiplayer
 {
     inline bool browseServers(QWidget* parent, QLineEdit& address, QSpinBox& port,
         const QString& registryAddress, int registryPort, const QString& contentIdentity, bool test = false,
-        const std::function<void(const QString&,int)>& inspectMods = {})
+        const std::function<void(QWidget*,const QString&,int)>& inspectMods = {})
     {
         QDialog window(parent);
         window.setWindowTitle(QObject::tr("Morrowind Together - Server Browser (private test)"));
@@ -94,7 +94,7 @@ namespace Launcher::Multiplayer
         QObject::connect(&inspect,&QPushButton::clicked,&window,[&] {
             const int row=table.currentRow();
             if (inspectMods && inspect.isEnabled() && row>=0 && table.item(row,1))
-                inspectMods(table.item(row,1)->data(Qt::UserRole).toString(),table.item(row,1)->data(Qt::UserRole+1).toInt());
+                inspectMods(&window,table.item(row,1)->data(Qt::UserRole).toString(),table.item(row,1)->data(Qt::UserRole+1).toInt());
         });
         QObject::connect(&select, &QPushButton::clicked, &window, choose);
         QObject::connect(&table, &QTableWidget::cellDoubleClicked, &window, [&](int, int){ choose(); });
