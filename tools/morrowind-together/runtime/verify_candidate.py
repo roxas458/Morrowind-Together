@@ -17,7 +17,7 @@ def main():
     second = work / "MT-second.esp"
     second.write_bytes(b"second fixture")
     def python(script, *argv, expected=0):
-        result = subprocess.run([sys.executable, str(package / script), *map(str, argv)], cwd=package, timeout=30)
+        result = subprocess.run([sys.executable, str(package / "tools" / script), *map(str, argv)], cwd=package, timeout=30)
         if result.returncode != expected:
             raise RuntimeError(f"{script}: expected {expected}, got {result.returncode}")
     python("prepare_local.py", fixture, second, "--profile", "rc-order-test")
