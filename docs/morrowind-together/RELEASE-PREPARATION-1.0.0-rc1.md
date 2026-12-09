@@ -1,5 +1,13 @@
 # Community testing checklist — 1.0.0 RC1
 
+## Maintainer: manual validation and publishing
+
+The current historical default branch 0.8.1 does not contain this workflow. To make the manual Run workflow control available, configure the RC1 branch as the default in repository Settings, or explicitly install a manual workflow entry point on the default branch. Do not enable push triggers.
+
+In Actions, select the Community Testing Prerelease workflow and the prerelease-1.0.0-rc1 branch. Leave both checkboxes off for build-only validation. After reviewing upstream and dependency source/license redistribution obligations, explicitly enable both publish_prerelease and redistribution_reviewed to run validation and publish the pre-release upon success. The separate publish job verifies the candidate's commit, protocol, file hashes and version before creating a unique tag and release. It does not replace existing tags/releases. If tagging succeeds but publication fails, inspect the existing tag before a retry.
+
+The uploaded Actions artifact is directly extractable once. The optional GitHub Releases job creates a standalone ZIP and SHA256 sidecar. Share the actual release URL only after successful publication. GitHub Actions permission restrictions can prevent publishing; in that case publish the verified candidate manually after reviewing the same obligations.
+
 Before inviting testers, run the manual Windows validation workflow from the RC1 branch. Do not distribute an older successful build as RC1. Use a clean test install and a fresh world. All peers must use the exact same build. Check the release notes in docs/MT-RELEASE-NOTES.md.
 
 Report the build commit, Windows version, host/guest, enabled mod list, reproduction steps and relevant redacted logs. Check connections/reconnections, movement and animation, NPCs, combat, inventory, dialogue, quests, time/weather, cell transitions, server stop/restart and backup/restore. Real multiplayer support remains experimental.
