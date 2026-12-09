@@ -1,4 +1,5 @@
 #pragma once
+#include <components/openmw-mp/RuntimeSelection.hpp>
 #include "ObjectCapture.hpp"
 #include <components/openmw-mp/ObjectBinding.hpp>
 
@@ -11,11 +12,13 @@ namespace mwmp
         if (!store) return {};
         const auto cell = captureCell(*store->getCell());
         if (cell != batch.cell || cell.kind == CellKind::Unavailable) return {};
+        const RequestedStaticRefs requested(batch.objects);
         ObjectBindingIndex<MWWorld::Ptr> index;
-        store->forEach([&](const MWWorld::Ptr& ptr) {
+        if (!requested.empty()) store->forEach([&](const MWWorld::Ptr& ptr) {
+            const auto ref = ptr.getCellRef().getRefNum();
+            if (!requested.contains(ref.mContentFile, ref.mIndex)) return true;
             const auto kind = nativeObjectKind(ptr);
             if (!kind) return true;
-            const auto ref = ptr.getCellRef().getRefNum();
             const auto base = ptr.getCellRef().getRefId();
             if (ref.hasContentFile() && ref.mIndex && base.is<ESM::StringRefId>())
                 index.add(ref.mContentFile, ref.mIndex, base.getRefIdString(), *kind, ptr);
