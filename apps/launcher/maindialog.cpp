@@ -76,13 +76,13 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
 
     createIcons();
 #ifdef MT_LAUNCHER
-    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.5"));
-    auto* multiplayer = toolBar->addAction(tr("Multiplayer"));
+    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.6"));
+    auto* multiplayer = toolBar->addAction(Multiplayer::mtTr("Multiplayer"));
     connect(multiplayer, &QAction::triggered, this, [this] {
         if (!writeSettings()) return;
         if (!mGameSettings.hasMaster())
         {
-            QMessageBox::warning(this, tr("No game selected"), tr("Select your game files on the Data Files page first."));
+            QMessageBox::warning(this, Multiplayer::mtTr("No game selected"), Multiplayer::mtTr("Select your game files on the Data Files page first."));
             return;
         }
         auto paths = mDataFilesPage->selectedFilePaths();
@@ -93,14 +93,14 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
             if (entry.value != "builtin.omwscripts") configured.append(entry.value);
         if (selected.isEmpty() || selected != configured)
         {
-            QMessageBox::warning(this, tr("Content profile mismatch"),
-                tr("Some configured files are missing or differ from the selected load order. Check Data Files before hosting or joining."));
+            QMessageBox::warning(this, Multiplayer::mtTr("Content profile mismatch"),
+                Multiplayer::mtTr("Some configured files are missing or differ from the selected load order. Check Data Files before hosting or joining."));
             return;
         }
         if (Multiplayer::showDialog(this, paths, false, mLauncherSettings.getCurrentContentListName()))
             enableDataPage();
     });
-    buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Play offline"));
+    buttonBox->button(QDialogButtonBox::Ok)->setText(Multiplayer::mtTr("Play offline"));
 #endif
 
     QWidget* spacer = new QWidget();
@@ -587,8 +587,8 @@ void Launcher::MainDialog::closeEvent(QCloseEvent* event)
     if (Multiplayer::managedServer().active())
     {
         event->ignore();
-        if (QMessageBox::question(this,tr("Server running"),
-            tr("Save and stop the managed server? Close the launcher again after the server stops.")) == QMessageBox::Yes)
+        if (QMessageBox::question(this,Multiplayer::mtTr("Server running"),
+            Multiplayer::mtTr("Save and stop the managed server? Close the launcher again after the server stops.")) == QMessageBox::Yes)
             Multiplayer::managedServer().stop();
         return;
     }
@@ -619,7 +619,7 @@ void Launcher::MainDialog::play()
 #ifdef MT_LAUNCHER
     if (Multiplayer::managedServer().active())
     {
-        QMessageBox::warning(this,tr("Server running"),tr("Stop the managed server before launching offline or closing the launcher."));
+        QMessageBox::warning(this,Multiplayer::mtTr("Server running"),Multiplayer::mtTr("Stop the managed server before launching offline or closing the launcher."));
         return;
     }
 #endif
@@ -652,7 +652,7 @@ void Launcher::MainDialog::play()
     offline.setProcessEnvironment(env);
     if (!offline.startDetached())
     {
-        QMessageBox::warning(this, tr("Launch failed"), tr("Cannot start the packaged game client."));
+        QMessageBox::warning(this, tr("Launch failed"), Multiplayer::mtTr("Cannot start the packaged game client."));
         return;
     }
     qApp->quit();
