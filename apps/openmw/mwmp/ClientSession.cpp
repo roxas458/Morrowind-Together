@@ -1749,6 +1749,25 @@ namespace
         return !validObjectBatch(batch);
     }
 
+    bool gameplayItemCodecTest()
+    {
+        using namespace mwmp;
+        const auto room = PlayerCell::interior("mt-gameplay");
+        ObjectState chest{0, 88, "fixture-chest", ObjectKind::Container};
+        chest.container = {true, {{"fixture-book", 2}, {"fixture-shirt", 1}}};
+        const ObjectState book{0, 89, "fixture-book", ObjectKind::GroundItem};
+        const ObjectState clothing{-1, 90, "fixture-shirt", ObjectKind::GroundItem, true, 2};
+        const ObjectBatch batch{1, room, {chest, book, clothing}, true};
+        RakNet::BitStream packet;
+        if (!writeObjectBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{}; RakNet::RakNetGUID guid; ObjectBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !packet.Read(guid)
+            || !readObjectBatch(packet, decoded) || decoded.objects != batch.objects) return false;
+        const ContainerSnapshot next{true, {{"fixture-book", 1}, {"fixture-shirt", 2}}};
+        const auto delta = planContainerDelta(chest.container, next);
+        return delta && *delta == ContainerDelta{{"fixture-book", -1}, {"fixture-shirt", 1}};
+    }
+
     bool groundItemTest()
     {
         using namespace mwmp;
@@ -2542,6 +2561,7 @@ namespace
     int runSnapshotProbe(unsigned short port, bool first)
     {
         static_assert(mwmp::gameplayCompatibilitySelfTest());
+        if (!gameplayItemCodecTest()) return 95;
         std::cout << "MT_GAMEPLAY_COMPATIBILITY_OK" << std::endl;
         if (!mwmp::runtimeSelectionSelfTest() || !mwmp::clientRuntimeWindowSelfTest()) return 94;
         std::cout << "MT_CLIENT_RUNTIME_POLICY_OK" << std::endl;
