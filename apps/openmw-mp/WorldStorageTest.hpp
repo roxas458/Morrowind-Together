@@ -120,5 +120,53 @@ namespace mwmp
         try { savePersistentWorld(path, identity, state); } catch (const std::exception&) { refused = true; }
         requireWorldStorageTest(refused && readPersistentWorld(path, identity, loaded) == Status::Valid
             && loaded.world.values.hour == 8.f && readPersistentWorld(backup, "different-profile", loaded) == Status::Valid);
+
+        // Startup must refuse incompatible generations before admitting players.
+        refused = false;
+        try { loadPersistentWorld(path, identity, loaded); } catch (const std::exception&) { refused = true; }
+        requireWorldStorageTest(refused);
+        const auto recovery = directory / "interrupted.mtw";
+        const auto recoveryBackup = storageSibling(recovery, ".bak");
+        const auto recoveryStage = storageSibling(recovery, ".tmp");
+        const auto recoveryBackupStage = storageSibling(recovery, ".bak.tmp");
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::NewWorld
+            && !loaded.world.revision);
+        savePersistentWorld(recovery, identity, state);
+        fs::rename(recovery, recoveryStage);
+        // A direct save must not truncate the only valid staged generation.
+        refused = false;
+        try { savePersistentWorld(recovery, identity, state); } catch (const std::exception&) { refused = true; }
+        requireWorldStorageTest(refused && readPersistentWorld(recoveryStage, identity, loaded) == Status::Valid);
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::RecoveredTemporary
+            && loaded.world.values.hour == 9.f && loaded.quests == state.quests
+            && !fs::exists(recoveryStage));
+        requireWorldStorageTest(readPersistentWorld(recovery, identity, loaded) == Status::Valid);
+        auto newer = state;
+        ++newer.world.revision; newer.world.values.hour = 10.f;
+        savePersistentWorld(recovery, identity, newer);
+        fs::copy_file(recovery, recoveryStage);
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::Primary
+            && loaded.world.values.hour == 10.f);
+        { std::ofstream corrupt(recovery, std::ios::binary | std::ios::trunc); corrupt << "invalid"; }
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::Backup
+            && loaded.world.values.hour == 9.f && fs::exists(recoveryStage));
+        fs::remove(recoveryBackup);
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::RecoveredTemporary
+            && loaded.world.values.hour == 10.f && !fs::exists(recoveryStage));
+        fs::rename(recovery, recoveryBackupStage);
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::RecoveredBackupTemporary
+            && loaded.world.values.hour == 10.f && !fs::exists(recoveryBackupStage));
+        // Wrong-identity staged files are preserved even beside a valid primary.
+        fs::copy_file(other, recoveryStage);
+        refused = false;
+        try { savePersistentWorld(recovery, identity, state); } catch (const std::exception&) { refused = true; }
+        requireWorldStorageTest(refused && readPersistentWorld(recoveryStage, "different-profile", loaded) == Status::Valid
+            && readPersistentWorld(recovery, identity, loaded) == Status::Valid && loaded.world.values.hour == 10.f);
+        fs::remove(recoveryStage);
+        fs::remove(recovery);
+        { std::ofstream corrupt(recoveryStage, std::ios::binary | std::ios::trunc); corrupt << "partial"; }
+        refused = false;
+        try { loadPersistentWorld(recovery, identity, loaded); } catch (const std::exception&) { refused = true; }
+        requireWorldStorageTest(refused && !fs::exists(recovery) && fs::exists(recoveryStage));
     }
 }
