@@ -9,7 +9,7 @@ $build = (Resolve-Path $BuildDir).Path
 $deps = (Resolve-Path $DependencyDir).Path
 if (Test-Path $OutputDir) { throw 'Output directory must not exist' }
 $out = (New-Item -ItemType Directory $OutputDir).FullName
-$name = 'Morrowind-Together-0.9.8.1-Windows-x64'
+$name = 'Morrowind-Together-0.9.9-Windows-x64'
 $stage = Join-Path $out $name
 New-Item -ItemType Directory $stage | Out-Null
 & cmake --install $build --config Release --prefix $stage
@@ -39,14 +39,15 @@ Get-ChildItem (Join-Path $deps 'share') -Directory | ForEach-Object {
 }
 if (-not (Get-ChildItem $notices -File | Select-Object -First 1)) { throw 'Dependency notices missing' }
 Copy-Item tools/morrowind-together/release/prepare_local.py $stage
-Copy-Item docs/morrowind-together/RELEASE-PREPARATION-0.9.8.1.md (Join-Path $stage 'MT-README.md')
-Copy-Item docs/morrowind-together/RELEASE-NOTES-0.9.8.1.md (Join-Path $stage 'MT-RELEASE-NOTES.md')
+Copy-Item tools/morrowind-together/release/verify_profile.py $stage
+Copy-Item docs/morrowind-together/RELEASE-PREPARATION-0.9.9.md (Join-Path $stage 'MT-README.md')
+Copy-Item docs/morrowind-together/RELEASE-NOTES-0.9.9.md (Join-Path $stage 'MT-RELEASE-NOTES.md')
 Copy-Item tools/morrowind-together/release/start-client.cmd $stage
 $commit = (& git rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Missing source commit' }
-@{version='0.9.8.1';protocol=49;platform='Windows-x64';sourceCommit=$commit;channel='lan-test-candidate'} |
+@{version='0.9.9';protocol=49;platform='Windows-x64';sourceCommit=$commit;channel='release-candidate'} |
     ConvertTo-Json | Set-Content (Join-Path $stage 'MT-BUILD.json') -Encoding ascii
-foreach ($required in @('tes3mp.exe','tes3mp-server.exe','openmw.cfg','defaults.bin','gamecontrollerdb.txt','resources/version','LICENSE.txt','AUTHORS.txt','prepare_local.py','start-client.cmd')) {
+foreach ($required in @('tes3mp.exe','tes3mp-server.exe','openmw.cfg','defaults.bin','gamecontrollerdb.txt','resources/version','LICENSE.txt','AUTHORS.txt','prepare_local.py','verify_profile.py','start-client.cmd')) {
     if (-not (Test-Path (Join-Path $stage $required) -PathType Leaf)) { throw "Missing package file: $required" }
 }
 $forbidden = Get-ChildItem $stage -Recurse -File | Where-Object {
@@ -75,7 +76,7 @@ Push-Location $testDir
 try {
     $env:PATH = "$testDir;$env:SystemRoot/System32;$env:SystemRoot"
     $version = & .\tes3mp-server.exe --version
-    if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch 'Morrowind Together 0\.9\.8\.1.*Protocol 49') { throw "Packaged server version failed: $version" }
+    if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch 'Morrowind Together 0\.9\.9.*Protocol 49') { throw "Packaged server version failed: $version" }
     & .\tes3mp-server.exe --check-config tes3mp-server-default.cfg
     if ($LASTEXITCODE -ne 0) { throw 'Packaged server config failed' }
     $client = Start-Process -FilePath (Join-Path $testDir 'tes3mp.exe') -ArgumentList '--version' -PassThru
