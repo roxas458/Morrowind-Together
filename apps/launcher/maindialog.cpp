@@ -21,6 +21,9 @@
 #include "graphicspage.hpp"
 #include "importpage.hpp"
 #include "settingspage.hpp"
+#ifdef MT_LAUNCHER
+#include "multiplayerdialog.hpp"
+#endif
 
 namespace
 {
@@ -72,6 +75,32 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
     setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
     createIcons();
+#ifdef MT_LAUNCHER
+    setWindowTitle(tr("Morrowind Together Launcher 0.9.9.1"));
+    auto* multiplayer = toolBar->addAction(tr("Multiplayer"));
+    connect(multiplayer, &QAction::triggered, this, [this] {
+        if (!writeSettings()) return;
+        if (!mGameSettings.hasMaster())
+        {
+            QMessageBox::warning(this, tr("No game selected"), tr("Select your game files on the Data Files page first."));
+            return;
+        }
+        auto paths = mDataFilesPage->selectedFilePaths();
+        QStringList selected, configured;
+        for (const auto& path : paths)
+            if (QFileInfo(path).fileName() != "builtin.omwscripts") selected.append(QFileInfo(path).fileName());
+        for (const auto& entry : mGameSettings.getContentList())
+            if (entry.value != "builtin.omwscripts") configured.append(entry.value);
+        if (selected.isEmpty() || selected != configured)
+        {
+            QMessageBox::warning(this, tr("Content profile mismatch"),
+                tr("Some configured files are missing or differ from the selected load order. Check Data Files before hosting or joining."));
+            return;
+        }
+        Multiplayer::showDialog(this, paths);
+    });
+    buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Play offline"));
+#endif
 
     QWidget* spacer = new QWidget();
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -594,7 +623,11 @@ void Launcher::MainDialog::play()
 
     // Launch the game detached
 
+#ifdef MT_LAUNCHER
+    if (mGameInvoker->startProcess(QLatin1String("tes3mp"), true))
+#else
     if (mGameInvoker->startProcess(QLatin1String("openmw"), true))
+#endif
         return qApp->quit();
 }
 
