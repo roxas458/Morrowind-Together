@@ -1550,7 +1550,7 @@ void OMW::Engine::go()
                         const auto actors = mwmp::captureNpcs(*mWorld, player, store, complete);
                         mMtSession->publishNpcs(npcCell, actors, complete);
                     }
-                    mtNextNpc = now + std::chrono::milliseconds(500);
+                    mtNextNpc = now + std::chrono::milliseconds(150);
                 }
                 if (haveLocal && !mMtRemoteValidation && mMtSession->worldReplayReady() && now >= mtNextObject)
                 {
