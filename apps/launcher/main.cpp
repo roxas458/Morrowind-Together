@@ -72,6 +72,19 @@ int runLauncher(int argc, char* argv[])
 int main(int argc, char* argv[])
 {
 #ifdef MT_LAUNCHER
+    if (argc == 6 && std::string_view(argv[1]) == "--mt-browser-test")
+    {
+        QApplication app(argc, argv);
+        const QString ip = QString::fromLatin1(argv[2]);
+        const int expectedPort = QString::fromLatin1(argv[3]).toInt();
+        QLineEdit address("127.0.0.1");
+        QSpinBox port;
+        port.setRange(1,65535);
+        port.setValue(expectedPort - 2); // registry, not the initial direct probe, must supply the actual endpoint
+        const bool ok = Launcher::Multiplayer::browseServers(nullptr,address,port,ip,
+            QString::fromLatin1(argv[4]).toInt(),QString::fromLatin1(argv[5]),true);
+        return ok && address.text() == ip && port.value() == expectedPort ? 0 : 7;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--mt-launcher-self-test")
     {
         QApplication app(argc, argv);
