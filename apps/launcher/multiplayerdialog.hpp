@@ -288,7 +288,7 @@ namespace Launcher::Multiplayer
                 const auto manifest=contentManifest(paths,script);
                 const auto identity = contentIdentity(manifest);
                 browseServers(&dialog, address, port, registry.text(), registryPort.value(), QString::fromLatin1(identity),false,
-                    [&](const QString& ip,int p) { showModManager(&dialog,manifest,ip,p,profileName,true); });
+                    [&](QWidget* browserWindow,const QString& ip,int p) { showModManager(browserWindow,manifest,ip,p,profileName,true); });
             }
             catch (const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
@@ -415,6 +415,20 @@ namespace Launcher::Multiplayer
             if (args.value(1) != "26.1.2.3" || args.value(3) != "25565" || args.value(5) != "Guest") return 4;
             if (mwmp::validServerAddress("0.0.0.0") || validName("bad#name") || !validHostname("Private server")
                 || validHostname(" ") || validHostname("bad\nname")) return 5;
+            const auto modA=parseManifest("[[\"A.esm\",1],[\"B.esp\",4294967295]]");
+            const auto modB=parseManifest("[[\"a.esm\",1],[\"B.esp\",4294967295]]");
+            if (!modsMatch(modA,modB) || modsMatch(modA,parseManifest("[[\"B.esp\",4294967295],[\"A.esm\",1]]"))
+                || modsMatch(modA,parseManifest("[[\"A.esm\",2],[\"B.esp\",4294967295]]"))
+                || modsMatch(modA,parseManifest("[[\"A.esm\",1]]"))
+                || modsMatch(modA,parseManifest("[[\"A.esm\",1],[\"C.esp\",2]]"))) return 10;
+            bool rejected=false;
+            try { parseManifest("[[\"A.esm\",1],[\"a.esm\",2]]"); }
+            catch(const std::exception&) { rejected=true; }
+            if (!rejected) return 11;
+            rejected=false;
+            try { parseManifest("[[\"../bad.esm\",1]]"); }
+            catch(const std::exception&) { rejected=true; }
+            if (!rejected) return 12;
             showDialog(nullptr, {fixture}, true);
             return 0;
         }
