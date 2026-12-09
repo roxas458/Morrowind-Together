@@ -4,6 +4,7 @@
 #include <QCheckBox>
 #include "serverbrowser.hpp"
 #include "managedserver.hpp"
+#include "modmanager.hpp"
 #include <QPlainTextEdit>
 #include <QFileDialog>
 #include <QSaveFile>
@@ -156,7 +157,8 @@ namespace Launcher::Multiplayer
             QStringLiteral("--mt-player-name"), name, QStringLiteral("--resources"), root.absoluteFilePath("resources")};
     }
 
-    inline void showDialog(QWidget* parent, const QStringList& paths, bool smokeTest = false)
+    inline bool showDialog(QWidget* parent, const QStringList& paths, bool smokeTest = false,
+        const QString& profileName = {})
     {
         const QDir root(QCoreApplication::applicationDirPath());
         QSettings prefs(root.absoluteFilePath("mt-launcher.ini"), QSettings::IniFormat);
@@ -168,6 +170,14 @@ namespace Launcher::Multiplayer
         QLabel intro(QObject::tr("Use the selected OpenMW content profile. Connect only to a trusted private LAN or VPN."));
         intro.setWordWrap(true);
         layout.addWidget(&intro);
+        QLabel profileLabel(QObject::tr("Current OpenMW content profile: %1").arg(profileName));
+        profileLabel.setWordWrap(true);
+        layout.addWidget(&profileLabel);
+        QHBoxLayout modButtons;
+        QPushButton modManager(QObject::tr("Multiplayer Mod Manager")), editMods(QObject::tr("Edit mods / profiles in Data Files"));
+        modButtons.addWidget(&modManager); modButtons.addWidget(&editMods);
+        layout.addLayout(&modButtons);
+        QObject::connect(&editMods,&QPushButton::clicked,&dialog,[&] { dialog.done(2); });
         QFormLayout form;
         QLineEdit name(prefs.value("name", "Player").toString());
         QLineEdit address(prefs.value("address", "127.0.0.1").toString());
@@ -262,13 +272,23 @@ namespace Launcher::Multiplayer
             prefs.sync();
             return true;
         };
+        QObject::connect(&modManager,&QPushButton::clicked,&dialog,[&] {
+            try
+            {
+                QByteArray script;
+                showModManager(&dialog,contentManifest(paths,script),address.text(),port.value(),profileName);
+            }
+            catch(const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
+        });
         QObject::connect(&browser, &QPushButton::clicked, &dialog, [&] {
             if (!validateRegistry()) return;
             try
             {
                 QByteArray script;
-                const auto identity = contentIdentity(contentManifest(paths, script));
-                browseServers(&dialog, address, port, registry.text(), registryPort.value(), QString::fromLatin1(identity));
+                const auto manifest=contentManifest(paths,script);
+                const auto identity = contentIdentity(manifest);
+                browseServers(&dialog, address, port, registry.text(), registryPort.value(), QString::fromLatin1(identity),false,
+                    [&](const QString& ip,int p) { showModManager(&dialog,manifest,ip,p,profileName,true); });
             }
             catch (const std::exception& e) { status.setText(QString::fromUtf8(e.what())); }
         });
@@ -308,6 +328,27 @@ namespace Launcher::Multiplayer
             if (!validate()) return;
             if (controller.active() && address.text() == controller.address() && port.value() == controller.port() && !controller.isReady())
             { status.setText(QObject::tr("Your server is not ready yet.")); return; }
+            try
+            {
+                QByteArray script;
+                const auto manifest=contentManifest(paths,script);
+                const auto local=parseManifest(manifest);
+                const auto remote=fetchServerMods(&dialog,address.text(),port.value());
+                if (remote.cancelled) return;
+                if (remote.complete && (!remote.buildMatches || (remote.enforced && !modsMatch(local,remote.entries))))
+                {
+                    status.setText(QObject::tr("Server build or ordered mod requirements do not match. Open Mod Manager for details."));
+                    showModManager(&dialog,manifest,address.text(),port.value(),profileName,true);
+                    return;
+                }
+                if (!remote.complete || !remote.enforced)
+                {
+                    if (QMessageBox::question(&dialog,QObject::tr("Content compatibility unverified"),
+                        QObject::tr("A complete enforced mod check is unavailable. Continue using the game's own connection checks?"))
+                        !=QMessageBox::Yes) return;
+                }
+            }
+            catch(const std::exception& e) { status.setText(QString::fromUtf8(e.what())); return; }
             QProcess client;
             client.setProgram(root.absoluteFilePath("tes3mp.exe"));
             client.setWorkingDirectory(root.absolutePath());
@@ -330,6 +371,7 @@ namespace Launcher::Multiplayer
             const bool active = controller.active();
             host.setEnabled(!active);
             hostGroup.setEnabled(!active);
+            editMods.setEnabled(!active);
             registry.setEnabled(!active); registryPort.setEnabled(!active);
             stop.setEnabled(active && !controller.isStopping());
             restart.setEnabled(controller.isReady());
@@ -352,7 +394,7 @@ namespace Launcher::Multiplayer
         updateServer();
         QObject::connect(&close, &QPushButton::clicked, &dialog, &QDialog::reject);
         if (smokeTest) QTimer::singleShot(0, &dialog, &QDialog::reject);
-        dialog.exec();
+        return dialog.exec() == 2;
     }
 
     inline int selfTest()
