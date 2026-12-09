@@ -1,4 +1,5 @@
 #include "Discovery.hpp"
+#include "ManagedServer.hpp"
 #include <memory>
 #include <iostream>
 #include <algorithm>
@@ -153,6 +154,9 @@ boost::program_options::variables_map launchOptions(int argc, char *argv[])
             ("headless", bpo::bool_switch()->default_value(false), "disable interactive console input")
             ("world-save", bpo::value<std::string>()->default_value(""), "opt-in persistent world file")
             ("world-save-id", bpo::value<std::string>()->default_value(""), "identity of the matching world and content profile")
+            ("mt-managed", bpo::bool_switch()->default_value(false), "launcher-owned stdin control")
+            ("mt-hostname", bpo::value<std::string>()->default_value(""), "override server display name")
+            ("mt-max-players", bpo::value<int>()->default_value(0), "override server capacity")
             ("mt-discovery", bpo::bool_switch()->default_value(false), "opt-in private discovery on game port plus one")
             ("mt-master-address", bpo::value<std::string>()->default_value(""), "private discovery registry IPv4")
             ("mt-master-port", bpo::value<unsigned>()->default_value(25561), "private discovery registry port")
@@ -173,7 +177,7 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 0.9.9.2"
+        std::cout << "Morrowind Together 0.9.9.3"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
@@ -293,6 +297,18 @@ int main(int argc, char *argv[])
     LOG_INIT(logLevel);
 
     int players = mgr.getInt("maximumPlayers", "General");
+    const int overrideCapacity = variables["mt-max-players"].as<int>();
+    if (overrideCapacity != 0) players = overrideCapacity;
+    std::string hostname = variables["mt-hostname"].as<std::string>();
+    if (hostname.empty()) hostname = mgr.getString("hostname", "General");
+    else if (hostname.size() > 100 || std::any_of(hostname.begin(), hostname.end(), [](unsigned char c) { return c < 32 || c > 126; }))
+        throw std::runtime_error("Invalid server display name");
+    const bool managed = variables["mt-managed"].as<bool>();
+    const std::filesystem::path worldPath(variables["world-save"].as<std::string>());
+    if (managed && worldPath.empty()) throw std::runtime_error("Managed server requires persistent world storage");
+    WorldFileLock worldLock(worldPath);
+    std::unique_ptr<ManagedInput> managedInput;
+    if (managed) managedInput = std::make_unique<ManagedInput>();
     std::string address = mgr.getString("localAddress", "General");
     int port = mgr.getInt("port", "General");
 
@@ -406,7 +422,6 @@ int main(int argc, char *argv[])
             networking.InitQuery(masterAddr, (unsigned short) masterPort);
             networking.getMasterClient()->SetMaxPlayers((unsigned) players);
             networking.getMasterClient()->SetUpdateRate((unsigned) updateRate);
-            std::string hostname = mgr.getString("hostname", "General");
             networking.getMasterClient()->SetHostname(hostname);
             networking.getMasterClient()->SetRuleString("CommitHash", commitHash.substr(0, 10));
 
@@ -415,8 +430,7 @@ int main(int argc, char *argv[])
 
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server controllers initialized; invoking post-init callbacks");
         networking.postInit();
-        networking.configureWorldStorage(std::filesystem::path(variables["world-save"].as<std::string>()),
-            variables["world-save-id"].as<std::string>());
+        networking.configureWorldStorage(worldPath, variables["world-save-id"].as<std::string>(), managed);
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server initialization finished; entering network loop");
         std::unique_ptr<Discovery> discovery;
         if (variables["mt-discovery"].as<bool>())
@@ -424,7 +438,7 @@ int main(int argc, char *argv[])
             try
             {
                 discovery = std::make_unique<Discovery>(address, static_cast<unsigned>(port), static_cast<unsigned>(players),
-                    mgr.getString("hostname", "General"), commitHash, variables["world-save-id"].as<std::string>(),
+                    hostname, commitHash, variables["world-save-id"].as<std::string>(),
                     networking.isPassworded(), variables["mt-master-address"].as<std::string>(),
                     variables["mt-master-port"].as<unsigned>());
                 LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_DISCOVERY_READY port=%d", port + 1);
@@ -434,9 +448,24 @@ int main(int argc, char *argv[])
                 LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "Discovery unavailable; direct connect remains available: %s", e.what());
             }
         }
-        code = networking.mainLoop(variables["headless"].as<bool>(), [&] {
-            if (discovery) discovery->tick(static_cast<unsigned>(Players::getPlayers()->size()));
+        if (managed) std::cout << "MT_MANAGED_READY" << std::endl;
+        auto nextManagedStatus = std::chrono::steady_clock::now();
+        code = networking.mainLoop(managed || variables["headless"].as<bool>(), [&] {
+            if (managedInput && managedInput->stopRequested())
+            {
+                std::cout << "MT_MANAGED_STOP_REQUESTED" << std::endl;
+                networking.stopServer(0);
+                return;
+            }
+            const auto count = static_cast<unsigned>(Players::getPlayers()->size());
+            if (discovery) discovery->tick(count);
+            if (managed && std::chrono::steady_clock::now() >= nextManagedStatus)
+            {
+                std::cout << "MT_MANAGED_PLAYERS " << count << "/" << players << std::endl;
+                nextManagedStatus = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+            }
         });
+        if (managed) std::cout << (code == 0 ? "MT_MANAGED_SAVE_OK" : "MT_MANAGED_SAVE_FAILED") << std::endl;
 
         if (networking.getMasterClient())
             networking.getMasterClient()->Stop();
