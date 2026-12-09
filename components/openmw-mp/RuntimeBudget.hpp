@@ -51,6 +51,33 @@ namespace mwmp
         }
     };
 
+    // Client integration work only; excludes actual rendering and simulation.
+    struct ClientRuntimeWindow
+    {
+        std::uint64_t passes = 0, totalWorkUs = 0, maxWorkUs = 0;
+        std::uint64_t appearanceCaptures = 0, npcPasses = 0, objectPasses = 0;
+        void record(RuntimeClock::duration work)
+        {
+            const auto us = ServerRuntimeWindow::micros(work);
+            ++passes;
+            totalWorkUs += us;
+            maxWorkUs = std::max(maxWorkUs, us);
+        }
+        std::uint64_t meanWorkUs() const { return passes ? totalWorkUs / passes : 0; }
+    };
+
+    inline bool clientRuntimeWindowSelfTest()
+    {
+        ClientRuntimeWindow window;
+        if (window.meanWorkUs() != 0) return false;
+        window.record(std::chrono::microseconds(20));
+        window.record(std::chrono::microseconds(80));
+        window.record(-std::chrono::microseconds(1));
+        if (window.passes != 3 || window.maxWorkUs != 80 || window.meanWorkUs() != 33) return false;
+        window = {};
+        return !window.passes && !window.maxWorkUs && !window.meanWorkUs();
+    }
+
     // Deterministic regression checks, independent of OS timing and sockets.
     inline bool runtimeBudgetSelfTest()
     {
