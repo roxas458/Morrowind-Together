@@ -166,6 +166,7 @@ namespace OMW
         unsigned short mMtPort = 0;
         unsigned int mMtRuntimeFrames = 0;
         std::string mMtName;
+        std::string mMtAddress = "127.0.0.1";
 #endif
 
         std::unique_ptr<Stereo::Manager> mStereoManager;
@@ -246,7 +247,7 @@ namespace OMW
         void setGrabMouse(bool grab) { mGrab = grab; }
 
 #ifdef MT_CLIENT_INTEGRATION
-        void setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames = 0, bool remoteValidation = false);
+        void setMultiplayerPreview(unsigned short port, const std::string& name, unsigned int runtimeFrames = 0, bool remoteValidation = false, const std::string& address = "127.0.0.1");
 #endif
         /// Initialise and enter main loop.
         void go();
