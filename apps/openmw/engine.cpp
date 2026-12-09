@@ -1232,9 +1232,11 @@ void OMW::Engine::go()
 #ifdef MT_CLIENT_INTEGRATION
         if (mMtSession && mMtRemoteView)
         {
-            mwmp::showInteractionEvents(*mMtSession, *mWindowManager);
             const auto uiState = mMtSession->uiState();
             const auto uiGeneration = mMtSession->sessionGeneration();
+            mwmp::showInteractionEvents(*mMtSession, *mWindowManager,
+                !mMtRemoteValidation && uiState == mwmp::SessionUiState::Ready
+                    && mtLastUiState == uiState && mtLastUiGeneration == uiGeneration);
             if (uiState != mtLastUiState || uiGeneration != mtLastUiGeneration)
             {
                 mtLastUiState = uiState;
