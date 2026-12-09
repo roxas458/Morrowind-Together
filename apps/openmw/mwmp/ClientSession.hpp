@@ -16,6 +16,7 @@
 #include <components/openmw-mp/DialogueSession.hpp>
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
+#include <components/openmw-mp/MultiplayerUi.hpp>
 #include <map>
 #include <components/openmw-mp/NpcBinding.hpp>
 #include <components/openmw-mp/ObjectBinding.hpp>
@@ -37,6 +38,9 @@ namespace mwmp
         int connect(unsigned short port, const ClientManifest& manifest, const std::string& name);
         bool poll();
         bool isConnected() const;
+        SessionUiState uiState() const;
+        bool isMuted(RemotePlayerId id) const;
+        bool canReconnect() const;
         std::uint64_t sessionGeneration() const;
         int reconnect();
         bool publishSnapshot(const PlayerCell& cell, const std::array<float, 3>& position,
