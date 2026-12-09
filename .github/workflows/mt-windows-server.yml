@@ -1,4 +1,4 @@
-name: Morrowind Together - 0.9.9.3 Integrated Server Management Validation
+name: Morrowind Together - 0.9.9.4 Multiplayer Mod Manager Validation
 on:
   workflow_dispatch:
 permissions:
@@ -179,7 +179,7 @@ jobs:
         & $python tools/morrowind-together/runtime/verify_candidate.py --package $env:MT_PACKAGE_TEST_DIR --work rc-validation
         exit $LASTEXITCODE
 
-    - name: Validate packaged native discovery, private registry and Qt browser
+    - name: Validate native discovery, private registry, Qt browser and live mod comparison
       shell: pwsh
       timeout-minutes: 3
       run: |
@@ -248,10 +248,10 @@ jobs:
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-0.9.9.3-Windows-x64
+        name: Morrowind-Together-0.9.9.4-Windows-x64
         path: |
-          release-output/Morrowind-Together-0.9.9.3-Windows-x64.zip
-          release-output/Morrowind-Together-0.9.9.3-Windows-x64.zip.sha256
+          release-output/Morrowind-Together-0.9.9.4-Windows-x64.zip
+          release-output/Morrowind-Together-0.9.9.4-Windows-x64.zip.sha256
         if-no-files-found: error
 
     - name: Upload compilation diagnostics
