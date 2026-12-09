@@ -1,5 +1,11 @@
 #pragma once
 #include <QDialog>
+#include "mtappearance.hpp"
+#include <QCheckBox>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QColor>
+#include <QBrush>
 #include <functional>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -27,18 +33,24 @@ namespace Launcher::Multiplayer
         const std::function<void(QWidget*,const QString&,int)>& inspectMods = {})
     {
         QDialog window(parent);
-        window.setWindowTitle(QObject::tr("Morrowind Together - Server Browser (private test)"));
-        window.resize(980, 420);
+        window.setWindowTitle(mtTr("Morrowind Together - Server Browser (private test)"));
+        applyMorrowindStyle(window);
+        window.resize(1040, 540);
         QVBoxLayout layout(&window);
-        QLabel status(QObject::tr("Refresh searches the selected endpoint, local network and optional private registry."));
+        QLabel status(mtTr("Refresh searches the selected endpoint, local network and optional private registry."));
         status.setWordWrap(true);
         layout.addWidget(&status);
         QLineEdit search;
-        search.setPlaceholderText(QObject::tr("Filter by server name or address"));
-        layout.addWidget(&search);
+        search.setPlaceholderText(mtTr("Filter by server name or address"));
+        QHBoxLayout filters;
+        filters.addWidget(&search,1);
+        QCheckBox compatibleOnly(mtTr("Only compatible")), hideFull(mtTr("Hide full servers"));
+        filters.addWidget(&compatibleOnly); filters.addWidget(&hideFull);
+        layout.addLayout(&filters);
         QTableWidget table(0, 7);
-        table.setHorizontalHeaderLabels({QObject::tr("Server"), QObject::tr("Address"), QObject::tr("Players"),
-            QObject::tr("Ping (ms)"), QObject::tr("Version"), QObject::tr("Protocol"), QObject::tr("Compatibility")});
+        table.setHorizontalHeaderLabels({mtTr("Server"), mtTr("Address"), mtTr("Players"),
+            mtTr("Ping (ms)"), mtTr("Version"), mtTr("Protocol"), mtTr("Compatibility")});
+        table.setAlternatingRowColors(true);
         table.setSelectionBehavior(QAbstractItemView::SelectRows);
         table.setSelectionMode(QAbstractItemView::SingleSelection);
         table.setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -46,11 +58,15 @@ namespace Launcher::Multiplayer
         table.horizontalHeader()->setStretchLastSection(true);
         layout.addWidget(&table);
         QHBoxLayout actions;
-        QPushButton refresh(QObject::tr("Refresh")), select(QObject::tr("Select server")), close(QObject::tr("Close"));
-        QPushButton inspect(QObject::tr("Inspect server mods"));
+        QPushButton refresh(mtTr("Refresh")), select(mtTr("Select server")), close(mtTr("Close"));
+        QPushButton inspect(mtTr("Inspect server mods"));
         inspect.setEnabled(false);
         select.setEnabled(false);
-        actions.addWidget(&refresh); actions.addWidget(&select); actions.addWidget(&inspect); actions.addWidget(&close);
+        QPushButton copy(mtTr("Copy address"));
+        select.setObjectName("mtPrimary");
+        copy.setEnabled(false);
+        actions.addWidget(&refresh); actions.addWidget(&inspect); actions.addWidget(&copy);
+        actions.addStretch(); actions.addWidget(&select); actions.addWidget(&close);
         layout.addLayout(&actions);
         QUdpSocket socket;
         QTimer timeout;
@@ -73,16 +89,31 @@ namespace Launcher::Multiplayer
         };
         auto filter = [&] {
             for (int i = 0; i < table.rowCount(); ++i)
-                table.setRowHidden(i, !table.item(i,0)->text().contains(search.text(), Qt::CaseInsensitive)
-                    && !table.item(i,1)->text().contains(search.text(), Qt::CaseInsensitive));
+            {
+                if (!table.item(i,0) || !table.item(i,1)) continue;
+                const bool textMatch=table.item(i,0)->text().contains(search.text(),Qt::CaseInsensitive)
+                    || table.item(i,1)->text().contains(search.text(),Qt::CaseInsensitive);
+                const bool canJoin=table.item(i,0)->data(Qt::UserRole).toBool();
+                const bool full=table.item(i,0)->data(Qt::UserRole+1).toBool();
+                table.setRowHidden(i,!textMatch || (compatibleOnly.isChecked()&&!canJoin) || (hideFull.isChecked()&&full));
+            }
         };
         auto selection = [&] {
             const int row = table.currentRow();
             select.setEnabled(row >= 0 && !table.isRowHidden(row)
                 && table.item(row, 0) && table.item(row, 0)->data(Qt::UserRole).toBool());
-            inspect.setEnabled(static_cast<bool>(inspectMods) && row >= 0 && !table.isRowHidden(row) && table.item(row,1));
+            const bool available=row>=0 && !table.isRowHidden(row) && table.item(row,1);
+            inspect.setEnabled(static_cast<bool>(inspectMods) && available);
+            copy.setEnabled(available);
         };
         QObject::connect(&search, &QLineEdit::textChanged, &window, [&]{ filter(); selection(); });
+        QObject::connect(&compatibleOnly,&QCheckBox::toggled,&window,[&]{ filter(); selection(); });
+        QObject::connect(&hideFull,&QCheckBox::toggled,&window,[&]{ filter(); selection(); });
+        QObject::connect(&copy,&QPushButton::clicked,&window,[&] {
+            const int row=table.currentRow();
+            if (copy.isEnabled() && row>=0 && table.item(row,1))
+                QGuiApplication::clipboard()->setText(table.item(row,1)->text());
+        });
         QObject::connect(&table, &QTableWidget::itemSelectionChanged, &window, selection);
         auto choose = [&] {
             const int row = table.currentRow();
@@ -142,13 +173,15 @@ namespace Launcher::Multiplayer
                 const int row = table.rowCount(); table.insertRow(row);
                 const QStringList values{QString::fromLatin1(f[11]), endpoint, QString::number(players)+"/"+QString::number(max),
                     QString::number(clock.elapsed()-start), QString::fromLatin1(f[7]), QString::number(protocol),
-                    !buildOk ? QObject::tr("Different build") : !contentOk ? QObject::tr("Content mismatch / unknown")
-                    : f[10] != "0" ? QObject::tr("Password unsupported") : QObject::tr("Compatible")};
+                    !buildOk ? mtTr("Different build") : !contentOk ? mtTr("Content mismatch / unknown")
+                    : f[10] != "0" ? mtTr("Password unsupported") : mtTr("Compatible")};
                 for (int i=0;i<values.size();++i) table.setItem(row,i,new QTableWidgetItem(values[i]));
                 table.item(row,0)->setData(Qt::UserRole,joinable);
+                table.item(row,0)->setData(Qt::UserRole+1,players>=max);
+                table.item(row,6)->setForeground(QBrush(QColor(joinable?"#b9cf9a":"#efbd87")));
                 table.item(row,1)->setData(Qt::UserRole,from.toString());
                 table.item(row,1)->setData(Qt::UserRole+1,p);
-                filter();
+                filter(); selection();
             }
         });
         QObject::connect(&timeout, &QTimer::timeout, &window, [&] {
@@ -163,17 +196,17 @@ namespace Launcher::Multiplayer
                 window.reject(); return;
             }
             refresh.setEnabled(true);
-            status.setText(QObject::tr("%1 responding server(s). %2").arg(table.rowCount()).arg(
-                hasRegistry && !masterAnswered ? QObject::tr("Private registry did not respond; direct connect remains available.")
-                : QObject::tr("Only directly responding endpoints are shown.")));
+            status.setText(mtTr("%1 responding server(s). %2").arg(table.rowCount()).arg(
+                hasRegistry && !masterAnswered ? mtTr("Private registry did not respond; direct connect remains available.")
+                : mtTr("Only directly responding endpoints are shown.")));
         });
         auto run = [&] {
             if (socket.state() == QAbstractSocket::UnconnectedState && !socket.bind(QHostAddress(QHostAddress::AnyIPv4), 0))
             { status.setText(socket.errorString()); if (test) window.reject(); return; }
-            table.setRowCount(0); select.setEnabled(false); inspect.setEnabled(false); sent.clear(); discovered.clear(); masterAnswered=false;
+            table.setRowCount(0); select.setEnabled(false); inspect.setEnabled(false); copy.setEnabled(false); sent.clear(); discovered.clear(); masterAnswered=false;
             nonce = QByteArray::number(QRandomGenerator::global()->generate64(),16).rightJustified(16,'0');
             clock.restart(); timeout.start(2500); refresh.setEnabled(false);
-            status.setText(QObject::tr("Searching for private servers..."));
+            status.setText(mtTr("Searching for private servers..."));
             probe(QHostAddress(address.text()), port.value());
             probe(QHostAddress(QHostAddress::LocalHost), port.value());
             for (const auto& iface : QNetworkInterface::allInterfaces())
