@@ -1,0 +1,81 @@
+#pragma once
+#include <components/openmw-mp/NpcSnapshot.hpp>
+#include <algorithm>
+
+namespace mwmp
+{
+    // Limited cell-ownership handoff. No arbitrary damage, movement commands
+    // or remote execution is accepted from an attacking client.
+    struct NpcCombatClaim
+    {
+        std::uint32_t sequence = 0;
+        RemotePlayerId previousOwner = 0;
+        PlayerCell cell;
+        std::int32_t contentFile = -1;
+        std::uint32_t reference = 0;
+        std::string baseId;
+        bool operator==(const NpcCombatClaim&) const = default;
+    };
+    inline bool validNpcCombatClaim(const NpcCombatClaim& claim)
+    {
+        return claim.sequence && claim.previousOwner && validCell(claim.cell)
+            && claim.cell.kind != CellKind::Unavailable && claim.contentFile >= 0
+            && claim.contentFile < 1000 && claim.reference && !claim.baseId.empty()
+            && claim.baseId.size() <= 128 && claim.baseId.find('\0') == std::string::npos;
+    }
+    inline bool matchesCombatClaim(const NpcState& actor, const NpcCombatClaim& claim)
+    {
+        return actor.contentFile == claim.contentFile && actor.reference == claim.reference
+            && canonicalCellId(actor.baseId) == canonicalCellId(claim.baseId);
+    }
+    inline bool eligibleCombatHandoff(const NpcBatch& batch, const NpcCombatClaim& claim,
+        const PlayerSnapshot& requester)
+    {
+        if (!validNpcCombatClaim(claim) || !batch.complete || batch.cell != claim.cell
+            || requester.cell != claim.cell || batch.actors.empty()) return false;
+        // Do not interrupt an existing fight or move publisher-local generated
+        // references to a different identity namespace.
+        if (std::any_of(batch.actors.begin(), batch.actors.end(), [](const NpcState& actor) {
+            return actor.contentFile < 0 || !actor.statistics.present || actor.combat.engaged
+                || !actor.combat.group.empty();
+        })) return false;
+        const auto actor = std::find_if(batch.actors.begin(), batch.actors.end(),
+            [&](const auto& value) { return matchesCombatClaim(value, claim); });
+        if (actor == batch.actors.end() || actor->statistics.dead) return false;
+        float distanceSquared = 0.f;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            if (!std::isfinite(requester.position[i])) return false;
+            const float delta = actor->position[i] - requester.position[i];
+            distanceSquared += delta * delta;
+        }
+        // Coarse same-cell guard, not a replacement for native hit detection.
+        return distanceSquared <= 512.f * 512.f;
+    }
+    inline bool npcCombatClaimSelfTest()
+    {
+        NpcCombatClaim claim{1, 2, PlayerCell::interior("test"), 0, 7, "fixture"};
+        NpcState npc;
+        npc.contentFile = 0; npc.reference = 7; npc.baseId = "Fixture";
+        npc.statistics.present = true; npc.statistics.dynamics[0].current = 10.f;
+        NpcBatch batch{1, claim.cell, {npc}, true};
+        PlayerSnapshot player; player.cell = claim.cell;
+        if (!eligibleCombatHandoff(batch, claim, player)) return false;
+        auto bad = batch; bad.complete = false;
+        if (eligibleCombatHandoff(bad, claim, player)) return false;
+        bad = batch; bad.actors.front().combat.engaged = true;
+        if (eligibleCombatHandoff(bad, claim, player)) return false;
+        bad = batch; bad.actors.front().statistics.dead = true;
+        if (eligibleCombatHandoff(bad, claim, player)) return false;
+        bad = batch; bad.actors.front().contentFile = -1;
+        if (eligibleCombatHandoff(bad, claim, player)) return false;
+        player.position[0] = 513.f;
+        if (eligibleCombatHandoff(batch, claim, player)) return false;
+        player.position[0] = 0.f;
+        player.cell = PlayerCell::interior("other");
+        if (eligibleCombatHandoff(batch, claim, player)) return false;
+        player.cell = claim.cell;
+        claim.reference = 8;
+        return !eligibleCombatHandoff(batch, claim, player);
+    }
+}
