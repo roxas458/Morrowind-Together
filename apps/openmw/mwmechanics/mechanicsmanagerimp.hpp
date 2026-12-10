@@ -2,6 +2,8 @@
 #define GAME_MWMECHANICS_MECHANICSMANAGERIMP_H
 
 #include <components/settings/settings.hpp>
+#include <functional>
+#include <utility>
 
 #include "../mwbase/mechanicsmanager.hpp"
 
@@ -32,6 +34,7 @@ namespace MWMechanics
 
         Objects mObjects;
         Actors mActors;
+        std::function<bool(const MWWorld::Ptr&)> mMtCombatClaim;
 
         typedef std::pair<ESM::RefId, bool> Owner; // < Owner id, bool isFaction >
         typedef std::map<Owner, int> OwnerMap; // < Owner, number of stolen items with this id from this owner >
@@ -61,6 +64,11 @@ namespace MWMechanics
         bool setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat);
         bool isMtNpcRemote(const MWWorld::Ptr& ptr) const override;
         void clearMtNpcMotion();
+        void clearMtNpcMotion(const MWWorld::Ptr& ptr) { mActors.clearMtNpcMotion(ptr); }
+        void setMtCombatClaimHandler(std::function<bool(const MWWorld::Ptr&)> handler)
+        {
+            mMtCombatClaim = std::move(handler);
+        }
         ///< Update objects
         ///
         /// \param paused In game type does not currently advance (this usually means some GUI
