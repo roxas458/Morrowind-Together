@@ -8,6 +8,10 @@ namespace mwmp
 {
     inline constexpr float interpolationTeleportDistance = 1024.f;
     inline constexpr auto npcCorrectionInterval = std::chrono::milliseconds(33);
+    // Publication is evaluated inside the 100ms player snapshot loop.
+    // A 150ms deadline actually sampled at ~200ms in the common case.
+    inline constexpr auto npcPublicationInterval = std::chrono::milliseconds(100);
+    inline constexpr auto npcServerMinInterval = std::chrono::milliseconds(90);
 
     inline float shortestRotationDelta(float from, float to)
     {
