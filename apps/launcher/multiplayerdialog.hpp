@@ -1,5 +1,5 @@
-#include <memory>
 #pragma once
+#include <memory>
 
 #include <QCoreApplication>
 #include <QCheckBox>
