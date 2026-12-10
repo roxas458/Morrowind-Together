@@ -59,6 +59,8 @@ namespace MWMechanics
 
         void update(float duration, bool paused);
         bool setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat);
+        bool isMtNpcRemote(const MWWorld::Ptr& ptr) const override;
+        void clearMtNpcMotion();
         ///< Update objects
         ///
         /// \param paused In game type does not currently advance (this usually means some GUI
