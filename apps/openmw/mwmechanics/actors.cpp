@@ -616,6 +616,7 @@ namespace MWMechanics
     void Actors::engageCombat(
         const MWWorld::Ptr& actor1, const MWWorld::Ptr& actor2, SidingCache& cachedAllies, bool againstPlayer) const
     {
+        if (actor1.getRefData().getMtRemotePlayer() || actor2.getRefData().getMtRemotePlayer()) return;
         CreatureStats& creatureStats1 = actor1.getClass().getCreatureStats(actor1);
         if (creatureStats1.isDead() || creatureStats1.getAiSequence().isInCombat(actor2))
             return;
@@ -1227,6 +1228,11 @@ namespace MWMechanics
         if (ptr == player)
             return;
 
+        if (ptr.getRefData().getMtRemotePlayer())
+        {
+            if (auto* node = ptr.getRefData().getBaseNode()) node->setNodeMask(0);
+            return;
+        }
         const float dist
             = (player.getRefData().getPosition().asVec3() - ptr.getRefData().getPosition().asVec3()).length();
         const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
@@ -1507,6 +1513,7 @@ namespace MWMechanics
     bool Actors::isMtNpcRemote(const MWWorld::Ptr& ptr) const
     {
         if (ptr.isEmpty() || ptr == getPlayer()) return false;
+        if (ptr.getRefData().getMtRemotePlayer()) return true;
         const auto it = mIndex.find(ptr.mRef);
         return it != mIndex.end() && it->second->getCharacterController().isMtNpcRemote();
     }
@@ -1570,6 +1577,7 @@ namespace MWMechanics
             {
                 if (actor.isInvalid())
                     continue;
+                if (actor.getPtr().getRefData().getMtRemotePlayer()) continue;
                 const bool isPlayer = actor.getPtr() == player;
                 CharacterController& ctrl = actor.getCharacterController();
                 const bool mtRemote = !isPlayer && ctrl.isMtNpcRemote();
@@ -1695,6 +1703,11 @@ namespace MWMechanics
             {
                 if (actor.isInvalid())
                     continue;
+                if (actor.getPtr().getRefData().getMtRemotePlayer())
+                {
+                    if (auto* node = actor.getPtr().getRefData().getBaseNode()) node->setNodeMask(0);
+                    continue;
+                }
                 const float dist = (playerPos - actor.getPtr().getRefData().getPosition().asVec3()).length();
                 const bool isPlayer = actor.getPtr() == player;
                 CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
