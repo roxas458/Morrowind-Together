@@ -7,6 +7,7 @@
 #include "PlayerCellCapture.hpp"
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwmechanics/aicombat.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/manualref.hpp"
 #include "../mwworld/worldmodel.hpp"
@@ -139,7 +140,19 @@ namespace mwmp
                     }
                     auto& entry = mEntries.emplace(id, Entry{ref, cell, {}}).first->second;
                     entry.pose.reset(state);
+                    // Exercise the real native combat-target resolver without
+                    // adding an AI package or starting a fight in the test world.
+                    const MWMechanics::AiCombat targetProbe(ptr);
+                    if (resolve(id) != ptr || mDirectory.playerFor(generation, ref) != id
+                        || targetProbe.getTarget() != ptr || !targetProbe.targetIs(ptr))
+                    {
+                        remove(world, id, entry);
+                        mEntries.erase(id);
+                        Log(Debug::Warning) << "MT_NATIVE_ACTOR_TARGET_PROBE_FAILED";
+                        continue;
+                    }
                     Log(Debug::Info) << "MT_NATIVE_ACTOR_PROBE_BOUND";
+                    Log(Debug::Info) << "MT_NATIVE_ACTOR_TARGET_PROBE_OK";
                     continue;
                 }
                 const auto ptr = resolve(id);
