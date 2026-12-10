@@ -13,6 +13,7 @@
 #include <cmath>
 #include <map>
 #include <chrono>
+#include <functional>
 #include <string_view>
 
 namespace mwmp
@@ -39,13 +40,14 @@ namespace mwmp
         RemotePlayerView(const RemotePlayerView&) = delete;
         RemotePlayerView& operator=(const RemotePlayerView&) = delete;
 
-        Changes update(const CellVisibility& visibility, const std::map<RemotePlayerId, PlayerSnapshot>& states, float dt)
+        Changes update(const CellVisibility& visibility, const std::map<RemotePlayerId, PlayerSnapshot>& states, float dt,
+            const std::function<bool(RemotePlayerId)>& fresh = {})
         {
             Changes changes;
             for (auto it = mPlayers.begin(); it != mPlayers.end();)
             {
                 const auto state = states.find(it->first);
-                if (state == states.end() || !visibility.visible(state->second.cell)
+                if (state == states.end() || (fresh && !fresh(it->first)) || !visibility.visible(state->second.cell)
                     || !sameCoordinateSpace(it->second.cell, state->second.cell))
                 {
                     mRoot->removeChild(it->second.node);
@@ -57,7 +59,7 @@ namespace mwmp
             if (visibility.local.kind == CellKind::Unavailable) return changes;
             for (const auto& [id, state] : states)
             {
-                if (!visibility.visible(state.cell)) continue;
+                if ((fresh && !fresh(id)) || !visibility.visible(state.cell)) continue;
                 const osg::Vec3d target(state.position[0], state.position[1], state.position[2]);
                 const osg::Quat rotation(state.rotation[2], osg::Vec3d(0, 0, -1));
                 auto it = mPlayers.find(id);
