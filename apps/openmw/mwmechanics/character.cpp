@@ -1970,7 +1970,7 @@ namespace MWMechanics
 
     bool CharacterController::setMtNpcMotion(mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat)
     {
-        if (!mAnimation || mPtr.isEmpty() || !mPtr.getClass().isActor() || mPtr == MWMechanics::getPlayer()
+        if (mPtr.isEmpty() || !mPtr.getClass().isActor() || mPtr == MWMechanics::getPlayer()
             || mPtr.getClass().getCreatureStats(mPtr).isDead()
             || static_cast<unsigned>(group) >= mwmp::motionNames.size()
             || !std::isfinite(speed) || speed < 0.1f || speed > 4.f) return false;
@@ -2625,10 +2625,10 @@ namespace MWMechanics
                 }
             }
 
-            // Position snapshots drive horizontal translation while the remote animation is active.
-            // Keep vertical physics; full NPC AI authority is a later stage.
+            // All axes are controlled by snapshots for remote NPCs. Animation
+            // supplies visual locomotion only, never a second movement vector.
             if (!isPlayer && isMtNpcRemote())
-                movement.x() = movement.y() = 0.f;
+                movement = osg::Vec3f();
             movement.x() *= scale;
             movement.y() *= scale;
             world->queueMovement(mPtr, movement);
