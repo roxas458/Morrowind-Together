@@ -432,9 +432,18 @@ bool mwmp::ClientSession::requestDoor(const PlayerCell& cell, ObjectState door)
         || mImpl->publishedCell != cell || !hasRemoteObjectAuthority(cell)
         || mImpl->doorSequence == std::numeric_limits<std::uint32_t>::max()) return false;
     if (!ordinaryDoor(door)) return false;
-    door.door.motion = door.door.motion == DoorMotion::Opening
-        || (door.door.motion == DoorMotion::Idle && door.door.angle > doorMaxAngle * 0.5f)
-        ? DoorMotion::Closing : DoorMotion::Opening;
+    // The local replica is deliberately marked Idle during angle correction.
+    // Use the last authoritative motion, not the lagging local door animation.
+    const ObjectState* authoritative = nullptr;
+    for (const auto& [key, batch] : mImpl->objects)
+    {
+        if (isLocalPlayer(key.first) || batch.cell != cell || !isObjectSnapshotFresh(key)) continue;
+        const auto found = std::find_if(batch.objects.begin(), batch.objects.end(),
+            [&](const auto& candidate) { return sameRequestedDoor(candidate, door); });
+        if (found != batch.objects.end()) { authoritative = &*found; break; }
+    }
+    if (!authoritative) return false;
+    door.door.motion = nextDoorMotion(authoritative->door);
     ObjectBatch request{mImpl->doorSequence + 1, cell, {std::move(door)}, false};
     if (!validDoorRequest(request)) return false;
     RakNet::BitStream out;
@@ -1897,6 +1906,14 @@ namespace
             || !readObjectBatch(packet, decoded) || !validDoorRequest(decoded)
             || decoded.cell != request.cell || decoded.objects != request.objects
             || !sameRequestedDoor(door, decoded.objects.front())) return false;
+        if (nextDoorMotion(door.door) != DoorMotion::Closing) return false;
+        auto motion = door.door;
+        motion.motion = DoorMotion::Closing;
+        if (nextDoorMotion(motion) != DoorMotion::Opening) return false;
+        motion.motion = DoorMotion::Idle; motion.angle = 0.1f;
+        if (nextDoorMotion(motion) != DoorMotion::Closing) return false;
+        motion.angle = 0.f;
+        if (nextDoorMotion(motion) != DoorMotion::Opening) return false;
         auto bad = request; bad.complete = true;
         if (validDoorRequest(bad)) return false;
         bad = request; bad.objects.front().door.locked = true;
