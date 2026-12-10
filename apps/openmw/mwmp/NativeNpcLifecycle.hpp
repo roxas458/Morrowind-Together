@@ -83,7 +83,7 @@ namespace mwmp
                     if (mReplicas.size() >= maxNpcStates) continue;
                     bool conflict = false;
                     player.getCell()->forEach([&](const MWWorld::Ptr& ptr) {
-                        if (ptr == player || ptr.getCellRef().hasContentFile() || ptr.getCellRef().getCount() <= 0
+                        if (ptr == player || ptr.getRefData().getMtRemotePlayer() || ptr.getCellRef().hasContentFile() || ptr.getCellRef().getCount() <= 0
                             || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
                             || !ptr.getCellRef().getRefId().is<ESM::StringRefId>()
                             || canonicalCellId(ptr.getCellRef().getRefId().getRefIdString()) != canonicalCellId(actor.baseId))
