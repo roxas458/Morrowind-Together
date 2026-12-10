@@ -11,6 +11,7 @@
 #include <osg/ref_ptr>
 
 #include <memory>
+#include <cstdint>
 #include <string>
 
 namespace SceneUtil
@@ -51,6 +52,8 @@ namespace MWWorld
         ESM::AnimationState mAnimationState;
         std::unique_ptr<CustomData> mCustomData;
         unsigned int mFlags;
+        // Runtime-only network identity. Never serialized into a save record.
+        std::uint64_t mMtRemotePlayer = 0;
 
         /// separate delete flag used for deletion by a content file
         /// @note not stored in the save game file.
@@ -70,6 +73,8 @@ namespace MWWorld
 
     public:
         RefData();
+        std::uint64_t getMtRemotePlayer() const { return mMtRemotePlayer; }
+        void setMtRemotePlayer(std::uint64_t id) { mMtRemotePlayer = id; }
 
         /// @param cellRef Used to copy constant data such as position into this class where it can
         /// be altered without affecting the original data. This makes it possible
