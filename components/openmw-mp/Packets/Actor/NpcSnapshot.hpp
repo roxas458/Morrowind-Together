@@ -40,8 +40,9 @@ namespace mwmp
             out.Write(actor.motionSpeed);
             writeNpcStatistics(out, actor.statistics);
             writeNpcCombat(out, actor.combat);
+            out.Write(actor.targetPlayer);
         }
-        return true;
+        return out.GetNumberOfBytesUsed() <= maxNpcPacketBytes;
     }
     inline bool readNpcBatch(RakNet::BitStream& in, NpcBatch& result)
     {
@@ -58,7 +59,7 @@ namespace mwmp
             for (float& f : actor.position) if (!in.Read(f)) return false;
             for (float& f : actor.rotation) if (!in.Read(f)) return false;
             if (!in.Read(motion) || !in.Read(actor.motionSpeed) || !readNpcStatistics(in, actor.statistics)
-                || !readNpcCombat(in, actor.combat)) return false;
+                || !readNpcCombat(in, actor.combat) || !in.Read(actor.targetPlayer)) return false;
             actor.motion = static_cast<MotionGroup>(motion);
             value.actors.push_back(std::move(actor));
         }
