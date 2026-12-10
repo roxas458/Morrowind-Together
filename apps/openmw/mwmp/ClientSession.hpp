@@ -21,6 +21,7 @@
 #include <map>
 #include <components/openmw-mp/NpcBinding.hpp>
 #include <components/openmw-mp/NpcCombatClaim.hpp>
+#include <components/openmw-mp/DeferredNpcHit.hpp>
 #include <optional>
 #include <components/openmw-mp/ObjectBinding.hpp>
 
@@ -81,8 +82,9 @@ namespace mwmp
         unsigned objectTransformsChanged() const;
         void setObjectLifecycleCounts(unsigned replicas, unsigned spawned, unsigned despawned, unsigned conflicts);
         std::array<unsigned, 4> objectLifecycleCounts() const;
-        bool requestNpcCombat(const PlayerCell& cell, std::int32_t file, std::uint32_t ref, const std::string& base);
-        struct CombatGrant { NpcCombatClaim claim; NpcBatch seed; };
+        bool requestNpcCombat(const PlayerCell& cell, std::int32_t file, std::uint32_t ref, const std::string& base,
+            const DeferredNpcHit& hit = {});
+        struct CombatGrant { NpcCombatClaim claim; NpcBatch seed; DeferredNpcHit hit; };
         std::optional<CombatGrant> takeNpcCombatGrant();
         bool confirmNpcCombatGrant(const CombatGrant& grant);
         bool hasLocalNpcAuthority(const PlayerCell& cell) const;
