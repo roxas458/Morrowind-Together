@@ -8,10 +8,19 @@ namespace mwmp
 {
     inline constexpr float interpolationTeleportDistance = 1024.f;
     inline constexpr auto npcCorrectionInterval = std::chrono::milliseconds(33);
+    inline constexpr auto npcFastCorrectionInterval = std::chrono::milliseconds(16);
+    inline constexpr auto npcCorrectionBudget = std::chrono::milliseconds(2);
+
+    inline constexpr auto npcCorrectionDelay(std::chrono::steady_clock::duration work)
+    {
+        // Lightweight scenes can approach render-frame cadence. If native
+        // binding/physics work is expensive, fall back to the previous 30Hz rate.
+        return work >= npcCorrectionBudget ? npcCorrectionInterval : npcFastCorrectionInterval;
+    }
     // Publication is evaluated inside the 100ms player snapshot loop.
     // A 150ms deadline actually sampled at ~200ms in the common case.
     inline constexpr auto npcPublicationInterval = std::chrono::milliseconds(100);
-    inline constexpr auto npcServerMinInterval = std::chrono::milliseconds(90);
+    inline constexpr auto npcServerMinInterval = std::chrono::milliseconds(60); // absorb arrival jitter at a nominal 100ms cadence
 
     inline float shortestRotationDelta(float from, float to)
     {
