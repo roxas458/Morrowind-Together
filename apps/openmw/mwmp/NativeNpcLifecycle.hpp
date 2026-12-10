@@ -42,6 +42,12 @@ namespace mwmp
             mOwner = {};
             mCell = {};
         }
+        // A new remote exterior cell does not call update() for generated
+        // interior replicas. Remove the old registry on every location change.
+        void clearOutsideCell(MWBase::World& world, const PlayerCell& cell)
+        {
+            if (!mReplicas.empty() && mCell != cell) clear(world);
+        }
         template<class Visitor>
         void update(MWBase::World& world, const MWWorld::Ptr& player, RemotePlayerId owner,
             const NpcBatch& batch, Visitor&& visitor)
