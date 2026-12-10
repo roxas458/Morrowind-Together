@@ -1222,6 +1222,7 @@ void OMW::Engine::go()
                 mtGroundItems.clear(*mWorld);
                 mtNpcLifecycle.clear(*mWorld);
                 mtNpcPoseTracks.clear();
+                mMechanicsManager->clearMtNpcMotion();
                 if (mMtRemoteView) mMtRemoteView->update({}, {}, 0.f);
                 mtSessionGeneration = generation;
                 if (!connected)
@@ -1433,6 +1434,8 @@ void OMW::Engine::go()
                 if (!haveLocal || !mMtSession->isConnected() || mMtSession->npcSnapshots().empty())
                 {
                     mtNpcPoseTracks.clear();
+                    if (mtBindingCell.kind != mwmp::CellKind::Unavailable)
+                        mMechanicsManager->clearMtNpcMotion();
                     mMtSession->setNpcBindingSummary({});
                     mMtSession->setNpcAppliedCount(0);
                     mtBindingCell = {};
