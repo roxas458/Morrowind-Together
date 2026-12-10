@@ -1066,6 +1066,19 @@ void OMW::Engine::go()
             const auto state = mwmp::captureObjectState(ptr, cell);
             return state && mMtSession->requestDoor(cell, *state);
         });
+        mMechanicsManager->setMtCombatClaimHandler([this](const MWWorld::Ptr& ptr) {
+            if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected()
+                || ptr.isEmpty() || !ptr.isInCell() || !ptr.getRefData().isEnabled()
+                || ptr.getCellRef().getCount() <= 0 || !ptr.getClass().isActor()
+                || !ptr.getClass().getScript(ptr).empty() || ptr.getRefData().getLuaScripts()) return false;
+            const auto ref = ptr.getCellRef().getRefNum();
+            const auto base = ptr.getCellRef().getRefId();
+            if (!ref.hasContentFile() || !base.is<ESM::StringRefId>()) return false;
+            const auto cell = mwmp::captureCell(*ptr.getCell()->getCell());
+            const auto player = mWorld->getPlayerPtr();
+            if (player.isEmpty() || !player.isInCell() || player.getCell() != ptr.getCell()) return false;
+            return mMtSession->requestNpcCombat(cell, ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()));
+        });
         mMtRemoteView = std::make_unique<mwmp::RemotePlayerView>(*mWorld->getRenderingManager()->getLightRoot(), *mResourceSystem);
         mWindowManager->setInteractiveConsoleHandler([this](std::string_view command) {
             return mMtSession && mwmp::handleInteractionCommand(command, *mMtSession, *mWindowManager);
@@ -1428,6 +1441,54 @@ void OMW::Engine::go()
             }
             if (!mMtRemoteValidation)
             {
+                if (auto grant = mMtSession->takeNpcCombatGrant())
+                {
+                    const auto player = mWorld->getPlayerPtr();
+                    if (haveLocal && mMtSession->isConnected() && grant->claim.cell == cell
+                        && !player.isEmpty() && player.isInCell() && mMtSession->hasLocalNpcAuthority(cell))
+                    {
+                        // Preflight every native static identity before applying the canonical seed.
+                        std::vector<std::pair<MWWorld::Ptr, mwmp::NpcState>> bound;
+                        MWWorld::Ptr target;
+                        const auto summary = mwmp::bindNativeNpcs(player, player.getCell(), grant->seed,
+                            [&](const MWWorld::Ptr& ptr, const mwmp::NpcState& state) {
+                                bound.emplace_back(ptr, state);
+                                if (mwmp::matchesCombatClaim(state, grant->claim)) target = ptr;
+                            });
+                        bool ready = !target.isEmpty() && target.getClass().getScript(target).empty()
+                            && !target.getRefData().getLuaScripts()
+                            && summary.matched == grant->seed.actors.size()
+                            && !summary.missing && !summary.mismatched && !summary.ambiguous;
+                        for (const auto& [ptr, state] : bound)
+                            ready = ready && ptr.isInCell() && ptr.getCell() == player.getCell()
+                                && ptr.getRefData().getBaseNode() && mwmp::validNpcState(state)
+                                && mwmp::npcPositionInCell(cell, state.position) && state.statistics.present;
+                        if (ready)
+                        {
+                            for (const auto& [ptr, state] : bound)
+                            {
+                                mwmp::applyNpcStatistics(*mMechanicsManager, ptr, state.statistics);
+                                auto moved = mWorld->moveObject(ptr, ptr.getCell(),
+                                    osg::Vec3f(state.position[0], state.position[1], state.position[2]), true);
+                                if (moved.isEmpty() || moved.getCell() != player.getCell())
+                                {
+                                    ready = false;
+                                    break;
+                                }
+                                mWorld->rotateObject(moved, osg::Vec3f(state.rotation[0], state.rotation[1], state.rotation[2]));
+                                mMechanicsManager->clearMtNpcMotion(moved);
+                            }
+                        }
+                        if (ready && !target.getClass().getCreatureStats(target).isDead())
+                        {
+                            mMechanicsManager->startCombat(target, player, nullptr);
+                            mtNextNpc = now;
+                            Log(Debug::Info) << "MT_NPC_COMBAT_HANDOFF_APPLIED";
+                        }
+                        else
+                            Log(Debug::Warning) << "MT_NPC_COMBAT_HANDOFF_NATIVE_MISMATCH";
+                    }
+                }
                 mtNpcLifecycle.clearOutsideCell(*mWorld, cell);
                 if (!haveLocal || !mMtSession->isConnected() || !mMtSession->hasRemoteNpcAuthority(cell))
                     mtNpcLifecycle.clear(*mWorld);
@@ -1750,6 +1811,7 @@ void OMW::Engine::go()
     {
         mWindowManager->setInteractiveConsoleHandler({});
         mWorld->setMtDoorRequestHandler({});
+        mMechanicsManager->setMtCombatClaimHandler({});
     }
     mtGroundItems.clear(*mWorld);
     mtNpcLifecycle.clear(*mWorld);
