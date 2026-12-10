@@ -5,6 +5,7 @@
 #include <osg/Stats>
 
 #include <components/misc/rng.hpp>
+#include <components/debug/debuglog.hpp>
 
 #include <components/esm/records.hpp>
 #include <components/esm/refid.hpp>
@@ -297,6 +298,16 @@ namespace MWMechanics
     bool MechanicsManager::setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat)
     {
         return !ptr.isEmpty() && ptr.getClass().isActor() && mActors.setMtNpcMotion(ptr, group, speed, combat);
+    }
+
+    bool MechanicsManager::isMtNpcRemote(const MWWorld::Ptr& ptr) const
+    {
+        return mActors.isMtNpcRemote(ptr);
+    }
+
+    void MechanicsManager::clearMtNpcMotion()
+    {
+        mActors.clearMtNpcMotion();
     }
 
     void MechanicsManager::update(float duration, bool paused)
@@ -1524,8 +1535,13 @@ namespace MWMechanics
     bool MechanicsManager::actorAttacked(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker)
     {
         const MWWorld::Ptr& player = getPlayer();
-        if (target == player || !attacker.getClass().isActor())
+        if (target == player || attacker.isEmpty() || !attacker.getClass().isActor())
             return false;
+
+        // Detect the currently unsupported case without redirecting the NPC
+        // to the owner's local player or executing combat twice.
+        if (attacker == player && isMtNpcRemote(target))
+            Log(Debug::Info) << "MT_GUEST_NPC_COMBAT_AUTHORITY: remote NPC attacked locally";
 
         if (canCommitCrimeAgainst(target, attacker))
             commitCrime(attacker, target, MWBase::MechanicsManager::OT_Assault);
