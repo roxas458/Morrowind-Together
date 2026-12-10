@@ -181,7 +181,7 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 1.0.0-rc2.3"
+        std::cout << "Morrowind Together 1.0.0-rc2.4"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
