@@ -93,6 +93,7 @@ namespace mwmp
         bool isLocalPlayer(RemotePlayerId id) const;
         RemotePlayerId localPlayerId() const;
         bool isNpcSnapshotFresh(const NpcOwnerCell& key) const;
+        unsigned observedNpcTargets() const;
         bool hasRemoteNpcAuthority(const PlayerCell& cell) const;
         void setNpcAppliedCount(unsigned count);
         unsigned npcAppliedCount() const;
