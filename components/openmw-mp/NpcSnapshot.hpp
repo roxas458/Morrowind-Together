@@ -19,6 +19,7 @@ namespace mwmp
         float motionSpeed = 1.f;
         NpcStatistics statistics;
         NpcCombat combat;
+        RemotePlayerId targetPlayer = 0; // Observed native target; never an AI command.
         bool operator==(const NpcState&) const = default;
     };
     inline bool validNpcState(const NpcState& actor)
@@ -29,7 +30,8 @@ namespace mwmp
             || !std::isfinite(actor.motionSpeed) || actor.motionSpeed < 0.1f || actor.motionSpeed > 4.f) return false;
         for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;
         for (float f : actor.rotation) if (!std::isfinite(f) || std::abs(f) > 1000.f) return false;
-        return validNpcStatistics(actor.statistics) && validNpcCombat(actor.combat);
+        return validNpcStatistics(actor.statistics) && validNpcCombat(actor.combat)
+            && (!actor.targetPlayer || (actor.combat.engaged && actor.statistics.present && !actor.statistics.dead));
     }
     constexpr unsigned maxNpcStates = 32;
     inline bool npcCellInScope(const PlayerCell& center, const PlayerCell& cell)
