@@ -725,6 +725,9 @@ namespace MWClass
     void Npc::onHit(const MWWorld::Ptr& ptr, const std::map<std::string, float>& damages, ESM::RefId object,
         const MWWorld::Ptr& attacker, bool successful, const MWMechanics::DamageSourceType sourceType) const
     {
+        // Probe-only proxy: no authoritative player-health integration yet.
+        if (ptr.getRefData().getMtRemotePlayer()
+            || (!attacker.isEmpty() && attacker.getRefData().getMtRemotePlayer())) return;
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
         bool wasDead = stats.isDead();
 
@@ -864,6 +867,8 @@ namespace MWClass
 
     std::unique_ptr<MWWorld::Action> Npc::activate(const MWWorld::Ptr& ptr, const MWWorld::Ptr& actor) const
     {
+        if (ptr.getRefData().getMtRemotePlayer())
+            return std::make_unique<MWWorld::FailedAction>();
         // player got activated by another NPC
         if (ptr == MWMechanics::getPlayer())
             return std::make_unique<MWWorld::ActionTalk>(actor);
