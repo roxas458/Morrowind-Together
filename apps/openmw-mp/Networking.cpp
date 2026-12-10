@@ -6,6 +6,7 @@
 
 #include <components/misc/stringops.hpp>
 #include <components/openmw-mp/NetworkMessages.hpp>
+#include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <components/openmw-mp/TimedLog.hpp>
 #include <components/openmw-mp/Version.hpp>
 #include <components/openmw-mp/Packets/PacketPreInit.hpp>
@@ -851,7 +852,14 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
     for (const auto& [key, entry] : previewNpcs)
         if (key.first != packet->guid && entry.value.cell == value.cell)
         {
-            LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_CONFLICT");
+            // Competing publishers may retry every 100ms for multiple cells.
+            // Keep the diagnostic, but never flood synchronous server logs.
+            const auto previous = npcConflictAt.find(packet->guid);
+            if (previous == npcConflictAt.end() || now - previous->second >= std::chrono::seconds(2))
+            {
+                npcConflictAt.insert_or_assign(packet->guid, now);
+                LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_CONFLICT");
+            }
             return;
         }
     const auto watermark = previewNpcSequences.find(packet->guid);
@@ -991,6 +999,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     weatherSequences.erase(guid);
     authorityConflictAt.erase(guid);
     previewNpcSequences.erase(guid);
+    npcConflictAt.erase(guid);
     std::erase_if(previewObjects, [&](const auto& entry) {
         if (entry.first.first != guid) return false;
         releaseObjectAuthority(guid, entry.first.second, entry.second.value.sequence);
