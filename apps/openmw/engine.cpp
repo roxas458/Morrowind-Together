@@ -1068,7 +1068,7 @@ void OMW::Engine::go()
             const auto state = mwmp::captureObjectState(ptr, cell);
             return state && mMtSession->requestDoor(cell, *state);
         });
-        mMechanicsManager->setMtCombatClaimHandler([this](const MWWorld::Ptr& ptr) {
+        mMechanicsManager->setMtCombatClaimHandler([this](const MWWorld::Ptr& ptr, const mwmp::DeferredNpcHit& hit) {
             if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected()
                 || ptr.isEmpty() || !ptr.isInCell() || !ptr.getRefData().isEnabled()
                 || ptr.getCellRef().getCount() <= 0 || !ptr.getClass().isActor()
@@ -1092,7 +1092,7 @@ void OMW::Engine::go()
                     });
                 if (!loaded || summary.matched != batch.actors.size()
                     || summary.missing || summary.mismatched || summary.ambiguous) return false;
-                return mMtSession->requestNpcCombat(cell, ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()));
+                return mMtSession->requestNpcCombat(cell, ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()), hit);
             }
             return false;
         });
@@ -1511,7 +1511,16 @@ void OMW::Engine::go()
                         {
                             for (const auto& [ptr, state] : bound)
                                 mMechanicsManager->clearMtNpcMotion(ptr);
-                            mMechanicsManager->startCombat(target, player, nullptr);
+                            // The grant is consumed once; replay only its locally retained
+                            // native hit, after the canonical seed has replaced replica state.
+                            if (grant->hit.kind != mwmp::DeferredHitKind::None && mwmp::validDeferredNpcHit(grant->hit))
+                            {
+                                target.getClass().onHit(target, mwmp::deferredNpcDamage(grant->hit), ESM::RefId{},
+                                    player, grant->hit.successful, grant->hit.kind == mwmp::DeferredHitKind::Melee
+                                        ? MWMechanics::DamageSourceType::Melee : MWMechanics::DamageSourceType::Ranged);
+                                Log(Debug::Info) << "MT_DEFERRED_NPC_HIT_APPLIED";
+                            }
+                            else mMechanicsManager->startCombat(target, player, nullptr);
                             mtNextNpc = now;
                             Log(Debug::Info) << "MT_NPC_COMBAT_HANDOFF_APPLIED";
                         }
