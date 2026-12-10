@@ -84,6 +84,7 @@ namespace mwmp
         bool requestNpcCombat(const PlayerCell& cell, std::int32_t file, std::uint32_t ref, const std::string& base);
         struct CombatGrant { NpcCombatClaim claim; NpcBatch seed; };
         std::optional<CombatGrant> takeNpcCombatGrant();
+        bool confirmNpcCombatGrant(const CombatGrant& grant);
         bool hasLocalNpcAuthority(const PlayerCell& cell) const;
         bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete = false);
         const std::map<NpcOwnerCell, NpcBatch>& npcSnapshots() const;
