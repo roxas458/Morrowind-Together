@@ -24,6 +24,15 @@ namespace mwmp
             || !std::isfinite(value.angle) || value.angle < 0.f || value.angle > doorMaxAngle) return false;
         return !value.teleport || (value.angle == 0.f && value.motion == DoorMotion::Idle);
     }
+    // Native door activation reverses an opening door, opens a closing door,
+    // and closes a stationary partially/open door.
+    inline DoorMotion nextDoorMotion(const DoorSnapshot& state)
+    {
+        if (state.motion == DoorMotion::Opening
+            || (state.motion == DoorMotion::Idle && state.angle > 0.001f))
+            return DoorMotion::Closing;
+        return DoorMotion::Opening;
+    }
     inline std::optional<float> doorStep(float current, float target, float elapsed)
     {
         if (!std::isfinite(current) || !std::isfinite(target) || !std::isfinite(elapsed)
