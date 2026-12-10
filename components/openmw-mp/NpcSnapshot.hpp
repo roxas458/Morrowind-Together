@@ -2,6 +2,7 @@
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/NpcStatistics.hpp>
 #include <components/openmw-mp/NpcCombat.hpp>
+#include <components/openmw-mp/NpcTargetPolicy.hpp>
 #include <vector>
 #include <chrono>
 #include <cmath>
