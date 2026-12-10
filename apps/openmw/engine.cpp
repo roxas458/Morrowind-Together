@@ -1692,7 +1692,7 @@ void OMW::Engine::go()
                     {
                         if (mMtSession->hasRemoteNpcAuthority(npcCell)) continue;
                         bool complete = false;
-                        const auto actors = mwmp::captureNpcs(*mWorld, player, store, complete);
+                        const auto actors = mwmp::captureNpcs(*mWorld, player, store, complete, mMtSession->localPlayerId());
                         mMtSession->publishNpcs(npcCell, actors, complete);
                     }
                     mtNextNpc = now + mwmp::npcPublicationInterval;
