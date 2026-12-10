@@ -824,7 +824,7 @@ void Networking::processPreviewChat(RakNet::Packet* packet)
 void Networking::expireNpcAuthority(std::chrono::steady_clock::time_point now)
 {
     std::erase_if(npcCombatHandoffs, [&](const auto& entry) {
-        return now - entry.second >= std::chrono::seconds(3);
+        return now - entry.second.received >= std::chrono::seconds(3);
     });
     for (auto it = previewNpcs.begin(); it != previewNpcs.end();)
     {
@@ -866,6 +866,8 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
             }
             return;
         }
+    const auto transfer = npcCombatHandoffs.find(value.cell);
+    if (transfer != npcCombatHandoffs.end() && !transfer->second.confirmed) return;
     const auto watermark = previewNpcSequences.find(packet->guid);
     if (watermark != previewNpcSequences.end() && value.sequence <= watermark->second) return;
     const auto key = std::make_pair(packet->guid, value.cell);
@@ -919,13 +921,34 @@ void Networking::processNpcCombatRequest(RakNet::Packet* packet)
     previewNpcs.erase(old);
     previewNpcs.insert_or_assign(std::make_pair(packet->guid, claim.cell), NpcEntry{seed, now});
     previewNpcSequences.insert_or_assign(packet->guid, seed.sequence);
-    npcCombatHandoffs.insert_or_assign(claim.cell, now);
+    npcCombatHandoffs.insert_or_assign(claim.cell, CombatHandoff{packet->guid, claim, seed.sequence, now, false});
     // Every peer sees the same ownership update on the ordered NPC stream,
     // followed by a grant to the requesting peer only.
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&snapshot, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     peer->Send(&grant, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_COMBAT_HANDOFF_GRANTED");
+}
+
+void Networking::processNpcCombatAck(RakNet::Packet* packet)
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (!authorityParticipant(packet->guid, now) || packet->length > maxNpcCombatClaimBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char type{}; RakNet::RakNetGUID claimed;
+    NpcCombatClaim claim; std::uint32_t seed{};
+    if (!input.Read(type) || type != ID_MT_NPC_COMBAT_ACK || !input.Read(claimed)
+        || claimed != packet->guid || !readNpcCombatClaim(input, claim, seed) || !seed) return;
+    const auto transfer = npcCombatHandoffs.find(claim.cell);
+    if (transfer == npcCombatHandoffs.end() || transfer->second.confirmed
+        || transfer->second.owner != packet->guid || transfer->second.claim != claim
+        || transfer->second.seed != seed || now - transfer->second.received >= npcAuthorityTimeout) return;
+    const auto canonical = previewNpcs.find(std::make_pair(packet->guid, claim.cell));
+    if (canonical == previewNpcs.end() || canonical->second.value.sequence != seed
+        || !npcLeaseFresh(canonical->second.received, now)
+        || previewPlayers.at(packet->guid).value.cell != claim.cell) return;
+    transfer->second.confirmed = true;
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_COMBAT_HANDOFF_CONFIRMED");
 }
 
 void Networking::releaseObjectAuthority(RakNet::RakNetGUID owner, const PlayerCell& cell, std::uint32_t sequence)
@@ -1050,6 +1073,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     authorityConflictAt.erase(guid);
     previewNpcSequences.erase(guid);
     npcCombatRequests.erase(guid);
+    std::erase_if(npcCombatHandoffs, [&](const auto& entry) { return entry.second.owner == guid; });
     npcConflictAt.erase(guid);
     std::erase_if(previewObjects, [&](const auto& entry) {
         if (entry.first.first != guid) return false;
@@ -1103,6 +1127,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processNpcSnapshot(packet);
     else if (packet->data[0] == ID_MT_NPC_COMBAT_REQUEST)
         processNpcCombatRequest(packet);
+    else if (packet->data[0] == ID_MT_NPC_COMBAT_ACK)
+        processNpcCombatAck(packet);
     else if (packet->data[0] == ID_MT_NPC_COMBAT_GRANT)
         return; // Server-only message
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
