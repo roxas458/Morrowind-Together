@@ -13,7 +13,7 @@ namespace mwmp
         return a.cell == b.cell && a.position == b.position && a.rotation == b.rotation
             && a.appearance == b.appearance && x.group == y.group && x.speed == y.speed
             && x.headYaw == y.headYaw && x.headPitch == y.headPitch && x.upperBodyYaw == y.upperBodyYaw
-            && x.legsYaw == y.legsYaw && x.bodyPitch == y.bodyPitch;
+            && x.legsYaw == y.legsYaw && x.bodyPitch == y.bodyPitch && x.combat == y.combat;
     }
     inline bool playerSnapshotDue(const PlayerSnapshot& previous, const PlayerSnapshot& next,
         std::chrono::steady_clock::time_point sent, std::chrono::steady_clock::time_point now, bool replayReady)
@@ -45,6 +45,10 @@ namespace mwmp
         changed = next; changed.motion.headYaw = 0.01f; if (!due(changed)) return false;
         changed = next; changed.motion.speed = 1.1f; if (!due(changed)) return false;
         changed = next; changed.motion.bodyPitch = 0.01f; if (!due(changed)) return false;
+        changed = next; changed.motion.combat = {true, "weapononehand", "start", "stop", 0.25f, 1.f};
+        if (!due(changed)) return false;
+        auto phase = changed; phase.motion.combat.phase = 0.5f;
+        if (samePlayerSnapshotState(changed, phase) || samePlayerSnapshotState(changed, next)) return false;
         return true;
     }
 }
