@@ -1709,7 +1709,8 @@ void OMW::Engine::go()
                 {
                     if (haveLocal && mMtSession->isConnected() && mMtSession->worldReplayReady())
                         mtNativeActorProbe.update(*mWorld, mWorld->getPlayerPtr(),
-                            mMtSession->sessionGeneration(), mMtSession->remoteSnapshots(), elapsed);
+                            mMtSession->sessionGeneration(), mMtSession->remoteSnapshots(), elapsed,
+                            [this](mwmp::RemotePlayerId id) { return mMtSession->isRemotePlayerFresh(id); });
                     else mtNativeActorProbe.clear(*mWorld);
                 }
                 catch (const std::exception& e)
