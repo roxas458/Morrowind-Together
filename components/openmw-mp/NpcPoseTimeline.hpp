@@ -88,9 +88,27 @@ namespace mwmp
         if (track.update(local, target, 1, 0.1f).position != next.position) return false;
         next.position[0] = 5000.f;
         if (track.update(local, next, 3, 0.01f).position != next.position) return false;
+        // Alternating 70/130ms arrival intervals must remain monotonic and
+        // bounded by the latest authoritative position.
+        NpcPoseTrack jitter;
+        NetworkPose goal{};
+        float previous = 0.f;
+        for (unsigned i = 1; i < 100; ++i)
+        {
+            goal.position[0] = static_cast<float>(i * 20);
+            const auto at = jitter.update(local, goal, i, i % 2 ? 0.07f : 0.13f);
+            if (at.position[0] < previous || at.position[0] > goal.position[0]) return false;
+            previous = at.position[0];
+        }
+        if (jitter.update(local, goal, 99, 0.25f).position != goal.position) return false;
+        if (npcCorrectionDelay(std::chrono::milliseconds(1)) != npcFastCorrectionInterval
+            || npcCorrectionDelay(npcCorrectionBudget) != npcCorrectionInterval) return false;
         NpcPoseTracks tracks;
         NpcBatch batch{1, PlayerCell::interior("test"), {}, false};
-        NpcState actor{0, 17, "fixture"};
+        NpcState actor;
+        actor.contentFile = 0;
+        actor.reference = 17;
+        actor.baseId = "fixture";
         actor.position[0] = 100.f;
         tracks.beginPass();
         if (tracks.sample(1, batch, actor, local, 0.f).position != local.position) return false;
