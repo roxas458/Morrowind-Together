@@ -1663,6 +1663,25 @@ namespace
             && bindNpcBatch({}, batch, index, visitor) == NpcBindingSummary{} && handles.empty();
     }
 
+    bool npcCombatClaimCodecTest()
+    {
+        using namespace mwmp;
+        const NpcCombatClaim claim{1, 2, PlayerCell::interior("test"), 0, 7, "fixture"};
+        for (unsigned mode = 0; mode < 3; ++mode)
+        {
+            RakNet::BitStream packet;
+            const std::uint32_t seed = mode ? 17 : 0;
+            if (!writeNpcCombatClaim(packet, RakNet::RakNetGUID{}, claim, seed, mode == 2)) return false;
+            unsigned char type{}; RakNet::RakNetGUID sender; NpcCombatClaim decoded; std::uint32_t actual{};
+            if (!packet.Read(type) || type != (mode == 0 ? ID_MT_NPC_COMBAT_REQUEST
+                : mode == 1 ? ID_MT_NPC_COMBAT_GRANT : ID_MT_NPC_COMBAT_ACK)
+                || !packet.Read(sender) || !readNpcCombatClaim(packet, decoded, actual)
+                || decoded != claim || actual != seed) return false;
+        }
+        RakNet::BitStream invalid;
+        return !writeNpcCombatClaim(invalid, RakNet::RakNetGUID{}, claim, 0, true);
+    }
+
     bool npcTransformTest()
     {
         using namespace mwmp;
@@ -2935,6 +2954,8 @@ namespace
         std::cout << "MT_NPC_TRANSFORM_OK" << std::endl;
         if (!mwmp::npcPoseTimelineSelfTest()) return 108;
         std::cout << "MT_NPC_POSE_TIMELINE_OK" << std::endl;
+        if (!mwmp::npcCombatClaimSelfTest() || !npcCombatClaimCodecTest()) return 109;
+        std::cout << "MT_NPC_COMBAT_CLAIM_OK" << std::endl;
         if (!npcBindingTest()) return 29;
         std::cout << "MT_NPC_BINDING_OK" << std::endl;
         if (!interactionCodecTest()) return 28;
