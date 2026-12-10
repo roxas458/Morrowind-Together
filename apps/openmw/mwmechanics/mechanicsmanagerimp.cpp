@@ -305,9 +305,9 @@ namespace MWMechanics
         return mActors.isMtNpcRemote(ptr);
     }
 
-    bool MechanicsManager::mtRequestNpcCombat(const MWWorld::Ptr& ptr)
+    bool MechanicsManager::mtRequestNpcCombat(const MWWorld::Ptr& ptr, const mwmp::DeferredNpcHit& hit)
     {
-        if (!isMtNpcRemote(ptr) || !mMtCombatClaim || !mMtCombatClaim(ptr)) return false;
+        if (!isMtNpcRemote(ptr) || !mMtCombatClaim || !mMtCombatClaim(ptr, hit)) return false;
         Log(Debug::Info) << "MT_GUEST_NPC_COMBAT_CLAIM_SENT";
         return true;
     }
