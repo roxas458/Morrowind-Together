@@ -422,6 +422,9 @@ bool mwmp::ClientSession::publishSnapshot(const PlayerCell& cell, const std::arr
     mImpl->lastPlayerSnapshotSend = now;
     if (cell != mImpl->publishedCell)
     {
+        mImpl->pendingCombatClaim.reset();
+        mImpl->pendingCombatHit = {};
+        mImpl->combatGrant.reset();
         mImpl->pruneNpcOwner(mImpl->peer->GetMyGUID().g, cell);
         mImpl->pruneObjectOwner(mImpl->peer->GetMyGUID().g, cell);
         std::erase_if(mImpl->objectGrantedAt, [&](const auto& entry) { return !npcCellInScope(cell, entry.first); });
@@ -1681,6 +1684,28 @@ namespace
             && bindNpcBatch({}, batch, index, visitor) == NpcBindingSummary{} && handles.empty();
     }
 
+    bool playerCombatSnapshotCodecTest()
+    {
+        using namespace mwmp;
+        PlayerSnapshot original;
+        original.sequence = 1;
+        original.cell = PlayerCell::interior("fixture");
+        original.motion.combat = {true, "weapononehand", "start", "stop", 0.25f, 1.f};
+        RakNet::BitStream packet;
+        if (!writeSnapshot(packet, RakNet::RakNetGUID{}, original)) return false;
+        unsigned char type{}; RakNet::RakNetGUID sender;
+        PlayerSnapshot result;
+        if (!packet.Read(type) || type != ID_MT_PLAYER_SNAPSHOT || !packet.Read(sender)
+            || !readSnapshot(packet, result) || result.sequence != original.sequence
+            || !samePlayerSnapshotState(original, result)) return false;
+        original.motion.combat.group = "unknown";
+        RakNet::BitStream invalid;
+        if (writeSnapshot(invalid, RakNet::RakNetGUID{}, original)) return false;
+        original.motion.combat = {};
+        RakNet::BitStream idle;
+        return writeSnapshot(idle, RakNet::RakNetGUID{}, original);
+    }
+
     bool npcCombatClaimCodecTest()
     {
         using namespace mwmp;
@@ -2906,6 +2931,8 @@ namespace
         std::cout << "MT_INTERPOLATION_POLICY_OK" << std::endl;
         if (!mwmp::playerSnapshotTrafficTest()) return 90;
         std::cout << "MT_PLAYER_TRAFFIC_POLICY_OK" << std::endl;
+        if (!playerCombatSnapshotCodecTest()) return 112;
+        std::cout << "MT_PLAYER_COMBAT_SNAPSHOT_CODEC_OK" << std::endl;
         if (!dialogueSessionTest()) return 69;
         std::cout << "MT_DIALOGUE_CODEC_OK" << std::endl;
         if (!questCompletionTest()) return 68;
