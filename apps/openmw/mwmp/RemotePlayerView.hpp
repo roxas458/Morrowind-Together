@@ -97,7 +97,20 @@ namespace mwmp
                     }
                     else if (applyAppearance(entry, state.appearance)) ++changes.nativeAppearance;
                 }
-                if (entry.native && entry.native->updateMotion(state.motion, dt)) ++changes.animated;
+                if (entry.native && now >= entry.nextMotionAttempt)
+                {
+                    try
+                    {
+                        if (entry.native->updateMotion(state.motion, dt)) ++changes.animated;
+                        entry.nextMotionAttempt = {};
+                    }
+                    catch (const std::exception& e)
+                    {
+                        // A broken mod animation must not take down the local client.
+                        entry.nextMotionAttempt = now + std::chrono::seconds(2);
+                        Log(Debug::Warning) << "MT remote animation update failed: " << e.what();
+                    }
+                }
                 const auto before = entry.node->getPosition();
                 const auto& pose = entry.interpolation.update(state, dt);
                 entry.node->setPosition(osg::Vec3d(pose.position[0], pose.position[1], pose.position[2]));
@@ -122,7 +135,7 @@ namespace mwmp
             PlayerAppearance appearance;
             std::unique_ptr<RemotePlayerAppearance> native;
             PlayerPoseInterpolator interpolation;
-            std::chrono::steady_clock::time_point nextAppearanceAttempt{};
+            std::chrono::steady_clock::time_point nextAppearanceAttempt{}, nextMotionAttempt{};
         };
         osg::ref_ptr<osg::Group> mScene;
         osg::ref_ptr<osg::Group> mRoot;
@@ -148,6 +161,7 @@ namespace mwmp
                     entry.native = std::move(native);
                     entry.appearance = appearance;
                     entry.nextAppearanceAttempt = {};
+                    entry.nextMotionAttempt = {};
                     return true;
                 }
                 catch (const std::exception& e)
