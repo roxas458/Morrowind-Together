@@ -305,6 +305,13 @@ namespace MWMechanics
         return mActors.isMtNpcRemote(ptr);
     }
 
+    bool MechanicsManager::mtRequestNpcCombat(const MWWorld::Ptr& ptr)
+    {
+        if (!isMtNpcRemote(ptr) || !mMtCombatClaim || !mMtCombatClaim(ptr)) return false;
+        Log(Debug::Info) << "MT_GUEST_NPC_COMBAT_CLAIM_SENT";
+        return true;
+    }
+
     void MechanicsManager::clearMtNpcMotion()
     {
         mActors.clearMtNpcMotion();
@@ -1542,10 +1549,7 @@ namespace MWMechanics
         // server decides ownership; no arbitrary damage values are transmitted.
         if (attacker == player && isMtNpcRemote(target))
         {
-            if (mMtCombatClaim && mMtCombatClaim(target))
-                Log(Debug::Info) << "MT_GUEST_NPC_COMBAT_CLAIM_SENT";
-            else
-                Log(Debug::Info) << "MT_GUEST_NPC_COMBAT_CLAIM_UNAVAILABLE";
+            mtRequestNpcCombat(target);
         }
 
         if (canCommitCrimeAgainst(target, attacker))
