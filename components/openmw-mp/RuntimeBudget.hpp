@@ -56,6 +56,16 @@ namespace mwmp
     {
         std::uint64_t passes = 0, totalWorkUs = 0, maxWorkUs = 0;
         std::uint64_t appearanceCaptures = 0, npcPasses = 0, objectPasses = 0;
+        std::uint64_t npcFastPasses = 0, npcSlowPasses = 0, npcTotalWorkUs = 0, npcMaxWorkUs = 0;
+        void recordNpcCorrection(RuntimeClock::duration work, bool fast)
+        {
+            const auto us = ServerRuntimeWindow::micros(work);
+            ++npcPasses;
+            if (fast) ++npcFastPasses; else ++npcSlowPasses;
+            npcTotalWorkUs += us;
+            npcMaxWorkUs = std::max(npcMaxWorkUs, us);
+        }
+        std::uint64_t meanNpcWorkUs() const { return npcPasses ? npcTotalWorkUs / npcPasses : 0; }
         void record(RuntimeClock::duration work)
         {
             const auto us = ServerRuntimeWindow::micros(work);
@@ -74,8 +84,13 @@ namespace mwmp
         window.record(std::chrono::microseconds(80));
         window.record(-std::chrono::microseconds(1));
         if (window.passes != 3 || window.maxWorkUs != 80 || window.meanWorkUs() != 33) return false;
+        window.recordNpcCorrection(std::chrono::microseconds(500), true);
+        window.recordNpcCorrection(std::chrono::microseconds(2500), false);
+        if (window.npcPasses != 2 || window.npcFastPasses != 1 || window.npcSlowPasses != 1
+            || window.meanNpcWorkUs() != 1500 || window.npcMaxWorkUs != 2500) return false;
         window = {};
-        return !window.passes && !window.maxWorkUs && !window.meanWorkUs();
+        return !window.passes && !window.maxWorkUs && !window.meanWorkUs()
+            && !window.npcPasses && !window.meanNpcWorkUs() && !window.npcMaxWorkUs;
     }
 
     // Deterministic regression checks, independent of OS timing and sockets.
