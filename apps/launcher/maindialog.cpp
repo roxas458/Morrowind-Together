@@ -4,6 +4,8 @@
 #include <QDir>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPen>
+#include <QColor>
 #include <QPixmap>
 #include <QToolButton>
 #include <QStringList>
@@ -30,7 +32,14 @@
 
 namespace
 {
+#ifdef MT_LAUNCHER
+    constexpr const char* toolBarStyle =
+        "QToolBar { background: #211e18; border: 0; border-bottom: 1px solid #8e7446; padding: 5px; spacing: 4px; }"
+        "QToolButton { min-width: 70px; color: #ebd5a5; background: transparent; padding: 5px; border: 1px solid transparent; }"
+        "QToolButton:checked, QToolButton:hover { background: #403422; border: 1px solid #9b7c45; }";
+#else
     constexpr const char* toolBarStyle = "QToolBar { border: 0px; } QToolButton { min-width: 70px }";
+#endif
 }
 
 using namespace Process;
@@ -133,14 +142,7 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
     QLabel* logo = new QLabel(this);
     logo->setPixmap(QIcon(":/images/openmw-header.png").pixmap(QSize(294, 64)));
     toolBar->addWidget(logo);
-#ifdef MT_LAUNCHER
-    toolBar->setStyleSheet(QString::fromLatin1(
-        "QToolBar { background: #211e18; border: 0; border-bottom: 1px solid #8e7446; padding: 5px; spacing: 4px; }"
-        "QToolButton { min-width: 70px; color: #ebd5a5; background: transparent; padding: 5px; border: 1px solid transparent; }"
-        "QToolButton:checked, QToolButton:hover { background: #403422; border: 1px solid #9b7c45; }"));
-#else
-    toolBar->setStyleSheet(toolBarStyle);
-#endif
+    toolBar->setStyleSheet(QString::fromLatin1(toolBarStyle));
 }
 
 Launcher::MainDialog::~MainDialog()
@@ -155,7 +157,7 @@ bool Launcher::MainDialog::event(QEvent* event)
     if (event->type() == QEvent::PaletteChange)
     {
         if (toolBar != nullptr)
-            toolBar->setStyleSheet(toolBarStyle);
+            toolBar->setStyleSheet(QString::fromLatin1(toolBarStyle));
     }
 
     return QMainWindow::event(event);
