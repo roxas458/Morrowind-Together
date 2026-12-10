@@ -2076,6 +2076,9 @@ namespace MWMechanics
             const bool mtRemote = !isPlayer && isMtNpcRemote();
             if (mtRemote)
             {
+                // Do not let native acceleration smoothing retain the old AI
+                // movement vector after a network authority handoff.
+                mSmoothedSpeed = osg::Vec2f();
                 for (auto& v : movementSettings.mPosition) v = 0.f;
                 for (auto& v : movementSettings.mRotation) v = 0.f;
             }
