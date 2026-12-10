@@ -81,6 +81,7 @@ namespace mwmp
         MotionGroup mRequestedMotion = MotionGroup::Count;
         float mMotionSpeed = 1.f;
         PlayerAppearance mIdentity;
+        NpcCombat mCombatVisual;
 
         static std::array<std::string, 19> equippedIds(const MWWorld::InventoryStore& inv)
         {
@@ -249,6 +250,19 @@ namespace mwmp
             mAnimation->setUpperBodyYawRadians(smooth(mAnimation->getUpperBodyYawRadians(), motion.upperBodyYaw));
             mAnimation->setLegsYawRadians(smooth(mAnimation->getLegsYawRadians(), motion.legsYaw));
             mAnimation->setBodyPitchRadians(smooth(mAnimation->getBodyPitchRadians(), motion.bodyPitch));
+            // Reuse the bounded native combat segment format. This animation
+            // instance is render-only, so text keys never execute gameplay.
+            if (newCombatSegment(mCombatVisual, motion.combat))
+            {
+                if (!mCombatVisual.group.empty()) mAnimation->disable(mCombatVisual.group);
+                if (!motion.combat.group.empty() && mAnimation->hasAnimation(motion.combat.group))
+                    mAnimation->play(motion.combat.group, 2, MWRender::BlendMask_UpperBody,
+                        false, motion.combat.speed, motion.combat.start, motion.combat.stop,
+                        motion.combat.phase, 0);
+            }
+            else if (!motion.combat.group.empty())
+                mAnimation->adjustSpeedMult(motion.combat.group, motion.combat.speed);
+            mCombatVisual = motion.combat;
             float before = 0.f, after = 0.f;
             const bool active = !mMotionGroup.empty() && mAnimation->getInfo(mMotionGroup, &before);
             // The returned root movement is deliberately ignored; network transforms own translation.
