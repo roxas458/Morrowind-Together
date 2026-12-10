@@ -148,6 +148,7 @@ namespace
         // references
         for (const MWWorld::LiveCellRef<T>& liveCellRef : collection.mList)
         {
+            if (liveCellRef.mData.getMtRemotePlayer()) continue;
             if (ESM::isESM4Rec(T::sRecordId))
             {
                 // TODO: Implement loading/saving of REFR4 and ACHR4 with ESM3 reader/writer.
@@ -1033,6 +1034,7 @@ namespace MWWorld
 
         for (const auto& [base, store] : mMovedToAnotherCell)
         {
+            if (base->mData.getMtRemotePlayer()) continue;
             ESM::RefNum refNum = base->mRef.getRefNum();
             if (base->isDeleted() && !refNum.hasContentFile())
                 continue; // filtered out in writeReferenceCollection
