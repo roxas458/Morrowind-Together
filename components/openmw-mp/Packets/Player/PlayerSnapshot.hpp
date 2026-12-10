@@ -1,6 +1,7 @@
 #pragma once
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/NetworkMessages.hpp>
+#include <components/openmw-mp/Packets/Actor/NpcCombat.hpp>
 #include <BitStream.h>
 #include <RakNetTypes.h>
 #include <array>
@@ -53,7 +54,7 @@ namespace mwmp
             return false;
         for (float angle : {value.headYaw, value.headPitch, value.upperBodyYaw, value.legsYaw, value.bodyPitch})
             if (!std::isfinite(angle) || std::abs(angle) > 3.142f) return false;
-        return true;
+        return validNpcCombat(value.combat);
     }
 
     inline void writeCell(RakNet::BitStream& out, const PlayerCell& cell)
@@ -115,7 +116,8 @@ namespace mwmp
         out.Write(motion.speed);
         out.Write(motion.headYaw); out.Write(motion.headPitch);
         out.Write(motion.upperBodyYaw); out.Write(motion.legsYaw); out.Write(motion.bodyPitch);
-        return true;
+        writeNpcCombat(out, motion.combat);
+        return out.GetNumberOfBytesUsed() <= maxSnapshotBytes;
     }
 
     inline bool readSnapshot(RakNet::BitStream& in, PlayerSnapshot& result)
@@ -139,7 +141,7 @@ namespace mwmp
         if (!in.Read(group) || !in.Read(motion.speed) || !in.Read(motion.headYaw) || !in.Read(motion.headPitch)
             || !in.Read(motion.upperBodyYaw) || !in.Read(motion.legsYaw) || !in.Read(motion.bodyPitch)) return false;
         motion.group = static_cast<MotionGroup>(group);
-        if (in.GetNumberOfUnreadBits() != 0 || !validSnapshot(value)) return false;
+        if (!readNpcCombat(in, motion.combat) || in.GetNumberOfUnreadBits() != 0 || !validSnapshot(value)) return false;
         result = std::move(value);
         return true;
     }
