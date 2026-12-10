@@ -119,6 +119,7 @@ struct mwmp::ClientSession::Impl
     std::vector<ObjectBatch> doorRequests;
     std::uint32_t combatClaimSequence = 0;
     std::optional<NpcCombatClaim> pendingCombatClaim;
+    DeferredNpcHit pendingCombatHit;
     std::optional<CombatGrant> combatGrant;
     std::chrono::steady_clock::time_point lastCombatClaim{};
     std::map<NpcOwnerCell, ObjectBatch> objects;
@@ -206,6 +207,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->doorRequests.clear();
     mImpl->combatClaimSequence = 0;
     mImpl->pendingCombatClaim.reset(); mImpl->combatGrant.reset();
+    mImpl->pendingCombatHit = {};
     mImpl->lastCombatClaim = {};
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
@@ -544,8 +546,10 @@ bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
     return false;
 }
 
-bool mwmp::ClientSession::requestNpcCombat(const PlayerCell& cell, std::int32_t file, std::uint32_t ref, const std::string& base)
+bool mwmp::ClientSession::requestNpcCombat(const PlayerCell& cell, std::int32_t file, std::uint32_t ref,
+    const std::string& base, const DeferredNpcHit& hit)
 {
+    if (!validDeferredNpcHit(hit)) return false;
     if (!isConnected() || !worldReplayReady() || mImpl->publishedCell != cell
         || mImpl->combatClaimSequence == std::numeric_limits<std::uint32_t>::max()) return false;
     const auto now = std::chrono::steady_clock::now();
@@ -562,6 +566,7 @@ bool mwmp::ClientSession::requestNpcCombat(const PlayerCell& cell, std::int32_t 
             return false;
         mImpl->combatClaimSequence = claim.sequence;
         mImpl->pendingCombatClaim = std::move(claim);
+        mImpl->pendingCombatHit = hit;
         mImpl->lastCombatClaim = now;
         return true;
     }
@@ -1088,8 +1093,9 @@ bool mwmp::ClientSession::poll()
             const auto batch = mImpl->npcs.find(key);
             if (batch != mImpl->npcs.end() && batch->second.sequence == seed
                 && isNpcSnapshotFresh(key) && eligibleCombatHandoff(batch->second, claim, mImpl->lastPlayerSnapshot))
-                mImpl->combatGrant = CombatGrant{claim, batch->second};
+                mImpl->combatGrant = CombatGrant{claim, batch->second, mImpl->pendingCombatHit};
             mImpl->pendingCombatClaim.reset();
+            mImpl->pendingCombatHit = {};
             continue;
         }
         if (type == ID_MT_NPC_SNAPSHOT)
@@ -2970,6 +2976,8 @@ namespace
         std::cout << "MT_NPC_COMBAT_CLAIM_OK" << std::endl;
         if (!mwmp::remoteActorDirectorySelfTest()) return 110;
         std::cout << "MT_REMOTE_ACTOR_DIRECTORY_OK" << std::endl;
+        if (!mwmp::deferredNpcHitSelfTest()) return 111;
+        std::cout << "MT_DEFERRED_NPC_HIT_OK" << std::endl;
         if (!npcBindingTest()) return 29;
         std::cout << "MT_NPC_BINDING_OK" << std::endl;
         if (!interactionCodecTest()) return 28;
