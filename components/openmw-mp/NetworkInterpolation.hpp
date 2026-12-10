@@ -82,6 +82,11 @@ namespace mwmp
         {
             const float elapsed = interpolationFrameTime(dt);
             if (!mSequence) { reset(state); return mVisible; }
+            // Advance the OLD target using the elapsed frame, before installing
+            // any newly received target. Otherwise a packet arriving every frame
+            // (e.g. at 10 FPS) can repeatedly reset the interpolation without movement.
+            mElapsed = std::min(mDuration, mElapsed + elapsed);
+            mVisible = interpolatePose(mFrom, mTarget, mElapsed / mDuration);
             mSincePacket = std::min(1.f, mSincePacket + elapsed);
             if (state.sequence > mSequence)
             {
@@ -110,8 +115,6 @@ namespace mwmp
                     return mVisible;
                 }
             }
-            mElapsed = std::min(mDuration, mElapsed + elapsed);
-            mVisible = interpolatePose(mFrom, mTarget, mElapsed / mDuration);
             return mVisible;
         }
     };
@@ -146,6 +149,20 @@ namespace mwmp
         auto next = other; ++next.sequence; next.position[0] += 100.f;
         interpolation.update(next, 0.1f);
         if (interpolation.update(next, -1.f).position != other.position) return false;
-        return interpolation.update(next, 0.25f).position == next.position;
+        if (interpolation.update(next, 0.25f).position != next.position) return false;
+        // A new snapshot on every frame must not freeze the old target.
+        PlayerPoseInterpolator slow;
+        slow.reset(a);
+        auto stream = a;
+        float previous = 0.f;
+        for (unsigned i = 1; i <= 12; ++i)
+        {
+            ++stream.sequence;
+            stream.position[0] = 20.f * static_cast<float>(i);
+            const float visible = slow.update(stream, 0.1f).position[0];
+            if (i > 1 && (visible <= previous || visible > stream.position[0])) return false;
+            previous = visible;
+        }
+        return slow.update(stream, 0.25f).position == stream.position;
     }
 }
