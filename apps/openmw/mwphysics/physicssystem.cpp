@@ -30,6 +30,7 @@
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/world.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
@@ -652,6 +653,15 @@ namespace MWPhysics
                 continue;
 
             auto ptr = physicActor->getPtr();
+            // Authoritative snapshots own all three coordinates. Keep the actor
+            // in the collision world, but don't run a second gravity/movement
+            // solver or consume a local jump for this network-controlled actor.
+            if (MWBase::Environment::get().getMechanicsManager()->isMtNpcRemote(ptr))
+            {
+                physicActor->setVelocity(osg::Vec3f());
+                physicActor->setInertialForce(osg::Vec3f());
+                continue;
+            }
             if (!ptr.getClass().isMobile(ptr))
                 continue;
 
@@ -742,7 +752,8 @@ namespace MWPhysics
             mActorsPositions.reserve(mActors.size() - 1);
         for (const auto& [ptr, physicActor] : mActors)
         {
-            if (physicActor.get() == player)
+            if (physicActor.get() == player
+                || MWBase::Environment::get().getMechanicsManager()->isMtNpcRemote(physicActor->getPtr()))
                 continue;
             mActorsPositions.emplace_back(physicActor->getPtr(), physicActor->getSimulationPosition());
         }
