@@ -650,6 +650,29 @@ bool mwmp::ClientSession::isNpcSnapshotFresh(const NpcOwnerCell& key) const
         && npcLeaseFresh(it->second, std::chrono::steady_clock::now());
 }
 
+unsigned mwmp::ClientSession::observedNpcTargets() const
+{
+    if (!isConnected()) return 0;
+    unsigned count = 0;
+    for (const auto& [owner, batch] : mImpl->npcs)
+    {
+        if (!isNpcSnapshotFresh(owner)) continue;
+        for (const auto& npc : batch.actors)
+        {
+            if (!npc.targetPlayer || npc.targetPlayer != owner.first) continue;
+            const bool local = isLocalPlayer(npc.targetPlayer);
+            const auto remote = mImpl->remote.find(npc.targetPlayer);
+            if (!local && (remote == mImpl->remote.end() || !isRemotePlayerFresh(npc.targetPlayer))) continue;
+            const auto& cell = local ? mImpl->publishedCell : remote->second.cell;
+            if (!npcCellInScope(batch.cell, cell)) continue;
+            const auto stats = mImpl->statistics.find(npc.targetPlayer);
+            if (stats != mImpl->statistics.end() && stats->second.values.dead) continue;
+            ++count;
+        }
+    }
+    return count;
+}
+
 bool mwmp::ClientSession::hasRemoteNpcAuthority(const PlayerCell& cell) const
 {
     for (const auto& [owner, batch] : mImpl->npcs)
