@@ -2,6 +2,8 @@
 #include "NativeNpcTransform.hpp"
 #include <components/openmw-mp/NpcStability.hpp>
 #include <map>
+#include <set>
+#include <utility>
 
 namespace mwmp
 {
@@ -48,6 +50,25 @@ namespace mwmp
                 && npcPositionInCell(destination.cell, actor.position))
                 requested.add(actor.contentFile, actor.reference);
         if (requested.empty()) return;
+        // In the usual case every actor is already in its destination cell.
+        // Do not scan up to nine cells for every batch on every correction pass.
+        std::set<StaticNpcKey> present;
+        dst->second->forEach([&](const MWWorld::Ptr& ptr) {
+            if (ptr == player || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
+                || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0) return true;
+            const auto ref = ptr.getCellRef().getRefNum();
+            if (ref.hasContentFile() && requested.contains(ref.mContentFile, ref.mIndex))
+                present.emplace(ref.mContentFile, ref.mIndex);
+            return true;
+        });
+        RequestedStaticRefs missing;
+        for (const auto& actor : destination.actors)
+            if (requested.contains(actor.contentFile, actor.reference) && !present.contains(staticNpcKey(actor)))
+                missing.add(actor.contentFile, actor.reference);
+        if (missing.empty()) return;
+        // Only missing identities need the full duplicate-safe scan. Never
+        // retain a native pointer between frames or move an already present actor.
+        requested = std::move(missing);
         struct Candidate { MWWorld::Ptr ptr; PlayerCell cell; unsigned count = 0; };
         std::map<StaticNpcKey, Candidate> index;
         for (const auto& [cell, store] : cells)
