@@ -1538,10 +1538,15 @@ namespace MWMechanics
         if (target == player || attacker.isEmpty() || !attacker.getClass().isActor())
             return false;
 
-        // Detect the currently unsupported case without redirecting the NPC
-        // to the owner's local player or executing combat twice.
+        // Only genuine local game attack events request a handoff. The
+        // server decides ownership; no arbitrary damage values are transmitted.
         if (attacker == player && isMtNpcRemote(target))
-            Log(Debug::Info) << "MT_GUEST_NPC_COMBAT_AUTHORITY: remote NPC attacked locally";
+        {
+            if (mMtCombatClaim && mMtCombatClaim(target))
+                Log(Debug::Info) << "MT_GUEST_NPC_COMBAT_CLAIM_SENT";
+            else
+                Log(Debug::Info) << "MT_GUEST_NPC_COMBAT_CLAIM_UNAVAILABLE";
+        }
 
         if (canCommitCrimeAgainst(target, attacker))
             commitCrime(attacker, target, MWBase::MechanicsManager::OT_Assault);
