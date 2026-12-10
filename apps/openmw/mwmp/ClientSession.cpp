@@ -155,6 +155,7 @@ struct mwmp::ClientSession::Impl
             else ++it;
     }
     std::map<RemotePlayerId, PlayerSnapshot> remote;
+    std::map<RemotePlayerId, std::chrono::steady_clock::time_point> remoteReceived;
     std::map<RemotePlayerId, PlayerInventory> inventories;
     std::map<RemotePlayerId, PlayerJournal> journals;
     std::map<RemotePlayerId, std::chrono::steady_clock::time_point> journalReceived;
@@ -195,7 +196,7 @@ void mwmp::ClientSession::disconnect()
     if (mImpl->peer && mImpl->connected)
         mImpl->peer->CloseConnection(mImpl->server, true);
     mImpl->connected = false;
-    mImpl->remote.clear();
+    mImpl->remote.clear(); mImpl->remoteReceived.clear();
     mImpl->sequence = 0;
     mImpl->lastPlayerSnapshot = {};
     mImpl->lastPlayerSnapshotSend = {};
@@ -902,6 +903,14 @@ const std::map<mwmp::RemotePlayerId, mwmp::PlayerSnapshot>& mwmp::ClientSession:
     return mImpl->remote;
 }
 
+bool mwmp::ClientSession::isRemotePlayerFresh(RemotePlayerId id) const
+{
+    const auto found = mImpl->remoteReceived.find(id);
+    return isConnected() && found != mImpl->remoteReceived.end()
+        && mImpl->remote.contains(id)
+        && std::chrono::steady_clock::now() - found->second < std::chrono::seconds(3);
+}
+
 bool mwmp::ClientSession::poll()
 {
     if (!mImpl->connected || !mImpl->peer) return false;
@@ -1219,6 +1228,7 @@ bool mwmp::ClientSession::poll()
             if (input.GetNumberOfUnreadBits() == 0)
             {
                 mImpl->remote.erase(guid.g);
+                mImpl->remoteReceived.erase(guid.g);
                 mImpl->pruneNpcOwner(guid.g, {});
                 mImpl->pruneObjectOwner(guid.g, {});
                 mImpl->objectWatermarks.erase(guid.g);
@@ -1252,6 +1262,7 @@ bool mwmp::ClientSession::poll()
             }
             if (value.cell.kind == CellKind::Unavailable) mImpl->journalReceived.erase(guid.g);
             mImpl->remote.insert_or_assign(guid.g, std::move(value));
+            mImpl->remoteReceived.insert_or_assign(guid.g, std::chrono::steady_clock::now());
         }
     }
     const auto now = std::chrono::steady_clock::now();
