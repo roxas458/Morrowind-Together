@@ -21,6 +21,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
+#include <components/openmw-mp/Packets/Actor/NpcCombatClaim.hpp>
 #include <components/openmw-mp/Packets/Object/ObjectSnapshot.hpp>
 #include <components/openmw-mp/GroundItemSync.hpp>
 #include <components/openmw-mp/ObjectActivation.hpp>
@@ -115,6 +116,10 @@ struct mwmp::ClientSession::Impl
     std::uint64_t playerSnapshotsSuppressed = 0;
     std::uint32_t npcSequence = 0, objectSequence = 0, doorSequence = 0;
     std::vector<ObjectBatch> doorRequests;
+    std::uint32_t combatClaimSequence = 0;
+    std::optional<NpcCombatClaim> pendingCombatClaim;
+    std::optional<CombatGrant> combatGrant;
+    std::chrono::steady_clock::time_point lastCombatClaim{};
     std::map<NpcOwnerCell, ObjectBatch> objects;
     ObjectBindingSummary objectBinding;
     unsigned doorsChanged = 0, containersChanged = 0, objectTransformsChanged = 0;
@@ -197,6 +202,9 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcSequence = 0;
     mImpl->doorSequence = 0;
     mImpl->doorRequests.clear();
+    mImpl->combatClaimSequence = 0;
+    mImpl->pendingCombatClaim.reset(); mImpl->combatGrant.reset();
+    mImpl->lastCombatClaim = {};
     mImpl->objectSequence = 0;
     mImpl->objects.clear(); mImpl->objectReceived.clear();
     mImpl->objectWatermarks.clear(); mImpl->objectSentAt.clear(); mImpl->objectGrantedAt.clear();
@@ -534,6 +542,42 @@ bool mwmp::ClientSession::hasRemoteObjectAuthority(const PlayerCell& cell) const
     return false;
 }
 
+bool mwmp::ClientSession::requestNpcCombat(const PlayerCell& cell, std::int32_t file, std::uint32_t ref, const std::string& base)
+{
+    if (!isConnected() || !worldReplayReady() || mImpl->publishedCell != cell
+        || mImpl->combatClaimSequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - mImpl->lastCombatClaim < std::chrono::milliseconds(500)) return false;
+    if (mImpl->pendingCombatClaim && now - mImpl->lastCombatClaim < std::chrono::seconds(2)) return false;
+    for (const auto& [key, batch] : mImpl->npcs)
+    {
+        if (isLocalPlayer(key.first) || key.second != cell || !isNpcSnapshotFresh(key)) continue;
+        NpcCombatClaim claim{mImpl->combatClaimSequence + 1, key.first, cell, file, ref, base};
+        if (!eligibleCombatHandoff(batch, claim, mImpl->lastPlayerSnapshot)) return false;
+        RakNet::BitStream out;
+        if (!writeNpcCombatClaim(out, mImpl->peer->GetMyGUID(), claim)
+            || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
+            return false;
+        mImpl->combatClaimSequence = claim.sequence;
+        mImpl->pendingCombatClaim = std::move(claim);
+        mImpl->lastCombatClaim = now;
+        return true;
+    }
+    return false;
+}
+
+std::optional<mwmp::ClientSession::CombatGrant> mwmp::ClientSession::takeNpcCombatGrant()
+{
+    auto grant = std::move(mImpl->combatGrant);
+    mImpl->combatGrant.reset();
+    return grant;
+}
+
+bool mwmp::ClientSession::hasLocalNpcAuthority(const PlayerCell& cell) const
+{
+    return isConnected() && isNpcSnapshotFresh({mImpl->peer->GetMyGUID().g, cell});
+}
+
 bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete)
 {
     if (!isConnected() || !mImpl->sequence || !npcCellInScope(mImpl->publishedCell, cell)
@@ -862,7 +906,7 @@ bool mwmp::ClientSession::poll()
             return false;
         }
         const auto id = packet->data[0];
-        const unsigned cap = id == ID_MT_DOOR_REQUEST ? 1024u : id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
+        const unsigned cap = id == ID_MT_NPC_COMBAT_GRANT ? maxNpcCombatClaimBytes : id == ID_MT_DOOR_REQUEST ? 1024u : id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
             : id == ID_MT_WORLD_REPLAY ? maxWorldReplayPacketBytes
@@ -878,7 +922,7 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_DOOR_REQUEST && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS && id != ID_MT_WORLD_REPLAY) continue;
+            && id != ID_MT_NPC_COMBAT_GRANT && id != ID_MT_DOOR_REQUEST && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS && id != ID_MT_WORLD_REPLAY) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
@@ -1007,6 +1051,22 @@ bool mwmp::ClientSession::poll()
             mImpl->objectReceived.insert_or_assign(key, std::chrono::steady_clock::now());
             continue;
         }
+        if (type == ID_MT_NPC_COMBAT_GRANT)
+        {
+            NpcCombatClaim claim; std::uint32_t seed{};
+            if (guid != packet->guid || !readNpcCombatClaim(input, claim, seed) || !seed
+                || !mImpl->pendingCombatClaim || claim != *mImpl->pendingCombatClaim
+                || claim.cell != mImpl->publishedCell
+                || std::chrono::steady_clock::now() - mImpl->lastCombatClaim >= std::chrono::seconds(2))
+                continue;
+            const NpcOwnerCell key{mImpl->peer->GetMyGUID().g, claim.cell};
+            const auto batch = mImpl->npcs.find(key);
+            if (batch != mImpl->npcs.end() && batch->second.sequence == seed
+                && isNpcSnapshotFresh(key) && eligibleCombatHandoff(batch->second, claim, mImpl->lastPlayerSnapshot))
+                mImpl->combatGrant = CombatGrant{claim, batch->second};
+            mImpl->pendingCombatClaim.reset();
+            continue;
+        }
         if (type == ID_MT_NPC_SNAPSHOT)
         {
             NpcBatch value;
@@ -1027,6 +1087,12 @@ bool mwmp::ClientSession::poll()
                         it = mImpl->npcs.erase(it);
                     }
                     else ++it;
+                }
+                if (isLocalPlayer(guid.g) && value.sequence > mImpl->npcSequence)
+                {
+                    // Server allocated a sequence for the canonical handoff seed.
+                    mImpl->npcSequence = value.sequence;
+                    mImpl->npcSent.erase(value.cell);
                 }
                 mImpl->npcs.insert_or_assign(key, std::move(value));
                 mImpl->npcReceived.insert_or_assign(key, std::chrono::steady_clock::now());
