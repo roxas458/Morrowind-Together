@@ -1199,6 +1199,10 @@ void OMW::Engine::go()
             << " maxWorkUs=" << mtRuntimeWindow.maxWorkUs
             << " appearanceCaptures=" << mtRuntimeWindow.appearanceCaptures
             << " npcPasses=" << mtRuntimeWindow.npcPasses
+            << " npcFastPasses=" << mtRuntimeWindow.npcFastPasses
+            << " npcSlowPasses=" << mtRuntimeWindow.npcSlowPasses
+            << " npcMeanWorkUs=" << mtRuntimeWindow.meanNpcWorkUs()
+            << " npcMaxWorkUs=" << mtRuntimeWindow.npcMaxWorkUs
             << " objectPasses=" << mtRuntimeWindow.objectPasses;
         mtRuntimeWindow = {};
     };
@@ -1436,7 +1440,6 @@ void OMW::Engine::go()
                 }
                 else if (cell != mtBindingCell || now >= mtNextNpcBinding)
                 {
-                    ++mtRuntimeWindow.npcPasses;
                     const auto npcPassStart = std::chrono::steady_clock::now();
                     mwmp::NpcBindingSummary summary;
                     mtNpcPoseTracks.beginPass();
@@ -1485,8 +1488,10 @@ void OMW::Engine::go()
                     mMtSession->setNpcAppliedCount(applied);
                     mtBindingCell = cell;
                     mtPreviousNpcBinding = now;
-                    mtNextNpcBinding = now + mwmp::npcCorrectionDelay(
-                        std::chrono::steady_clock::now() - npcPassStart);
+                    const auto npcWork = std::chrono::steady_clock::now() - npcPassStart;
+                    const auto npcDelay = mwmp::npcCorrectionDelay(npcWork);
+                    mtRuntimeWindow.recordNpcCorrection(npcWork, npcDelay == mwmp::npcFastCorrectionInterval);
+                    mtNextNpcBinding = now + npcDelay;
                 }
             }
             if (mMtSession->isConnected()
