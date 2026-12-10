@@ -31,6 +31,7 @@
 #include <components/openmw-mp/ObjectStability.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/NpcPoseTimeline.hpp>
+#include <components/openmw-mp/RemoteActorDirectory.hpp>
 #include <components/openmw-mp/NpcLifecycle.hpp>
 #include <components/openmw-mp/NpcStability.hpp>
 #include <set>
@@ -2956,6 +2957,8 @@ namespace
         std::cout << "MT_NPC_POSE_TIMELINE_OK" << std::endl;
         if (!mwmp::npcCombatClaimSelfTest() || !npcCombatClaimCodecTest()) return 109;
         std::cout << "MT_NPC_COMBAT_CLAIM_OK" << std::endl;
+        if (!mwmp::remoteActorDirectorySelfTest()) return 110;
+        std::cout << "MT_REMOTE_ACTOR_DIRECTORY_OK" << std::endl;
         if (!npcBindingTest()) return 29;
         std::cout << "MT_NPC_BINDING_OK" << std::endl;
         if (!interactionCodecTest()) return 28;
