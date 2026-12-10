@@ -1476,11 +1476,13 @@ void OMW::Engine::go()
                                     break;
                                 }
                                 mWorld->rotateObject(moved, osg::Vec3f(state.rotation[0], state.rotation[1], state.rotation[2]));
-                                mMechanicsManager->clearMtNpcMotion(moved);
                             }
                         }
-                        if (ready && !target.getClass().getCreatureStats(target).isDead())
+                        if (ready && !target.getClass().getCreatureStats(target).isDead()
+                            && mMtSession->confirmNpcCombatGrant(*grant))
                         {
+                            for (const auto& [ptr, state] : bound)
+                                mMechanicsManager->clearMtNpcMotion(ptr);
                             mMechanicsManager->startCombat(target, player, nullptr);
                             mtNextNpc = now;
                             Log(Debug::Info) << "MT_NPC_COMBAT_HANDOFF_APPLIED";
