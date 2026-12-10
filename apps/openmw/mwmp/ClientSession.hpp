@@ -126,6 +126,7 @@ namespace mwmp
         const PlayerInventory& acknowledgedInventory() const;
         const std::map<RemotePlayerId, PlayerInventory>& remoteInventories() const;
         const std::map<RemotePlayerId, PlayerSnapshot>& remoteSnapshots() const;
+        bool isRemotePlayerFresh(RemotePlayerId id) const;
         void disconnect();
     private:
         int connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name,
