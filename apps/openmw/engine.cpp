@@ -1346,6 +1346,7 @@ void OMW::Engine::go()
                         const auto* animation = mWorld->getAnimation(player);
                         appearance = mwmp::captureAppearance(player, animation);
                         motion = mwmp::captureMotion(animation);
+                        motion.combat = mwmp::captureNpcCombat(player, animation);
                         ++mtRuntimeWindow.appearanceCaptures;
                     }
                 }
