@@ -1,4 +1,4 @@
-name: Morrowind Together - 1.0.0-rc2.3 Native Multiplayer Actor Validation
+name: Morrowind Together - 1.0.0-rc2.4 Advanced Combat & Damage Validation
 on:
   workflow_dispatch:
 permissions:
@@ -270,8 +270,8 @@ jobs:
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-1.0.0-rc2.3-Windows-x64
-        path: release-output/Morrowind-Together-1.0.0-rc2.3-Windows-x64/
+        name: Morrowind-Together-1.0.0-rc2.4-Windows-x64
+        path: release-output/Morrowind-Together-1.0.0-rc2.4-Windows-x64/
         if-no-files-found: error
         include-hidden-files: true
 
