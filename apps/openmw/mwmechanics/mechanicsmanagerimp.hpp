@@ -63,6 +63,7 @@ namespace MWMechanics
         void update(float duration, bool paused);
         bool setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat);
         bool isMtNpcRemote(const MWWorld::Ptr& ptr) const override;
+        bool mtRequestNpcCombat(const MWWorld::Ptr& ptr) override;
         void clearMtNpcMotion();
         void clearMtNpcMotion(const MWWorld::Ptr& ptr) { mActors.clearMtNpcMotion(ptr); }
         void setMtCombatClaimHandler(std::function<bool(const MWWorld::Ptr&)> handler)
