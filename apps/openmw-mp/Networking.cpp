@@ -1,3 +1,4 @@
+#include <limits>
 #include <algorithm>
 #include "Player.hpp"
 #include "processors/ProcessorInitializer.hpp"
@@ -822,6 +823,9 @@ void Networking::processPreviewChat(RakNet::Packet* packet)
 
 void Networking::expireNpcAuthority(std::chrono::steady_clock::time_point now)
 {
+    std::erase_if(npcCombatHandoffs, [&](const auto& entry) {
+        return now - entry.second >= std::chrono::seconds(3);
+    });
     for (auto it = previewNpcs.begin(); it != previewNpcs.end();)
     {
         if (!npcLeaseFresh(it->second.received, now) || !authorityParticipant(it->first.first, now))
@@ -876,6 +880,52 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
     if (!writeNpcBatch(out, packet->guid, value)) return;
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+}
+
+void Networking::processNpcCombatRequest(RakNet::Packet* packet)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const auto participant = previewPlayers.find(packet->guid);
+    auto* player = Players::getPlayer(packet->guid);
+    if (!player || !player->isHandshaked() || participant == previewPlayers.end()
+        || !authorityParticipant(packet->guid, now) || packet->length > maxNpcCombatClaimBytes) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char type{}; RakNet::RakNetGUID claimed;
+    NpcCombatClaim claim; std::uint32_t seedMarker{};
+    if (!input.Read(type) || type != ID_MT_NPC_COMBAT_REQUEST || !input.Read(claimed)
+        || claimed != packet->guid || !readNpcCombatClaim(input, claim, seedMarker) || seedMarker
+        || claim.previousOwner == packet->guid.g || claim.cell != participant->second.value.cell) return;
+    const auto previous = npcCombatRequests.find(packet->guid);
+    if (previous != npcCombatRequests.end() && (claim.sequence <= previous->second.first
+        || now - previous->second.second < std::chrono::milliseconds(500))) return;
+    npcCombatRequests.insert_or_assign(packet->guid, std::make_pair(claim.sequence, now));
+    expireNpcAuthority(now);
+    if (npcCombatHandoffs.contains(claim.cell)) return;
+    auto old = std::find_if(previewNpcs.begin(), previewNpcs.end(), [&](const auto& entry) {
+        return entry.first.first.g == claim.previousOwner && entry.first.second == claim.cell;
+    });
+    if (old == previewNpcs.end() || !eligibleCombatHandoff(old->second.value, claim, participant->second.value))
+        return;
+    // The last canonical batch is the seed. Never trust a guest's claimed HP
+    // or transform; allocate a fresh sequence in the new owner's namespace.
+    const auto watermark = previewNpcSequences.find(packet->guid);
+    const std::uint32_t last = watermark == previewNpcSequences.end() ? 0 : watermark->second;
+    if (last == std::numeric_limits<std::uint32_t>::max()) return;
+    NpcBatch seed = old->second.value;
+    seed.sequence = last + 1;
+    RakNet::BitStream snapshot, grant;
+    if (!writeNpcBatch(snapshot, packet->guid, seed)
+        || !writeNpcCombatClaim(grant, peer->GetMyGUID(), claim, seed.sequence)) return;
+    previewNpcs.erase(old);
+    previewNpcs.insert_or_assign(std::make_pair(packet->guid, claim.cell), NpcEntry{seed, now});
+    previewNpcSequences.insert_or_assign(packet->guid, seed.sequence);
+    npcCombatHandoffs.insert_or_assign(claim.cell, now);
+    // Every peer sees the same ownership update on the ordered NPC stream,
+    // followed by a grant to the requesting peer only.
+    for (const auto& [guid, entry] : previewPlayers)
+        peer->Send(&snapshot, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    peer->Send(&grant, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_COMBAT_HANDOFF_GRANTED");
 }
 
 void Networking::releaseObjectAuthority(RakNet::RakNetGUID owner, const PlayerCell& cell, std::uint32_t sequence)
@@ -999,6 +1049,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     weatherSequences.erase(guid);
     authorityConflictAt.erase(guid);
     previewNpcSequences.erase(guid);
+    npcCombatRequests.erase(guid);
     npcConflictAt.erase(guid);
     std::erase_if(previewObjects, [&](const auto& entry) {
         if (entry.first.first != guid) return false;
@@ -1050,6 +1101,10 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processPreviewChat(packet);
     else if (packet->data[0] == ID_MT_NPC_SNAPSHOT)
         processNpcSnapshot(packet);
+    else if (packet->data[0] == ID_MT_NPC_COMBAT_REQUEST)
+        processNpcCombatRequest(packet);
+    else if (packet->data[0] == ID_MT_NPC_COMBAT_GRANT)
+        return; // Server-only message
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_DOOR_REQUEST)
