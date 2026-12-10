@@ -859,7 +859,7 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
     const auto key = std::make_pair(packet->guid, value.cell);
     const auto old = previewNpcs.find(key);
     if (old != previewNpcs.end() && (value.sequence <= old->second.value.sequence
-        || now - old->second.received < std::chrono::milliseconds(90))) return;
+        || now - old->second.received < npcServerMinInterval)) return;
     const bool acquired = old == previewNpcs.end();
     previewNpcs.insert_or_assign(key, NpcEntry{value, now});
     previewNpcSequences.insert_or_assign(packet->guid, value.sequence);
