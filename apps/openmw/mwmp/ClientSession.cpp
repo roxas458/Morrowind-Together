@@ -664,10 +664,10 @@ unsigned mwmp::ClientSession::observedNpcTargets() const
             const auto remote = mImpl->remote.find(npc.targetPlayer);
             if (!local && (remote == mImpl->remote.end() || !isRemotePlayerFresh(npc.targetPlayer))) continue;
             const auto& cell = local ? mImpl->publishedCell : remote->second.cell;
-            if (!npcCellInScope(batch.cell, cell)) continue;
             const auto stats = mImpl->statistics.find(npc.targetPlayer);
-            if (stats != mImpl->statistics.end() && stats->second.values.dead) continue;
-            ++count;
+            const bool dead = stats != mImpl->statistics.end() && stats->second.values.dead;
+            if (observedNpcTargetAllowed(owner.first, npc.targetPlayer, true,
+                npcCellInScope(batch.cell, cell), dead)) ++count;
         }
     }
     return count;
@@ -1881,6 +1881,30 @@ namespace
             && full.GetNumberOfBytesUsed() <= maxNpcPacketBytes;
     }
 
+    bool npcTargetCodecTest()
+    {
+        using namespace mwmp;
+        NpcState actor{0, 42, "fixture", {}, {}, MotionGroup::Idle, 1.f, npcStatisticsFixture()};
+        actor.combat.engaged = true;
+        actor.targetPlayer = 10;
+        NpcBatch batch{1, PlayerCell::interior("test"), {actor}, true};
+        RakNet::BitStream packet;
+        if (!writeNpcBatch(packet, RakNet::RakNetGUID{}, batch)) return false;
+        unsigned char type{}; RakNet::RakNetGUID sender;
+        NpcBatch decoded;
+        if (!packet.Read(type) || type != ID_MT_NPC_SNAPSHOT || !packet.Read(sender)
+            || !readNpcBatch(packet, decoded) || decoded.actors != batch.actors) return false;
+        auto cleared = batch; cleared.actors.front().targetPlayer = 0;
+        if (!npcBatchDue(batch, cleared, {}, {})) return false;
+        batch.actors.front().combat.engaged = false;
+        RakNet::BitStream invalid;
+        if (writeNpcBatch(invalid, RakNet::RakNetGUID{}, batch)) return false;
+        batch.actors.front().combat.engaged = true;
+        batch.actors.front().statistics.dead = true;
+        batch.actors.front().statistics.dynamics[0].current = 0.f;
+        return !writeNpcBatch(invalid, RakNet::RakNetGUID{}, batch) && npcTargetPolicySelfTest();
+    }
+
     bool npcCombatTest()
     {
         using namespace mwmp;
@@ -3017,6 +3041,8 @@ namespace
         std::cout << "MT_NPC_CELL_SCOPE_OK" << std::endl;
         if (!npcCombatTest()) return 52;
         std::cout << "MT_NPC_COMBAT_OK" << std::endl;
+        if (!npcTargetCodecTest()) return 113;
+        std::cout << "MT_NPC_TARGET_CODEC_OK" << std::endl;
         if (!npcStatisticsTest()) return 51;
         std::cout << "MT_NPC_STATISTICS_OK" << std::endl;
         if (!npcLifecycleTest()) return 50;
