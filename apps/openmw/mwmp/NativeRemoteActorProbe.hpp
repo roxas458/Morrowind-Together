@@ -65,8 +65,9 @@ namespace mwmp
             const auto ref = mDirectory.resolve(mGeneration, id);
             return ref ? resolveRef(*ref, id) : MWWorld::Ptr{};
         }
+        template<class Fresh>
         void update(MWBase::World& world, const MWWorld::Ptr& player, std::uint64_t generation,
-            const std::map<RemotePlayerId, PlayerSnapshot>& snapshots, float elapsed)
+            const std::map<RemotePlayerId, PlayerSnapshot>& snapshots, float elapsed, Fresh&& fresh)
         {
             if (!enabled()) return;
             if (generation != mGeneration)
@@ -92,7 +93,7 @@ namespace mwmp
             {
                 const auto state = snapshots.find(it->first);
                 const auto ptr = resolve(it->first);
-                if (state == snapshots.end() || state->second.cell != cell
+                if (state == snapshots.end() || !fresh(it->first) || state->second.cell != cell
                     || it->second.cell != cell || ptr.isEmpty() || ptr.getCell() != player.getCell())
                 {
                     remove(world, it->first, it->second);
@@ -107,7 +108,7 @@ namespace mwmp
                 || !record->mSpells.mList.empty()) return;
             for (const auto& [id, state] : snapshots)
             {
-                if (!id || state.cell != cell || !state.sequence || !npcPositionInCell(cell, state.position))
+                if (!id || !fresh(id) || state.cell != cell || !state.sequence || !npcPositionInCell(cell, state.position))
                     continue;
                 bool valid = true;
                 for (float angle : state.rotation) valid = valid && std::isfinite(angle) && std::abs(angle) <= 1000.f;
