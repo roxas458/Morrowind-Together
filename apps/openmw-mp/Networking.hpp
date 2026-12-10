@@ -140,6 +140,7 @@ namespace  mwmp
         void processPreviewChat(RakNet::Packet* packet);
         void processNpcSnapshot(RakNet::Packet* packet);
         void processNpcCombatRequest(RakNet::Packet* packet);
+        void processNpcCombatAck(RakNet::Packet* packet);
         void processObjectSnapshot(RakNet::Packet* packet);
         void processDoorRequest(RakNet::Packet* packet);
         void expireObjectAuthority(std::chrono::steady_clock::time_point now);
@@ -149,7 +150,15 @@ namespace  mwmp
         std::map<std::pair<RakNet::RakNetGUID, PlayerCell>, NpcEntry> previewNpcs;
         std::map<RakNet::RakNetGUID, std::uint32_t> previewNpcSequences;
         std::map<RakNet::RakNetGUID, std::pair<std::uint32_t, std::chrono::steady_clock::time_point>> npcCombatRequests;
-        std::map<PlayerCell, std::chrono::steady_clock::time_point> npcCombatHandoffs;
+        struct CombatHandoff
+        {
+            RakNet::RakNetGUID owner;
+            NpcCombatClaim claim;
+            std::uint32_t seed;
+            std::chrono::steady_clock::time_point received;
+            bool confirmed = false;
+        };
+        std::map<PlayerCell, CombatHandoff> npcCombatHandoffs;
         std::map<RakNet::RakNetGUID, std::chrono::steady_clock::time_point> npcConflictAt;
         struct ObjectEntry { ObjectBatch value; std::chrono::steady_clock::time_point received; };
         std::map<std::pair<RakNet::RakNetGUID, PlayerCell>, ObjectEntry> previewObjects;
