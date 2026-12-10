@@ -1161,6 +1161,7 @@ void OMW::Engine::go()
     auto mtPreviousNpcBinding = mtNextSnapshot;
     mwmp::PlayerCell mtBindingCell;
     mwmp::NativeNpcLifecycle mtNpcLifecycle;
+    mwmp::NpcPoseTracks mtNpcPoseTracks;
     mwmp::NativeGroundItems mtGroundItems;
     mwmp::ActivationObservations mtActivations;
     bool mtStatisticsWarning = false;
@@ -1216,6 +1217,7 @@ void OMW::Engine::go()
             {
                 mtGroundItems.clear(*mWorld);
                 mtNpcLifecycle.clear(*mWorld);
+                mtNpcPoseTracks.clear();
                 if (mMtRemoteView) mMtRemoteView->update({}, {}, 0.f);
                 mtSessionGeneration = generation;
                 if (!connected)
@@ -1426,6 +1428,7 @@ void OMW::Engine::go()
                     mtNpcLifecycle.clear(*mWorld);
                 if (!haveLocal || !mMtSession->isConnected() || mMtSession->npcSnapshots().empty())
                 {
+                    mtNpcPoseTracks.clear();
                     mMtSession->setNpcBindingSummary({});
                     mMtSession->setNpcAppliedCount(0);
                     mtBindingCell = {};
@@ -1435,6 +1438,7 @@ void OMW::Engine::go()
                 {
                     ++mtRuntimeWindow.npcPasses;
                     mwmp::NpcBindingSummary summary;
+                    mtNpcPoseTracks.beginPass();
                     unsigned applied = 0;
                     const float npcElapsed = std::clamp(
                         std::chrono::duration<float>(now - mtPreviousNpcBinding).count(), 0.f, 0.25f);
@@ -1459,7 +1463,8 @@ void OMW::Engine::go()
                             mwmp::applyNpcStatistics(*mMechanicsManager, ptr, target.statistics);
                             // Refresh remote AI/animation authority even on frames when
                             // the position is already correct or elapsed time is zero.
-                            if (mwmp::applyNativeNpcTransform(*mWorld, ptr, batch.cell, target, npcElapsed))
+                            if (mwmp::applyBufferedNativeNpcTransform(*mWorld, ptr, mtNpcPoseTracks,
+                                    owner.first, batch, target, npcElapsed))
                                 ++applied;
                             mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed, target.combat);
                         };
@@ -1474,6 +1479,7 @@ void OMW::Engine::go()
                         summary.matched += bound.matched; summary.missing += bound.missing;
                         summary.mismatched += bound.mismatched; summary.ambiguous += bound.ambiguous;
                     }
+                    mtNpcPoseTracks.endPass();
                     mMtSession->setNpcBindingSummary(summary);
                     mMtSession->setNpcAppliedCount(applied);
                     mtBindingCell = cell;
