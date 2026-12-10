@@ -882,9 +882,11 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
         || now - old->second.received < npcServerMinInterval)) return;
     // RC2.5 observes the publisher's actual native local-player target.
     // Never treat a claimed GUID as permission to target a different peer.
+    const auto stats = previewStatistics.find(packet->guid);
+    const bool dead = stats != previewStatistics.end() && stats->second.value.values.dead;
     for (auto& actor : value.actors)
-        if (actor.targetPlayer && (actor.targetPlayer != packet->guid.g
-            || !npcCellInScope(value.cell, participant->second.value.cell)))
+        if (!observedNpcTargetAllowed(packet->guid.g, actor.targetPlayer, true,
+            npcCellInScope(value.cell, participant->second.value.cell), dead))
             actor.targetPlayer = 0;
     const bool acquired = old == previewNpcs.end();
     previewNpcs.insert_or_assign(key, NpcEntry{value, now});
