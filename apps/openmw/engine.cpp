@@ -1235,6 +1235,7 @@ void OMW::Engine::go()
             << " meanWorkUs=" << mtRuntimeWindow.meanWorkUs()
             << " maxWorkUs=" << mtRuntimeWindow.maxWorkUs
             << " appearanceCaptures=" << mtRuntimeWindow.appearanceCaptures
+            << " npcTargets=" << mMtSession->observedNpcTargets()
             << " npcPasses=" << mtRuntimeWindow.npcPasses
             << " npcFastPasses=" << mtRuntimeWindow.npcFastPasses
             << " npcSlowPasses=" << mtRuntimeWindow.npcSlowPasses
@@ -1730,7 +1731,8 @@ void OMW::Engine::go()
                     mtNativeActorProbe = {};
                 }
             }
-            const auto changes = mMtRemoteView->update(visibility, mMtSession->remoteSnapshots(), elapsed);
+            const auto changes = mMtRemoteView->update(visibility, mMtSession->remoteSnapshots(), elapsed,
+                [this](mwmp::RemotePlayerId id) { return mMtSession->isRemotePlayerFresh(id); });
             if (mMtRemoteValidation && !mMtSession->remoteSnapshots().empty())
             {
                 const auto& remote = mMtSession->remoteSnapshots().begin()->second.cell;
