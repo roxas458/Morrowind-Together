@@ -414,8 +414,10 @@ namespace MWMechanics
         // magic effects
         adjustMagicEffects(ptr, duration);
 
-        // fatigue restoration
-        calculateRestoration(ptr, duration);
+        // Only the authority restores fatigue. Remote dynamics come from
+        // replicated NPC statistics; keep native effect updates for visuals.
+        if (!isMtNpcRemote(ptr))
+            calculateRestoration(ptr, duration);
     }
 
     void Actors::playIdleDialogue(const MWWorld::Ptr& actor) const
@@ -1729,7 +1731,9 @@ namespace MWMechanics
                 world->setActorCollisionMode(actor.getPtr(), true,
                     !actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDeathAnimationFinished());
 
-                if (!actor.getPositionAdjusted())
+                // A guest's initial ground snap must not overwrite the owner's
+                // position, particularly for swimming, airborne or stair actors.
+                if (!ctrl.isMtNpcRemote() && !actor.getPositionAdjusted())
                 {
                     actor.getPtr().getClass().adjustPosition(actor.getPtr(), false);
                     actor.setPositionAdjusted(true);
