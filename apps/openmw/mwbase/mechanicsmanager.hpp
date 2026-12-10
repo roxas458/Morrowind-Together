@@ -2,6 +2,7 @@
 #define GAME_MWBASE_MECHANICSMANAGER_H
 
 #include <cstdint>
+#include <components/openmw-mp/DeferredNpcHit.hpp>
 #include <map>
 #include <set>
 #include <string>
@@ -138,7 +139,7 @@ namespace MWBase
         virtual bool actorAttacked(const MWWorld::Ptr& victim, const MWWorld::Ptr& attacker) = 0;
         // Native physics must not compete with a live remote NPC motion lease.
         virtual bool isMtNpcRemote(const MWWorld::Ptr&) const { return false; }
-        virtual bool mtRequestNpcCombat(const MWWorld::Ptr&) { return false; }
+        virtual bool mtRequestNpcCombat(const MWWorld::Ptr&, const mwmp::DeferredNpcHit& = {}) { return false; }
 
         /// Notify that actor was killed, add a murder bounty if applicable
         /// @note No-op for non-player attackers
