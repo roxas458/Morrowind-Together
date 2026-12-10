@@ -1656,8 +1656,10 @@ namespace MWMechanics
                         stats.getAiSequence().execute(actor.getPtr(), ctrl, duration, /*outOfRange*/ true);
                     }
 
-                    if (inProcessingRange && actor.getPtr().getClass().isNpc())
+                    if (!mtRemote && inProcessingRange && actor.getPtr().getClass().isNpc())
                     {
+                        // Only the owner simulates drowning; the replica receives
+                        // the resulting statistics with NPC snapshots.
                         // We can not update drowning state for actors outside of AI distance - they can not resurface
                         // to breathe
                         updateDrowning(actor.getPtr(), duration, ctrl.isKnockedOut(), isPlayer);
