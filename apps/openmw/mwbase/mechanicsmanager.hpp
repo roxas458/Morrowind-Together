@@ -136,6 +136,8 @@ namespace MWBase
             = 0;
         /// @return false if the attack was considered a "friendly hit" and forgiven
         virtual bool actorAttacked(const MWWorld::Ptr& victim, const MWWorld::Ptr& attacker) = 0;
+        // Native physics must not compete with a live remote NPC motion lease.
+        virtual bool isMtNpcRemote(const MWWorld::Ptr&) const { return false; }
 
         /// Notify that actor was killed, add a murder bounty if applicable
         /// @note No-op for non-player attackers
