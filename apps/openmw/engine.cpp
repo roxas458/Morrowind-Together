@@ -1,3 +1,4 @@
+#include <cstdlib>
 #ifdef MT_CLIENT_INTEGRATION
 #include "mwmp/ClientSession.hpp"
 #include "mwmp/RemotePlayerView.hpp"
@@ -15,6 +16,7 @@
 #include "mwmp/PlayerCellCapture.hpp"
 #include "mwmp/NpcCapture.hpp"
 #include "mwmp/NativeNpcLifecycle.hpp"
+#include "mwmp/NativeRemoteActorProbe.hpp"
 #include "mwmp/NativeNpcCells.hpp"
 #include "mwmp/NativeDoorSync.hpp"
 #include "mwmp/NativeContainerSync.hpp"
@@ -1190,6 +1192,13 @@ void OMW::Engine::go()
     mwmp::PlayerCell mtBindingCell;
     mwmp::NativeNpcLifecycle mtNpcLifecycle;
     mwmp::NpcPoseTracks mtNpcPoseTracks;
+    mwmp::NativeRemoteActorProbe mtNativeActorProbe;
+    // Test-only: real loaded fixture world, explicit local base, bounded runtime.
+    // Ordinary multiplayer sessions never instantiate these native probes.
+    if (mMtSession && mMtRuntimeFrames != 0 && !mMtRemoteValidation)
+        if (const auto* base = std::getenv("MT_NATIVE_ACTOR_TEST_BASE"))
+            if (mtNativeActorProbe.configure(base))
+                Log(Debug::Info) << "MT_NATIVE_ACTOR_PROBE_ENABLED";
     mwmp::NativeGroundItems mtGroundItems;
     mwmp::ActivationObservations mtActivations;
     bool mtStatisticsWarning = false;
@@ -1247,6 +1256,7 @@ void OMW::Engine::go()
             const auto generation = mMtSession->sessionGeneration();
             if (connected != mtWasConnected || generation != mtSessionGeneration)
             {
+                mtNativeActorProbe.clear(*mWorld);
                 mtGroundItems.clear(*mWorld);
                 mtNpcLifecycle.clear(*mWorld);
                 mtNpcPoseTracks.clear();
@@ -1693,6 +1703,22 @@ void OMW::Engine::go()
                 ++mtFixtureSequence;
                 mtNextSnapshot = now + std::chrono::milliseconds(100);
             }
+            if (mtNativeActorProbe.enabled())
+            {
+                try
+                {
+                    if (haveLocal && mMtSession->isConnected() && mMtSession->worldReplayReady())
+                        mtNativeActorProbe.update(*mWorld, mWorld->getPlayerPtr(),
+                            mMtSession->sessionGeneration(), mMtSession->remoteSnapshots(), elapsed);
+                    else mtNativeActorProbe.clear(*mWorld);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "MT_NATIVE_ACTOR_PROBE_FAILED: " << e.what();
+                    mtNativeActorProbe.clear(*mWorld);
+                    mtNativeActorProbe = {};
+                }
+            }
             const auto changes = mMtRemoteView->update(visibility, mMtSession->remoteSnapshots(), elapsed);
             if (mMtRemoteValidation && !mMtSession->remoteSnapshots().empty())
             {
@@ -1837,6 +1863,7 @@ void OMW::Engine::go()
         mWorld->setMtDoorRequestHandler({});
         mMechanicsManager->setMtCombatClaimHandler({});
     }
+    mtNativeActorProbe.clear(*mWorld);
     mtGroundItems.clear(*mWorld);
     mtNpcLifecycle.clear(*mWorld);
     mMtRemoteView.reset();
