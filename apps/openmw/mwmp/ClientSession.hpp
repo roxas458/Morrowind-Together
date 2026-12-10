@@ -20,6 +20,8 @@
 #include <components/openmw-mp/ServerAddress.hpp>
 #include <map>
 #include <components/openmw-mp/NpcBinding.hpp>
+#include <components/openmw-mp/NpcCombatClaim.hpp>
+#include <optional>
 #include <components/openmw-mp/ObjectBinding.hpp>
 
 namespace mwmp
@@ -79,6 +81,10 @@ namespace mwmp
         unsigned objectTransformsChanged() const;
         void setObjectLifecycleCounts(unsigned replicas, unsigned spawned, unsigned despawned, unsigned conflicts);
         std::array<unsigned, 4> objectLifecycleCounts() const;
+        bool requestNpcCombat(const PlayerCell& cell, std::int32_t file, std::uint32_t ref, const std::string& base);
+        struct CombatGrant { NpcCombatClaim claim; NpcBatch seed; };
+        std::optional<CombatGrant> takeNpcCombatGrant();
+        bool hasLocalNpcAuthority(const PlayerCell& cell) const;
         bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete = false);
         const std::map<NpcOwnerCell, NpcBatch>& npcSnapshots() const;
         bool isLocalPlayer(RemotePlayerId id) const;
