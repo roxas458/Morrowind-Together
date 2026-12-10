@@ -1077,7 +1077,22 @@ void OMW::Engine::go()
             const auto cell = mwmp::captureCell(*ptr.getCell()->getCell());
             const auto player = mWorld->getPlayerPtr();
             if (player.isEmpty() || !player.isInCell() || player.getCell() != ptr.getCell()) return false;
-            return mMtSession->requestNpcCombat(cell, ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()));
+            // Avoid asking the server to transfer a cell whose known static
+            // references cannot be resolved in this native scene.
+            for (const auto& [owner, batch] : mMtSession->npcSnapshots())
+            {
+                if (mMtSession->isLocalPlayer(owner.first) || batch.cell != cell
+                    || !mMtSession->isNpcSnapshotFresh(owner)) continue;
+                bool loaded = true;
+                const auto summary = mwmp::bindNativeNpcs(player, player.getCell(), batch,
+                    [&](const MWWorld::Ptr& actor, const mwmp::NpcState&) {
+                        loaded = loaded && actor.getRefData().getBaseNode();
+                    });
+                if (!loaded || summary.matched != batch.actors.size()
+                    || summary.missing || summary.mismatched || summary.ambiguous) return false;
+                return mMtSession->requestNpcCombat(cell, ref.mContentFile, ref.mIndex, std::string(base.getRefIdString()));
+            }
+            return false;
         });
         mMtRemoteView = std::make_unique<mwmp::RemotePlayerView>(*mWorld->getRenderingManager()->getLightRoot(), *mResourceSystem);
         mWindowManager->setInteractiveConsoleHandler([this](std::string_view command) {
@@ -1443,6 +1458,8 @@ void OMW::Engine::go()
             {
                 if (auto grant = mMtSession->takeNpcCombatGrant())
                 {
+                    try
+                    {
                     const auto player = mWorld->getPlayerPtr();
                     if (haveLocal && mMtSession->isConnected() && grant->claim.cell == cell
                         && !player.isEmpty() && player.isInCell() && mMtSession->hasLocalNpcAuthority(cell))
@@ -1489,6 +1506,11 @@ void OMW::Engine::go()
                         }
                         else
                             Log(Debug::Warning) << "MT_NPC_COMBAT_HANDOFF_NATIVE_MISMATCH";
+                    }
+                    }
+                    catch (const std::exception& e)
+                    {
+                        Log(Debug::Warning) << "MT_NPC_COMBAT_HANDOFF_FAILED: " << e.what();
                     }
                 }
                 mtNpcLifecycle.clearOutsideCell(*mWorld, cell);
