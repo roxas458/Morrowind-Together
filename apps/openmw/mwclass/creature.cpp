@@ -353,6 +353,22 @@ namespace MWClass
     void Creature::onHit(const MWWorld::Ptr& ptr, const std::map<std::string, float>& damages, ESM::RefId object,
         const MWWorld::Ptr& attacker, bool successful, const MWMechanics::DamageSourceType sourceType) const
     {
+        if (!attacker.isEmpty() && attacker.getRefData().getMtRemotePlayer()) return;
+        // A remote NPC is a replica, not an independent health authority.
+        // Preserve a single native hit only for a matching, eligible claim.
+        auto* mtMechanics = MWBase::Environment::get().getMechanicsManager();
+        if (mtMechanics->isMtNpcRemote(ptr))
+        {
+            if (!attacker.isEmpty() && attacker == MWMechanics::getPlayer()
+                && (sourceType == MWMechanics::DamageSourceType::Melee
+                    || sourceType == MWMechanics::DamageSourceType::Ranged))
+            {
+                const auto kind = sourceType == MWMechanics::DamageSourceType::Melee
+                    ? mwmp::DeferredHitKind::Melee : mwmp::DeferredHitKind::Ranged;
+                mtMechanics->mtRequestNpcCombat(ptr, mwmp::captureDeferredNpcHit(damages, successful, kind));
+            }
+            return;
+        }
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
 
         // Self defense
@@ -370,13 +386,6 @@ namespace MWClass
             else
                 setOnPcHitMe = MWBase::Environment::get().getMechanicsManager()->actorAttacked(ptr, attacker);
         }
-
-        // The local replica may already have a combat package after an
-        // unsuccessful handoff. A later genuine hit attempt can retry the
-        // server request; ClientSession bounds requests and rejects stale state.
-        else if (!attacker.isEmpty() && attacker == MWMechanics::getPlayer()
-            && stats.getAiSequence().isInCombat(attacker))
-            MWBase::Environment::get().getMechanicsManager()->mtRequestNpcCombat(ptr);
 
         // Attacker and target store each other as hitattemptactor if they have no one stored yet
         if (!attacker.isEmpty() && attacker.getClass().isActor())
