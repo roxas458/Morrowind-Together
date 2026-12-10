@@ -23,6 +23,7 @@
 #include <components/openmw-mp/Packets/Player/PlayerStatistics.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerInteraction.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcSnapshot.hpp>
+#include <components/openmw-mp/Packets/Actor/NpcCombatClaim.hpp>
 #include <components/openmw-mp/Packets/Object/ObjectSnapshot.hpp>
 #include <chrono>
 #include <functional>
@@ -138,6 +139,7 @@ namespace  mwmp
         void processPreviewStatistics(RakNet::Packet* packet);
         void processPreviewChat(RakNet::Packet* packet);
         void processNpcSnapshot(RakNet::Packet* packet);
+        void processNpcCombatRequest(RakNet::Packet* packet);
         void processObjectSnapshot(RakNet::Packet* packet);
         void processDoorRequest(RakNet::Packet* packet);
         void expireObjectAuthority(std::chrono::steady_clock::time_point now);
@@ -146,6 +148,8 @@ namespace  mwmp
         struct NpcEntry { NpcBatch value; std::chrono::steady_clock::time_point received; };
         std::map<std::pair<RakNet::RakNetGUID, PlayerCell>, NpcEntry> previewNpcs;
         std::map<RakNet::RakNetGUID, std::uint32_t> previewNpcSequences;
+        std::map<RakNet::RakNetGUID, std::pair<std::uint32_t, std::chrono::steady_clock::time_point>> npcCombatRequests;
+        std::map<PlayerCell, std::chrono::steady_clock::time_point> npcCombatHandoffs;
         std::map<RakNet::RakNetGUID, std::chrono::steady_clock::time_point> npcConflictAt;
         struct ObjectEntry { ObjectBatch value; std::chrono::steady_clock::time_point received; };
         std::map<std::pair<RakNet::RakNetGUID, PlayerCell>, ObjectEntry> previewObjects;
