@@ -1421,6 +1421,7 @@ void OMW::Engine::go()
             }
             if (!mMtRemoteValidation)
             {
+                mtNpcLifecycle.clearOutsideCell(*mWorld, cell);
                 if (!haveLocal || !mMtSession->isConnected() || !mMtSession->hasRemoteNpcAuthority(cell))
                     mtNpcLifecycle.clear(*mWorld);
                 if (!haveLocal || !mMtSession->isConnected() || mMtSession->npcSnapshots().empty())
@@ -1456,11 +1457,11 @@ void OMW::Engine::go()
                         const auto apply = [&](const MWWorld::Ptr& ptr, const mwmp::NpcState& target) {
                             // Only remote, current-cell, identity-matched actors reach this callback.
                             mwmp::applyNpcStatistics(*mMechanicsManager, ptr, target.statistics);
+                            // Refresh remote AI/animation authority even on frames when
+                            // the position is already correct or elapsed time is zero.
                             if (mwmp::applyNativeNpcTransform(*mWorld, ptr, batch.cell, target, npcElapsed))
-                            {
                                 ++applied;
-                                mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed, target.combat);
-                            }
+                            mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed, target.combat);
                         };
                         if (batch.cell == cell && cell.kind == mwmp::CellKind::Interior)
                             mtNpcLifecycle.update(*mWorld, player, owner.first, batch, apply);
@@ -1573,7 +1574,7 @@ void OMW::Engine::go()
                         const auto actors = mwmp::captureNpcs(*mWorld, player, store, complete);
                         mMtSession->publishNpcs(npcCell, actors, complete);
                     }
-                    mtNextNpc = now + std::chrono::milliseconds(150);
+                    mtNextNpc = now + mwmp::npcPublicationInterval;
                 }
                 if (haveLocal && !mMtRemoteValidation && mMtSession->worldReplayReady() && now >= mtNextObject)
                 {
