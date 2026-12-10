@@ -573,6 +573,21 @@ std::optional<mwmp::ClientSession::CombatGrant> mwmp::ClientSession::takeNpcComb
     return grant;
 }
 
+bool mwmp::ClientSession::confirmNpcCombatGrant(const CombatGrant& grant)
+{
+    if (!isConnected() || !worldReplayReady() || mImpl->publishedCell != grant.claim.cell) return false;
+    const NpcOwnerCell key{mImpl->peer->GetMyGUID().g, grant.claim.cell};
+    const auto batch = mImpl->npcs.find(key);
+    if (batch == mImpl->npcs.end() || !isNpcSnapshotFresh(key)
+        || batch->second.sequence != grant.seed.sequence) return false;
+    RakNet::BitStream out;
+    if (!writeNpcCombatClaim(out, mImpl->peer->GetMyGUID(), grant.claim, grant.seed.sequence, true)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
+        return false;
+    mImpl->npcSent.erase(grant.claim.cell);
+    return true;
+}
+
 bool mwmp::ClientSession::hasLocalNpcAuthority(const PlayerCell& cell) const
 {
     return isConnected() && isNpcSnapshotFresh({mImpl->peer->GetMyGUID().g, cell});
