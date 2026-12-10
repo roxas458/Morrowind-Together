@@ -1502,6 +1502,19 @@ namespace MWMechanics
         return it != mIndex.end() && it->second->getCharacterController().setMtNpcMotion(group, speed, combat);
     }
 
+    bool Actors::isMtNpcRemote(const MWWorld::Ptr& ptr) const
+    {
+        if (ptr.isEmpty() || ptr == getPlayer()) return false;
+        const auto it = mIndex.find(ptr.mRef);
+        return it != mIndex.end() && it->second->getCharacterController().isMtNpcRemote();
+    }
+
+    void Actors::clearMtNpcMotion()
+    {
+        for (Actor& actor : mActors)
+            if (!actor.isInvalid()) actor.getCharacterController().clearMtNpcMotion();
+    }
+
     void Actors::update(float duration, bool paused)
     {
         if (!paused)
