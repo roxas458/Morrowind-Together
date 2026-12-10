@@ -78,6 +78,7 @@ namespace MWMechanics
         bool setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat);
         bool isMtNpcRemote(const MWWorld::Ptr& ptr) const;
         void clearMtNpcMotion();
+        void clearMtNpcMotion(const MWWorld::Ptr& ptr);
         ///< Update actor stats and store desired velocity vectors in \a movement
 
         void updateActor(const MWWorld::Ptr& ptr, float duration) const;
