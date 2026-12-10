@@ -1511,7 +1511,12 @@ void OMW::Engine::go()
                             && mMtSession->confirmNpcCombatGrant(*grant))
                         {
                             for (const auto& [ptr, state] : bound)
+                            {
+                                // Handoff is only admitted for a canonical idle cell.
+                                // Remove obsolete local combat packages before resuming AI.
+                                ptr.getClass().getCreatureStats(ptr).getAiSequence().stopCombat();
                                 mMechanicsManager->clearMtNpcMotion(ptr);
+                            }
                             // The grant is consumed once; replay only its locally retained
                             // native hit, after the canonical seed has replaced replica state.
                             if (grant->hit.kind != mwmp::DeferredHitKind::None && mwmp::validDeferredNpcHit(grant->hit))
