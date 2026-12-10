@@ -1437,6 +1437,7 @@ void OMW::Engine::go()
                 else if (cell != mtBindingCell || now >= mtNextNpcBinding)
                 {
                     ++mtRuntimeWindow.npcPasses;
+                    const auto npcPassStart = std::chrono::steady_clock::now();
                     mwmp::NpcBindingSummary summary;
                     mtNpcPoseTracks.beginPass();
                     unsigned applied = 0;
@@ -1484,7 +1485,8 @@ void OMW::Engine::go()
                     mMtSession->setNpcAppliedCount(applied);
                     mtBindingCell = cell;
                     mtPreviousNpcBinding = now;
-                    mtNextNpcBinding = now + mwmp::npcCorrectionInterval;
+                    mtNextNpcBinding = now + mwmp::npcCorrectionDelay(
+                        std::chrono::steady_clock::now() - npcPassStart);
                 }
             }
             if (mMtSession->isConnected()
