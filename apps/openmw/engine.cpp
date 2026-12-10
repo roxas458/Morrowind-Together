@@ -1384,7 +1384,7 @@ void OMW::Engine::go()
                         transformsChanged += lifecycle.transforms; conflicts += lifecycle.conflicts;
                         summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
-                                if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, 0.25f)) ++doorsChanged;
+                                if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, objectElapsed)) ++doorsChanged;
                                 if (!mWindowManager->containsMode(MWGui::GM_Container)
                                     && mwmp::applyNativeContainer(ptr, batch.cell, remote)) ++containersChanged;
                                 mwmp::applyStaticGroundItem(*mWorld, ptr, batch.cell, remote);
