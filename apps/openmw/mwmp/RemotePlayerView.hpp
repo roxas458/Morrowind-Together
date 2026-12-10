@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <chrono>
 #include <string_view>
 
 namespace mwmp
@@ -73,7 +74,8 @@ namespace mwmp
                     continue;
                 }
                 auto& entry = it->second;
-                if (entry.appearance != state.appearance)
+                const auto now = std::chrono::steady_clock::now();
+                if (entry.appearance != state.appearance && now >= entry.nextAppearanceAttempt)
                 {
                     if (entry.native && entry.native->matchesIdentity(state.appearance))
                     {
@@ -83,12 +85,15 @@ namespace mwmp
                                 entry.appearance.equipment != state.appearance.equipment);
                             changes.equipmentAdded += gear.added;
                             changes.equipmentRemoved += gear.removed;
+                            entry.appearance = state.appearance;
+                            entry.nextAppearanceAttempt = {};
                         }
                         catch (const std::exception& e)
                         {
+                            // Do not mark an unsuccessful equipment change as applied.
+                            entry.nextAppearanceAttempt = now + std::chrono::seconds(2);
                             Log(Debug::Warning) << "MT remote equipment update failed: " << e.what();
                         }
-                        entry.appearance = state.appearance;
                     }
                     else if (applyAppearance(entry, state.appearance)) ++changes.nativeAppearance;
                 }
@@ -117,6 +122,7 @@ namespace mwmp
             PlayerAppearance appearance;
             std::unique_ptr<RemotePlayerAppearance> native;
             PlayerPoseInterpolator interpolation;
+            std::chrono::steady_clock::time_point nextAppearanceAttempt{};
         };
         osg::ref_ptr<osg::Group> mScene;
         osg::ref_ptr<osg::Group> mRoot;
@@ -126,7 +132,6 @@ namespace mwmp
         bool applyAppearance(Entry& entry, const PlayerAppearance& appearance)
         {
             if (entry.appearance == appearance) return false;
-            entry.appearance = appearance;
             auto candidate = makeAvatar();
             // Construct a replacement node first; the old avatar stays intact on failure.
             if (!appearance.race.empty())
@@ -141,12 +146,26 @@ namespace mwmp
                     entry.native.reset();
                     entry.node = candidate;
                     entry.native = std::move(native);
+                    entry.appearance = appearance;
+                    entry.nextAppearanceAttempt = {};
                     return true;
                 }
                 catch (const std::exception& e)
                 {
+                    entry.nextAppearanceAttempt = std::chrono::steady_clock::now() + std::chrono::seconds(2);
                     Log(Debug::Warning) << "MT remote appearance fallback: " << e.what();
                 }
+            }
+            else
+            {
+                // A missing appearance must not leave the previous race/body on screen.
+                candidate->setPosition(entry.node->getPosition());
+                candidate->setAttitude(entry.node->getAttitude());
+                mRoot->replaceChild(entry.node, candidate);
+                entry.native.reset();
+                entry.node = candidate;
+                entry.appearance = appearance;
+                entry.nextAppearanceAttempt = {};
             }
             return false;
         }
