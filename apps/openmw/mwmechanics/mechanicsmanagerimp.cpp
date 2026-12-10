@@ -1542,7 +1542,8 @@ namespace MWMechanics
     bool MechanicsManager::actorAttacked(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker)
     {
         const MWWorld::Ptr& player = getPlayer();
-        if (target == player || attacker.isEmpty() || !attacker.getClass().isActor())
+        if (target == player || attacker.isEmpty() || !attacker.getClass().isActor()
+            || target.getRefData().getMtRemotePlayer() || attacker.getRefData().getMtRemotePlayer())
             return false;
 
         // Only genuine local game attack events request a handoff. The
@@ -1715,6 +1716,9 @@ namespace MWMechanics
     void MechanicsManager::startCombat(
         const MWWorld::Ptr& ptr, const MWWorld::Ptr& target, const std::set<MWWorld::Ptr>* targetAllies)
     {
+        // Validation proxies are not yet authorized gameplay combat targets.
+        if (ptr.isEmpty() || target.isEmpty() || ptr.getRefData().getMtRemotePlayer()
+            || target.getRefData().getMtRemotePlayer()) return;
         CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
 
         // Don't add duplicate packages nor add packages to dead actors.
