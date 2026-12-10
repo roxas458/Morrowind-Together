@@ -29,6 +29,7 @@
 #include <components/openmw-mp/Packets/Object/ObjectAuthority.hpp>
 #include <components/openmw-mp/ObjectStability.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
+#include <components/openmw-mp/NpcPoseTimeline.hpp>
 #include <components/openmw-mp/NpcLifecycle.hpp>
 #include <components/openmw-mp/NpcStability.hpp>
 #include <set>
@@ -2851,6 +2852,8 @@ namespace
         std::cout << "MT_NPC_ANIMATION_CODEC_OK" << std::endl;
         if (!npcTransformTest()) return 47;
         std::cout << "MT_NPC_TRANSFORM_OK" << std::endl;
+        if (!mwmp::npcPoseTimelineSelfTest()) return 108;
+        std::cout << "MT_NPC_POSE_TIMELINE_OK" << std::endl;
         if (!npcBindingTest()) return 29;
         std::cout << "MT_NPC_BINDING_OK" << std::endl;
         if (!interactionCodecTest()) return 28;
