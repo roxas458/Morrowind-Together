@@ -1,3 +1,4 @@
+#include <memory>
 #pragma once
 
 #include <QCoreApplication>
@@ -177,7 +178,14 @@ namespace Launcher::Multiplayer
     inline bool showDialog(QWidget* parent, const QStringList& paths, bool smokeTest = false,
         const QString& profileName = {}, const QString& languageOverride = {})
     {
-        const QDir root(QCoreApplication::applicationDirPath());
+        // Never open or write the real game's profile settings during a smoke test.
+        std::unique_ptr<QTemporaryDir> testRoot;
+        if (smokeTest)
+        {
+            testRoot = std::make_unique<QTemporaryDir>();
+            if (!testRoot->isValid()) throw std::runtime_error("Cannot create isolated launcher test directory");
+        }
+        const QDir root(smokeTest ? testRoot->path() : QCoreApplication::applicationDirPath());
         QSettings prefs(root.absoluteFilePath("mt-launcher.ini"), QSettings::IniFormat);
         activeLanguage()=languageOverride.isEmpty()?configuredLanguage():languageOverride;
         QDialog dialog(parent);
