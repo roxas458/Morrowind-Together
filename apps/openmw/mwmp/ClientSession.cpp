@@ -633,6 +633,11 @@ const std::map<mwmp::NpcOwnerCell, mwmp::NpcBatch>& mwmp::ClientSession::npcSnap
     return mImpl->npcs;
 }
 
+mwmp::RemotePlayerId mwmp::ClientSession::localPlayerId() const
+{
+    return isConnected() ? mImpl->peer->GetMyGUID().g : 0;
+}
+
 bool mwmp::ClientSession::isLocalPlayer(RemotePlayerId id) const
 {
     return isConnected() && mImpl->peer->GetMyGUID().g == id;
