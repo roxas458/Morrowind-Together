@@ -824,7 +824,13 @@ void Networking::processPreviewChat(RakNet::Packet* packet)
 void Networking::expireNpcAuthority(std::chrono::steady_clock::time_point now)
 {
     std::erase_if(npcCombatHandoffs, [&](const auto& entry) {
-        return now - entry.second.received >= std::chrono::seconds(3);
+        const auto& transfer = entry.second;
+        // Pending transfers expire with their canonical seed, not one second later.
+        const auto canonical = previewNpcs.find(std::make_pair(transfer.owner, entry.first));
+        if (!transfer.confirmed && (canonical == previewNpcs.end()
+            || !npcLeaseFresh(canonical->second.received, now)
+            || !authorityParticipant(transfer.owner, now))) return true;
+        return now - transfer.received >= std::chrono::seconds(3);
     });
     for (auto it = previewNpcs.begin(); it != previewNpcs.end();)
     {
