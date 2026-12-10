@@ -1511,6 +1511,13 @@ namespace MWMechanics
         return it != mIndex.end() && it->second->getCharacterController().isMtNpcRemote();
     }
 
+    void Actors::clearMtNpcMotion(const MWWorld::Ptr& ptr)
+    {
+        if (ptr.isEmpty()) return;
+        const auto it = mIndex.find(ptr.mRef);
+        if (it != mIndex.end()) it->second->getCharacterController().clearMtNpcMotion();
+    }
+
     void Actors::clearMtNpcMotion()
     {
         for (Actor& actor : mActors)
