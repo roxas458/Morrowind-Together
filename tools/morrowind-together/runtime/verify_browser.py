@@ -73,7 +73,7 @@ def main():
                         raise RuntimeError("Game server did not register")
                     time.sleep(.2)
                 fields = query(b"MTB1\tPING\t" + nonce, (ip,port+1))
-                if (fields[:8] != [b"MTB1",b"PONG",nonce,b"25565",b"0",b"4",b"49",b"1.0.0-rc2.3"]
+                if (fields[:8] != [b"MTB1",b"PONG",nonce,b"25565",b"0",b"4",b"50",b"1.0.0-rc2.4"]
                         or len(fields) != 12 or fields[9] != identity.encode() or fields[10] != b"0"):
                     raise RuntimeError(f"Unexpected discovery metadata: {fields}")
                 for content, expected in [(identity,0), ("wrong-profile",7)]:
@@ -84,7 +84,7 @@ def main():
                         raise RuntimeError(f"Qt browser compatibility check: {result.returncode}, expected {expected}")
                 for index, file in enumerate((fixture,second)):
                     row = query(b"MTB1\tMODS\t" + nonce + b"\t" + str(index).encode(), (ip,port+1))
-                    if (len(row) != 10 or row[:6] != [b"MTB1",b"MOD",nonce,b"2",str(index).encode(),b"49"]
+                    if (len(row) != 10 or row[:6] != [b"MTB1",b"MOD",nonce,b"2",str(index).encode(),b"50"]
                             or row[7:] != [b"1",file.name.encode(),str(zlib.crc32(file.read_bytes())).encode()]):
                         raise RuntimeError(f"Incorrect live content row: {row}")
                 local = json.loads((profile/"manifest.json").read_text())
