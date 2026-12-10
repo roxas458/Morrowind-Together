@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 #include <components/openmw-mp/PlayerCell.hpp>
+#include <components/openmw-mp/NpcCombat.hpp>
 
 namespace mwmp
 {
@@ -45,6 +46,7 @@ namespace mwmp
         MotionGroup group = MotionGroup::Idle;
         float speed = 1.f;
         float headYaw = 0.f, headPitch = 0.f, upperBodyYaw = 0.f, legsYaw = 0.f, bodyPitch = 0.f;
+        NpcCombat combat; // Visual segment only, not a gameplay event.
     };
 
     struct PlayerSnapshot
