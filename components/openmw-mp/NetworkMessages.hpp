@@ -137,7 +137,8 @@ enum GameMessages
     ID_MT_WORLD_REPLAY_ACK,
     ID_MT_DOOR_REQUEST,
     ID_MT_NPC_COMBAT_REQUEST,
-    ID_MT_NPC_COMBAT_GRANT
+    ID_MT_NPC_COMBAT_GRANT,
+    ID_MT_NPC_COMBAT_ACK
 };
 
 enum OrderingChannel
