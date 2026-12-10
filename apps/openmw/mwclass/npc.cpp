@@ -742,6 +742,13 @@ namespace MWClass
                 setOnPcHitMe = MWBase::Environment::get().getMechanicsManager()->actorAttacked(ptr, attacker);
         }
 
+        // The local replica may already have a combat package after an
+        // unsuccessful handoff. A later genuine hit attempt can retry the
+        // server request; ClientSession bounds requests and rejects stale state.
+        else if (!attacker.isEmpty() && attacker == MWMechanics::getPlayer()
+            && stats.getAiSequence().isInCombat(attacker))
+            MWBase::Environment::get().getMechanicsManager()->mtRequestNpcCombat(ptr);
+
         // Attacker and target store each other as hitattemptactor if they have no one stored yet
         if (!attacker.isEmpty() && attacker.getClass().isActor())
         {
