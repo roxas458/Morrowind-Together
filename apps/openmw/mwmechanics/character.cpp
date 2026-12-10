@@ -1971,13 +1971,15 @@ namespace MWMechanics
     bool CharacterController::setMtNpcMotion(mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat)
     {
         if (mPtr.isEmpty() || !mPtr.getClass().isActor() || mPtr == MWMechanics::getPlayer()
-            || mPtr.getClass().getCreatureStats(mPtr).isDead()
             || static_cast<unsigned>(group) >= mwmp::motionNames.size()
             || !std::isfinite(speed) || speed < 0.1f || speed > 4.f) return false;
         if (!mwmp::validNpcCombat(combat)) return false;
-        mMtCombat = combat;
-        mMtMotion = group;
-        mMtMotionSpeed = speed;
+        const bool dead = mPtr.getClass().getCreatureStats(mPtr).isDead();
+        // Corpses still have an authoritative position, but never animate
+        // locomotion or replay a combat segment after death.
+        mMtCombat = dead ? mwmp::NpcCombat{} : combat;
+        mMtMotion = dead ? mwmp::MotionGroup::Idle : group;
+        mMtMotionSpeed = dead ? 1.f : speed;
         mMtMotionExpires = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
         return true;
     }
