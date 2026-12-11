@@ -122,7 +122,11 @@ namespace mwmp
         for (auto& value : objects)
         {
             const auto bytes = containerPayloadBytes(value.container);
-            if (containerBytes + bytes > maxContainerBatchBytes) value.container = {};
+            if (containerBytes + bytes > maxContainerBatchBytes)
+            {
+                value.container = {};
+                incomplete = true; // A dropped payload is not a complete observation.
+            }
             else containerBytes += bytes;
         }
         complete = visited && !incomplete;

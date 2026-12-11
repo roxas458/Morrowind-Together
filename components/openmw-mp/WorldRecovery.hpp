@@ -39,6 +39,34 @@ namespace mwmp
         return gap >= 0.0 && gap <= maxWorldClockGap;
     }
 
+    // Conservative acquisition fence for live cells. Never grant a new lease
+    // over a known picked-up stack or divergent known container inventory.
+    // Unknown/untracked objects are not reconstructed by this comparison.
+    inline bool liveCellAcquisitionCompatible(const CellProgress& progress, const ObjectBatch& candidate)
+    {
+        if (!validCellProgress(progress) || !validObjectBatch(candidate) || candidate.cell != progress.cell)
+            return false;
+        if (!progress.archive) return true;
+        for (const auto& previous : progress.archive->objects)
+        {
+            const bool ground = previous.kind == ObjectKind::GroundItem;
+            const bool container = previous.kind == ObjectKind::Container && previous.container.present;
+            if (!ground && !container) continue;
+            const auto next = std::find_if(candidate.objects.begin(), candidate.objects.end(),
+                [&](const auto& value) { return objectKey(value) == objectKey(previous); });
+            if (next == candidate.objects.end())
+            {
+                if (ground && previous.count == 0) continue;
+                return false;
+            }
+            if (next->kind != previous.kind || canonicalCellId(next->baseId) != canonicalCellId(previous.baseId))
+                return false;
+            if (ground && next->count > previous.count) return false;
+            if (container && next->container != previous.container) return false;
+        }
+        return true;
+    }
+
     // An archive is evidence, not an instruction to create objects. Before granting a new
     // lease for a restored cell, require a complete local observation matching all retained
     // static records. For a complete archive, additional static records are also a conflict.

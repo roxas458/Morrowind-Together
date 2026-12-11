@@ -9,7 +9,8 @@ namespace mwmp
     inline bool applyNativeDoorRequest(MWWorld::World& world, const MWWorld::Ptr& ptr,
         const PlayerCell& cell, const ObjectState& request)
     {
-        if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getRefData().isEnabled()
+        if (ptr.isEmpty() || !ptr.isInCell() || captureCell(*ptr.getCell()->getCell()) != cell
+            || ptr.getType() != ESM::REC_DOOR || !validObjectState(cell, request) || !ptr.getRefData().isEnabled()
             || !ptr.getRefData().getBaseNode() || ptr.getCellRef().getCount() <= 0
             || !ptr.getCellRef().getTrap().empty() || !ptr.getClass().getScript(ptr).empty()
             || ptr.getRefData().getLuaScripts() || ptr.getRefData().isDeletedByContentFile()) return false;

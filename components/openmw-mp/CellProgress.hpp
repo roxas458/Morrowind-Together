@@ -64,6 +64,7 @@ namespace mwmp
             }
             if (!batch.complete && observed.empty()) return nullptr;
             auto old = cells.find(batch.cell);
+            bool complete = batch.complete;
             if (old != cells.end() && old->second.archive)
             {
                 // Incomplete observations do not imply absence. Keep the last known
@@ -73,11 +74,26 @@ namespace mwmp
                     const auto it = observed.find(objectKey(value));
                     if (it != observed.end() && (canonicalCellId(it->second.baseId) != canonicalCellId(value.baseId)
                         || it->second.kind != value.kind)) return nullptr;
-                    if (it == observed.end() && !batch.complete) observed.emplace(objectKey(value), value);
+                    if (it == observed.end() && (!batch.complete
+                        || (value.kind == ObjectKind::GroundItem && value.count == 0)
+                        || (value.kind == ObjectKind::Container && value.container.present)))
+                    {
+                        // Retain explicit pickups and known container contents even if
+                        // a later capture omits them. Such a merged archive is not complete.
+                        observed.emplace(objectKey(value), value);
+                        complete = false;
+                    }
+                    else if (it != observed.end() && value.kind == ObjectKind::Container
+                        && value.container.present && !it->second.container.present)
+                    {
+                        // Missing payload (unresolved store or packet budget) is not an empty inventory.
+                        it->second.container = value.container;
+                        complete = false;
+                    }
                 }
             }
             if (observed.size() > maxObjectStates || (!batch.complete && observed.empty())) return nullptr;
-            ObjectBatch archive{1, batch.cell, {}, batch.complete};
+            ObjectBatch archive{1, batch.cell, {}, complete};
             for (auto& [key, object] : observed) archive.objects.push_back(std::move(object));
             if (!validObjectBatch(archive)) return nullptr;
             if (old != cells.end() && old->second.archive)

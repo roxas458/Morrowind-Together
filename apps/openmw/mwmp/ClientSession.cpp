@@ -116,7 +116,9 @@ struct mwmp::ClientSession::Impl
     std::chrono::steady_clock::time_point lastPlayerSnapshotSend{};
     std::uint64_t playerSnapshotsSuppressed = 0;
     std::uint32_t npcSequence = 0, objectSequence = 0, doorSequence = 0;
-    std::vector<ObjectBatch> doorRequests;
+    struct QueuedDoorRequest { RemotePlayerId sender; ObjectBatch batch; std::chrono::steady_clock::time_point received; };
+    std::vector<QueuedDoorRequest> doorRequests;
+    std::map<RemotePlayerId, std::uint32_t> doorRequestWatermarks;
     std::uint32_t combatClaimSequence = 0;
     std::optional<NpcCombatClaim> pendingCombatClaim;
     DeferredNpcHit pendingCombatHit;
@@ -206,6 +208,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->npcSequence = 0;
     mImpl->doorSequence = 0;
     mImpl->doorRequests.clear();
+    mImpl->doorRequestWatermarks.clear();
     mImpl->combatClaimSequence = 0;
     mImpl->pendingCombatClaim.reset(); mImpl->combatGrant.reset();
     mImpl->awaitingCombatConfirmation.reset(); mImpl->provisionalNpcSeeds.clear();
@@ -475,7 +478,16 @@ bool mwmp::ClientSession::requestDoor(const PlayerCell& cell, ObjectState door)
 std::vector<mwmp::ObjectBatch> mwmp::ClientSession::takeDoorRequests()
 {
     std::vector<ObjectBatch> result;
-    result.swap(mImpl->doorRequests);
+    const auto now = std::chrono::steady_clock::now();
+    for (auto& queued : mImpl->doorRequests)
+    {
+        const auto remote = mImpl->remote.find(queued.sender);
+        if (now < queued.received || now - queued.received >= std::chrono::milliseconds(750)
+            || remote == mImpl->remote.end() || !isRemotePlayerFresh(queued.sender)
+            || remote->second.cell != queued.batch.cell || !hasLocalObjectAuthority(queued.batch.cell)) continue;
+        result.push_back(std::move(queued.batch));
+    }
+    mImpl->doorRequests.clear();
     return result;
 }
 
@@ -1083,10 +1095,18 @@ bool mwmp::ClientSession::poll()
         if (type == ID_MT_DOOR_REQUEST)
         {
             ObjectBatch request;
+            const auto remote = mImpl->remote.find(guid.g);
             if (readObjectBatch(input, request) && validDoorRequest(request)
-                && !isLocalPlayer(guid.g) && hasLocalObjectAuthority(request.cell)
-                && mImpl->doorRequests.size() < 32)
-                mImpl->doorRequests.push_back(std::move(request));
+                && !isLocalPlayer(guid.g) && remote != mImpl->remote.end()
+                && isRemotePlayerFresh(guid.g) && remote->second.cell == request.cell
+                && hasLocalObjectAuthority(request.cell))
+            {
+                auto& watermark = mImpl->doorRequestWatermarks[guid.g];
+                if (request.sequence <= watermark) continue;
+                watermark = request.sequence;
+                if (mImpl->doorRequests.size() < 32)
+                    mImpl->doorRequests.push_back({guid.g, std::move(request), std::chrono::steady_clock::now()});
+            }
             continue;
         }
         if (type == ID_MT_OBJECT_RELEASE)
@@ -1314,6 +1334,8 @@ bool mwmp::ClientSession::poll()
                 mImpl->pruneNpcOwner(guid.g, {});
                 mImpl->pruneObjectOwner(guid.g, {});
                 mImpl->objectWatermarks.erase(guid.g);
+                mImpl->doorRequestWatermarks.erase(guid.g);
+                std::erase_if(mImpl->doorRequests, [&](const auto& queued) { return queued.sender == guid.g; });
                 mImpl->inventories.erase(guid.g);
                 mImpl->journals.erase(guid.g); mImpl->journalReceived.erase(guid.g);
                 mImpl->dialogues.erase(guid.g); mImpl->dialogueReceived.erase(guid.g);
@@ -2551,7 +2573,19 @@ namespace
         if (!writeCellProgress(trailing, server, retained)) return false;
         trailing.Write(static_cast<unsigned char>(0));
         if (!trailing.Read(type) || !trailing.Read(guid) || readCellProgress(trailing, guid, decoded)) return false;
-        if (!registry.observe({5, cell, {door}, true}) || registry.cells.at(cell).archive->objects.size() != 1) return false;
+        if (!registry.observe({5, cell, {door}, true}) || registry.cells.at(cell).archive->objects.size() != 2
+            || registry.cells.at(cell).archive->complete) return false;
+        const auto& archived = registry.cells.at(cell);
+        auto restored = item; restored.count = 1;
+        if (liveCellAcquisitionCompatible(archived, {6, cell, {door, restored}, true})
+            || !liveCellAcquisitionCompatible(archived, {6, cell, {door, item}, true})) return false;
+        ObjectState chest{0, 123, "fixture-chest", ObjectKind::Container};
+        chest.container.present = true;
+        chest.container.items.emplace("fixture-item", 2);
+        if (!registry.observe({7, cell, {chest}, false})) return false;
+        auto unknown = chest; unknown.container = {};
+        if (liveCellAcquisitionCompatible(registry.cells.at(cell), {8, cell, {unknown, item}, true})
+            || !liveCellAcquisitionCompatible(registry.cells.at(cell), {8, cell, {chest, item}, true})) return false;
         CellProgressRegistry bounded;
         for (unsigned i = 0; i < maxProgressCells; ++i)
             if (!bounded.visit(PlayerCell::interior("cell-" + std::to_string(i)))) return false;

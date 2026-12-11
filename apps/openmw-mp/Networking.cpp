@@ -1027,6 +1027,15 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
             return;
         }
     }
+    if (acquiring)
+    {
+        const auto progress = cellProgress.cells.find(value.cell);
+        if (progress != cellProgress.cells.end() && !liveCellAcquisitionCompatible(progress->second, value))
+        {
+            reportAuthorityConflict(packet->guid, "live-cell-items");
+            return;
+        }
+    }
     RakNet::BitStream out;
     if (!writeObjectBatch(out, packet->guid, value)) return;
     previewObjects.insert_or_assign(key, ObjectEntry{value, now});
@@ -1071,7 +1080,7 @@ void Networking::processDoorRequest(RakNet::Packet* packet)
             const float delta = participant->second.value.position[i] - match->position[i];
             distanceSquared += delta * delta;
         }
-        if (distanceSquared > 512.f * 512.f) return;
+        if (!std::isfinite(distanceSquared) || distanceSquared > 512.f * 512.f) return;
         // Forward only the requested intent and the authority's known identity.
         auto approved = *match;
         approved.door.motion = wanted.door.motion;
