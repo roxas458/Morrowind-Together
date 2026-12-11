@@ -1523,8 +1523,11 @@ void OMW::Engine::go()
                                 ptr.getClass().getCreatureStats(ptr).getAiSequence().stopCombat();
                                 mMechanicsManager->clearMtNpcMotion(ptr);
                             }
-                            // The grant is consumed once; replay only its locally retained
-                            // native hit, after the canonical seed has replaced replica state.
+                            // Commit the locally confirmed handoff before replay; native
+                            // callbacks must observe the new ownership. The grant was already consumed.
+                            mMtSession->finishNpcCombatGrant(*grant);
+                            mtNextNpc = now;
+                            // Replay only the locally retained native hit after applying the seed.
                             if (grant->hit.kind != mwmp::DeferredHitKind::None && mwmp::validDeferredNpcHit(grant->hit))
                             {
                                 target.getClass().onHit(target, mwmp::deferredNpcDamage(grant->hit), ESM::RefId{},
@@ -1533,8 +1536,6 @@ void OMW::Engine::go()
                                 Log(Debug::Info) << "MT_DEFERRED_NPC_HIT_APPLIED";
                             }
                             else mMechanicsManager->startCombat(target, player, nullptr);
-                            mMtSession->finishNpcCombatGrant(*grant);
-                            mtNextNpc = now;
                             Log(Debug::Info) << "MT_NPC_COMBAT_HANDOFF_APPLIED";
                         }
                         else if (grant->confirmed)

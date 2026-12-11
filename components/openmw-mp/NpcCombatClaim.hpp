@@ -2,6 +2,7 @@
 #include <components/openmw-mp/NpcSnapshot.hpp>
 #include <algorithm>
 #include <limits>
+#include <set>
 
 namespace mwmp
 {
@@ -29,11 +30,26 @@ namespace mwmp
         return actor.contentFile == claim.contentFile && actor.reference == claim.reference
             && canonicalCellId(actor.baseId) == canonicalCellId(claim.baseId);
     }
+    // The global send sequence can advance in a neighboring cell while a
+    // canonical handoff seed is in flight. A pending claim in this exact
+    // cell also identifies a provisional local echo.
+    inline constexpr bool provisionalNpcSeed(std::uint32_t received, std::uint32_t lastSent, bool pendingInCell)
+    {
+        return received != 0 && (received > lastSent || pendingInCell);
+    }
+    static_assert(provisionalNpcSeed(12, 14, true));
+    static_assert(!provisionalNpcSeed(12, 14, false));
+    static_assert(provisionalNpcSeed(15, 14, false));
+    static_assert(!provisionalNpcSeed(0, 14, true));
+
     inline bool eligibleCombatHandoff(const NpcBatch& batch, const NpcCombatClaim& claim,
         const PlayerSnapshot& requester)
     {
-        if (!validNpcCombatClaim(claim) || !batch.complete || batch.cell != claim.cell
-            || requester.cell != claim.cell || batch.actors.empty()) return false;
+        if (!validNpcCombatClaim(claim) || !batch.sequence || !batch.complete || batch.cell != claim.cell
+            || requester.cell != claim.cell || batch.actors.empty() || batch.actors.size() > maxNpcStates) return false;
+        std::set<std::pair<std::int32_t, std::uint32_t>> identities;
+        for (const auto& actor : batch.actors)
+            if (!identities.emplace(actor.contentFile, actor.reference).second) return false;
         // Do not interrupt an existing fight or move publisher-local generated
         // references to a different identity namespace.
         if (std::any_of(batch.actors.begin(), batch.actors.end(), [](const NpcState& actor) {
@@ -63,6 +79,10 @@ namespace mwmp
         PlayerSnapshot player; player.cell = claim.cell;
         if (!eligibleCombatHandoff(batch, claim, player)) return false;
         auto bad = batch; bad.complete = false;
+        if (eligibleCombatHandoff(bad, claim, player)) return false;
+        bad = batch; bad.actors.push_back(bad.actors.front());
+        if (eligibleCombatHandoff(bad, claim, player)) return false;
+        bad = batch; bad.sequence = 0;
         if (eligibleCombatHandoff(bad, claim, player)) return false;
         bad = batch; bad.actors.front().combat.engaged = true;
         if (eligibleCombatHandoff(bad, claim, player)) return false;

@@ -64,7 +64,8 @@ namespace mwmp
                 const osg::Vec3d target(state.position[0], state.position[1], state.position[2]);
                 const osg::Quat rotation(state.rotation[2], osg::Vec3d(0, 0, -1));
                 auto it = mPlayers.find(id);
-                if (it == mPlayers.end())
+                const bool spawned = it == mPlayers.end();
+                if (spawned)
                 {
                     auto node = makeAvatar();
                     node->setPosition(target);
@@ -81,12 +82,13 @@ namespace mwmp
                 it = mPlayers.find(id);
                 auto& entry = it->second;
                 const auto before = entry.node->getPosition();
-                const bool newSnapshot = state.sequence != entry.sequence;
+                const bool newSnapshot = spawned || state.sequence != entry.sequence;
                 const auto& pose = entry.interpolation.update(state, dt);
+                const bool snapped = spawned || entry.interpolation.snapped();
                 entry.node->setPosition(osg::Vec3d(pose.position[0], pose.position[1], pose.position[2]));
                 entry.node->setAttitude(osg::Quat(pose.rotation[2], osg::Vec3d(0, 0, -1)));
                 const bool isDead = dead && dead(id);
-                entry.visualMotion = (entry.interpolation.snapped() || isDead)
+                entry.visualMotion = (snapped || isDead)
                     ? state.motion : alignedPlayerMotion(entry.visualMotion, state.motion,
                         entry.interpolation.remainingHorizontalSquared());
                 const auto now = std::chrono::steady_clock::now();
@@ -118,7 +120,7 @@ namespace mwmp
                     try
                     {
                         if (entry.native->updateMotion(entry.visualMotion, dt, isDead, newSnapshot,
-                            entry.interpolation.snapped())) ++changes.animated;
+                            snapped)) ++changes.animated;
                         entry.nextMotionAttempt = {};
                     }
                     catch (const std::exception& e)
