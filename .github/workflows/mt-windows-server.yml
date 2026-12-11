@@ -1,4 +1,4 @@
-name: Morrowind Together - 1.0.0-rc3 Final Multiplayer Validation (build 5)
+name: Morrowind Together - 1.0.0-rc3 Final Multiplayer Validation (build 6)
 on:
   workflow_dispatch:
   # Build only the RC3 candidate when this workflow itself is updated.
@@ -25,7 +25,13 @@ jobs:
       run: |
         $header = Get-Content components/openmw-mp/Version.hpp -Raw
         $lua = Get-Content tools/morrowind-together/runtime/runtime.lua -Raw
-        $version = [regex]::Match($header, '(?m)^#define TES3MP_PROTO_VERSION\s+(\d+)\s*
+        $version = [regex]::Match($header, '#define TES3MP_PROTO_VERSION\s+(\d+)')
+        $expected = [regex]::Match($lua, 'local expectedProtocol\s*=\s*(\d+)')
+        if (-not $version.Success -or -not $expected.Success -or $version.Groups[1].Value -ne $expected.Groups[1].Value) {
+          throw 'Runtime Lua test protocol differs from Version.hpp'
+        }
+        Write-Host "Runtime test protocol verified: $($version.Groups[1].Value)"
+
     - shell: bash
       name: Add deps version env to GITHUB_ENV, stripping comments
       run: |
