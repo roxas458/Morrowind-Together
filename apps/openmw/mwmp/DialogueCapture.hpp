@@ -4,6 +4,7 @@
 #include "PlayerCellCapture.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwmechanics/creaturestats.hpp"
 
 namespace mwmp
 {
@@ -11,7 +12,8 @@ namespace mwmp
     inline DialogueValues captureDialogue(const MWWorld::Ptr& actor, const PlayerCell& playerCell, std::string_view topic = {}, const DialogueChoiceState& choices = {})
     {
         if (actor.isEmpty() || !actor.isInCell() || !actor.getClass().isActor()
-            || actor.getCellRef().getCount() <= 0 || !actor.getRefData().isEnabled()) return {};
+            || actor.getCellRef().getCount() <= 0 || !actor.getRefData().isEnabled()
+            || actor.getClass().getCreatureStats(actor).isDead()) return {};
         const auto ref = actor.getCellRef().getRefNum();
         const auto base = actor.getCellRef().getRefId();
         if (!ref.hasContentFile() || !base.is<ESM::StringRefId>()) return {};

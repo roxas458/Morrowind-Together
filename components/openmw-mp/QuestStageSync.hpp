@@ -10,7 +10,8 @@ namespace mwmp
         QuestTransition transition = QuestTransition::Advance)
     {
         if (!validJournalId(id) || !validJournalId(next.info) || next.quest != id
-            || !local.historyComplete || !remote.historyComplete)
+            || !local.historyComplete || !remote.historyComplete
+            || !validJournal({1, local}) || !validJournal({1, remote}))
             return std::nullopt;
         const auto from = local.quests.find(id), to = remote.quests.find(id);
         if (from == local.quests.end() || to == remote.quests.end() || from->second.finished || to->second.finished != (transition == QuestTransition::Complete)

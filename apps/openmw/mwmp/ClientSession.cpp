@@ -810,6 +810,7 @@ const std::map<mwmp::RemotePlayerId, mwmp::PlayerStatistics>& mwmp::ClientSessio
 bool mwmp::ClientSession::publishDialogue(const DialogueValues& values)
 {
     if (!isConnected() || !mImpl->sequence || (values.active && !npcCellInScope(mImpl->publishedCell, values.cell))) return false;
+    if (!worldReplayReady()) return true;
     const auto now = std::chrono::steady_clock::now();
     if (mImpl->sentDialogue.revision && mImpl->acceptedDialogue.revision == mImpl->sentDialogue.revision
         && mImpl->acceptedDialogue.values == values
@@ -832,7 +833,8 @@ bool mwmp::ClientSession::isDialogueFresh(RemotePlayerId owner) const
     const auto player = mImpl->remote.find(owner);
     return isConnected() && value != mImpl->dialogues.end() && value->second.values.active
         && stamp != mImpl->dialogueReceived.end() && dialogueFresh(stamp->second, std::chrono::steady_clock::now())
-        && player != mImpl->remote.end() && npcCellInScope(player->second.cell, value->second.values.cell);
+        && player != mImpl->remote.end() && isRemotePlayerFresh(owner)
+        && npcCellInScope(player->second.cell, value->second.values.cell);
 }
 
 bool mwmp::ClientSession::publishRegionWeather(const PlayerCell& cell, const std::string& region, std::int32_t target)
@@ -935,7 +937,7 @@ bool mwmp::ClientSession::authorizesQuestStage(RemotePlayerId owner, const Playe
     const auto remote = mImpl->remote.find(owner);
     const auto stamp = mImpl->journalReceived.find(owner);
     const auto current = mImpl->journals.find(owner);
-    if (remote == mImpl->remote.end() || remote->second.cell.kind == CellKind::Unavailable
+    if (remote == mImpl->remote.end() || !isRemotePlayerFresh(owner) || remote->second.cell.kind == CellKind::Unavailable
         || stamp == mImpl->journalReceived.end() || !journalFresh(stamp->second, std::chrono::steady_clock::now())
         || current == mImpl->journals.end() || current->second.revision != journal.revision || current->second.values != journal.values) return false;
     const auto found = mImpl->questAuthority.entries.find(next.quest);
@@ -1277,6 +1279,8 @@ bool mwmp::ClientSession::poll()
             else if (mImpl->remote.contains(guid.g))
             {
                 const auto old = mImpl->dialogues.find(guid.g);
+                if (value.values.active && !npcCellInScope(mImpl->remote.at(guid.g).cell, value.values.cell))
+                    continue;
                 if (old == mImpl->dialogues.end() || old->second.revision < value.revision)
                 {
                     mImpl->dialogues.insert_or_assign(guid.g, std::move(value));
@@ -2520,7 +2524,31 @@ namespace
             || registry.snapshot.entries.at(id).stage.index != 20) return false;
         reports.clear();
         if (!registry.refresh(reports) || registry.snapshot.entries.at(id).status != QuestAuthorityStatus::Frozen) return false;
-        return !registry.snapshot.entries.at(id).rewardObserved && validQuestAuthority(registry.snapshot);
+        if (registry.snapshot.entries.at(id).rewardObserved || !validQuestAuthority(registry.snapshot)) return false;
+
+        // Three reporters: a short common path must not conceal divergent branches.
+        QuestAuthorityRegistry initial;
+        PlayerJournal prefix{1, {}}, left{1, {}}, right{1, {}};
+        prefix.values.quests.emplace(id, QuestProgress{10, false});
+        prefix.values.history.push_back({id, "info-10", 10});
+        left.values = prefix.values;
+        left.values.quests.at(id) = {20, false};
+        left.values.history.push_back({id, "left-20", 20});
+        right.values = left.values;
+        right.values.history.back().info = "right-20";
+        reports = {{1, &prefix}, {2, &left}, {3, &right}};
+        if (!initial.refresh(reports) || !initial.tracks.empty()
+            || initial.snapshot.entries.at(id).status != QuestAuthorityStatus::Conflict
+            || !validQuestAuthority(initial.snapshot)) return false;
+        right.values = left.values; ++right.revision;
+        if (!initial.refresh(reports) || initial.snapshot.entries.at(id).owner != 2
+            || initial.snapshot.entries.at(id).stage.index != 20) return false;
+        left.values.rewards.push_back({left.values.history.back(), {{"gold_001", 100}}});
+        ++left.revision;
+        right.values.rewards.push_back({right.values.history.back(), {{"gold_001", 200}}});
+        ++right.revision;
+        return initial.refresh(reports) && !initial.snapshot.entries.at(id).rewardObserved
+            && !initial.tracks.at(id).evidenceConsistent && validQuestAuthority(initial.snapshot);
     }
 
     mwmp::SharedGlobals globalFixture(unsigned stage)

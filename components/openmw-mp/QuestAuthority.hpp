@@ -138,18 +138,31 @@ namespace mwmp
                     for (const auto& [id, state] : journal->values.quests)
                         if (auto path = questAuthorityPath(journal->values, id))
                             reports[id].emplace(owner, std::move(*path));
+            QuestAuthorities disputedInitial;
             for (const auto& [id, candidates] : reports)
             {
                 if (tracks.contains(id) || tracks.size() >= maxAuthorityQuests) continue;
-                const auto& initial = candidates.begin()->second;
-                // Do not permanently seed a new archive from a disputed initial branch.
+                // A short common prefix does not prove that longer branches agree.
+                // Compare every report against the longest path before committing it.
+                const auto longest = std::max_element(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+                    return a.second.history.size() < b.second.history.size();
+                });
+                const auto& initial = longest->second;
                 const bool disputed = std::any_of(candidates.begin(), candidates.end(), [&](const auto& candidate) {
-                    return !authorityPrefix(initial, candidate.second) && !authorityPrefix(candidate.second, initial);
+                    return !authorityPrefix(candidate.second, initial);
                 });
                 if (!disputed)
                 {
-                    tracks.emplace(id, Track{candidates.begin()->first, initial});
+                    tracks.emplace(id, Track{longest->first, initial});
                     storageChanged = true;
+                }
+                else if (disputedInitial.size() < maxAuthorityQuests)
+                {
+                    QuestAuthorityEntry entry;
+                    entry.stage = initial.history.back();
+                    entry.finished = initial.finished;
+                    entry.status = QuestAuthorityStatus::Conflict;
+                    disputedInitial.emplace(id, std::move(entry));
                 }
             }
             QuestAuthorities next;
@@ -205,9 +218,30 @@ namespace mwmp
                             track.rewards.push_back(reward); evidenceChanged = true;
                         }
                 }
+                // A different observation for a committed stage is ambiguous evidence,
+                // even if it comes from a non-owner. Never infer a reward grant.
+                for (const auto& [reporter, path] : candidates)
+                {
+                    const auto& journal = *journals.at(reporter);
+                    if (!journal.values.rewardHistoryComplete) continue;
+                    for (const auto& observed : journal.values.rewards)
+                    {
+                        if (std::find(path.history.begin(), path.history.end(), observed.stage) == path.history.end())
+                            continue;
+                        const auto old = std::find_if(track.rewards.begin(), track.rewards.end(),
+                            [&](const auto& known) { return known.stage == observed.stage; });
+                        if (old != track.rewards.end() && *old != observed && track.evidenceConsistent)
+                        {
+                            track.evidenceConsistent = false;
+                            evidenceChanged = true;
+                        }
+                    }
+                }
                 if (!track.evidenceConsistent) entry.rewardObserved = false;
                 next.emplace(id, std::move(entry));
             }
+            for (auto& [id, entry] : disputedInitial)
+                if (next.size() < maxAuthorityQuests) next.emplace(id, std::move(entry));
             storageChanged |= evidenceChanged;
             if (next == snapshot.entries && !evidenceChanged) return false;
             snapshot.entries = std::move(next); ++snapshot.revision;

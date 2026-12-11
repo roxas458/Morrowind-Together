@@ -46,6 +46,9 @@ namespace mwmp
             if (!after || after->generation != before->generation) return;
             if (const auto reward = observeQuestReward(before->journal, after->journal, before->inventory, after->inventory))
                 rewardLedger.record(*reward);
+            else if (before->journal.history != after->journal.history
+                && before->inventory != after->inventory)
+                rewardLedger.complete = false; // ambiguous change, not proof of no reward
         }
         catch (...) { rewardLedger.complete = false; }
     }

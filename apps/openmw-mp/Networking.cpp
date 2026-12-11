@@ -497,6 +497,7 @@ void Networking::processDialogueSession(RakNet::Packet* packet)
         || claimed != packet->guid || !readDialogueSession(input, value)
         || (value.values.active && !npcCellInScope(participant->second.value.cell, value.values.cell))) return;
     const auto now = std::chrono::steady_clock::now();
+    if (value.values.active && !authorityParticipant(packet->guid, now)) return;
     const auto old = previewDialogues.find(packet->guid);
     if (old != previewDialogues.end() && (value.revision <= old->second.value.revision
         || now - old->second.received < std::chrono::milliseconds(100))) return;
