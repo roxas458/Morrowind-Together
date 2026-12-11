@@ -1,6 +1,11 @@
 name: Morrowind Together - 1.0.0-rc3 Final Multiplayer Validation
 on:
   workflow_dispatch:
+  # Build only the RC3 candidate when this workflow itself is updated.
+  push:
+    branches: [validation-1.0.0-rc3]
+    paths:
+      - '.github/workflows/mt-windows-server.yml'
 permissions:
   contents: read
 concurrency:
