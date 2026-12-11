@@ -30,14 +30,17 @@ namespace mwmp
             if (!ref.mIndex || !id.is<ESM::StringRefId>()) { truncated = true; return true; }
             if (!ref.hasContentFile() && (!interior || ref.mContentFile != -1
                 || !ptr.getClass().getScript(ptr).empty())) return true;
+            // Once the bounded payload is full, avoid expensive animation/statistics capture.
+            if (actors.size() >= maxNpcStates) { truncated = true; return true; }
             const auto base = id.getRefIdString();
             if (base.empty() || base.size() > 128 || ref.mContentFile >= 1000
                 || !ids.emplace(ref.mContentFile, ref.mIndex).second) { truncated = true; return true; }
             const auto& pos = ptr.getRefData().getPosition();
-            const auto motion = captureMotion(world.getAnimation(ptr));
+            const auto* animation = world.getAnimation(ptr);
+            const auto motion = captureMotion(animation);
             NpcState actor{ref.mContentFile, ref.mIndex, std::string(base),
                 {pos.pos[0], pos.pos[1], pos.pos[2]}, {pos.rot[0], pos.rot[1], pos.rot[2]},
-                motion.group, motion.speed, captureNpcStatistics(ptr), captureNpcCombat(ptr, world.getAnimation(ptr))};
+                motion.group, motion.speed, captureNpcStatistics(ptr), captureNpcCombat(ptr, animation)};
             // Only observe the current native AI package. Never infer a
             // target from proximity or execute an AI action from a snapshot.
             if (actor.combat.engaged && actor.statistics.present && !actor.statistics.dead)
@@ -53,8 +56,7 @@ namespace mwmp
                 truncated = true;
                 return true;
             }
-            if (actors.size() < maxNpcStates) actors.push_back(std::move(actor));
-            else truncated = true;
+            actors.push_back(std::move(actor));
             return true;
         });
         std::sort(actors.begin(), actors.end(), [](const auto& a, const auto& b) {

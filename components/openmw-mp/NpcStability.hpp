@@ -11,6 +11,16 @@ namespace mwmp
         return previous.cell != next.cell || previous.complete != next.complete || previous.actors != next.actors
             || now < sent || now - sent >= npcHeartbeat;
     }
+    inline constexpr auto npcUnacknowledgedRetry = std::chrono::milliseconds(250);
+    inline bool npcSuppressUnchanged(const NpcBatch& sentBatch, const NpcBatch& candidate,
+        std::uint32_t acknowledgedSequence, std::chrono::steady_clock::time_point sent,
+        std::chrono::steady_clock::time_point now)
+    {
+        if (npcBatchDue(sentBatch, candidate, sent, now)) return false;
+        // A fresh earlier echo is not confirmation of the latest state. Retry
+        // unchanged pending data more often than an acknowledged idle heartbeat.
+        return acknowledgedSequence == sentBatch.sequence || now - sent < npcUnacknowledgedRetry;
+    }
     using StaticNpcKey = std::pair<std::int32_t, std::uint32_t>;
     inline StaticNpcKey staticNpcKey(const NpcState& actor) { return {actor.contentFile, actor.reference}; }
     class NpcCellClaims

@@ -646,8 +646,11 @@ bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<
     const auto last = mImpl->npcSent.find(cell);
     // Only skip unchanged updates while the server has echoed our current lease.
     const NpcOwnerCell key{mImpl->peer->GetMyGUID().g, cell};
-    if (last != mImpl->npcSent.end() && isNpcSnapshotFresh(key)
-        && !npcBatchDue(last->second.value, value, last->second.sent, now))
+    const auto echoed = mImpl->npcs.find(key);
+    const auto acknowledgedSequence = echoed != mImpl->npcs.end() && isNpcSnapshotFresh(key)
+        ? echoed->second.sequence : 0u;
+    if (last != mImpl->npcSent.end()
+        && npcSuppressUnchanged(last->second.value, value, acknowledgedSequence, last->second.sent, now))
     {
         ++mImpl->npcSuppressed;
         return true;
@@ -2037,8 +2040,13 @@ namespace
         auto next = first; next.sequence = 2;
         if (npcBatchDue(first, next, now, now + milliseconds(500))
             || !npcBatchDue(first, next, now, now + milliseconds(1000))) return false;
+        if (!npcSuppressUnchanged(first, next, 1, now, now + milliseconds(500))
+            || npcSuppressUnchanged(first, next, 0, now, now + milliseconds(250))
+            || !npcSuppressUnchanged(first, next, 0, now, now + milliseconds(249))
+            || npcSuppressUnchanged(first, next, 1, now, now + milliseconds(900))) return false;
         next.complete = false;
-        if (!npcBatchDue(first, next, now, now + milliseconds(100))) return false;
+        if (!npcBatchDue(first, next, now, now + milliseconds(100))
+            || npcSuppressUnchanged(first, next, 1, now, now + milliseconds(100))) return false;
         next = first; next.actors[0].position[0] += 1.f;
         if (!npcBatchDue(first, next, now, now + milliseconds(100))) return false;
         NpcCellClaims claims; claims.add(first);

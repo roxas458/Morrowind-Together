@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/NpcSnapshot.hpp>
+#include <components/openmw-mp/NpcStability.hpp>
 #include <map>
 #include <optional>
 
@@ -48,12 +49,17 @@ namespace mwmp
     // Identical resolver for the native adapter and engine-independent regression probe.
     template<class Handle, class Visitor>
     NpcBindingSummary bindNpcBatch(const PlayerCell& loadedCell, const NpcBatch& batch,
-        const NpcBindingIndex<Handle>& index, Visitor&& visitor)
+        const NpcBindingIndex<Handle>& index, Visitor&& visitor, const NpcCellClaims* claims = nullptr)
     {
         NpcBindingSummary summary;
         if (loadedCell.kind == CellKind::Unavailable || loadedCell != batch.cell) return summary;
         for (const auto& actor : batch.actors)
         {
+            if (claims)
+            {
+                if (claims->ambiguous(actor)) { ++summary.ambiguous; continue; }
+                if (actor.contentFile < 0) continue;
+            }
             const auto [result, handle] = index.find(actor);
             switch (result)
             {

@@ -163,6 +163,7 @@ namespace  mwmp
         struct ObjectEntry { ObjectBatch value; std::chrono::steady_clock::time_point received; };
         std::map<std::pair<RakNet::RakNetGUID, PlayerCell>, ObjectEntry> previewObjects;
         std::map<RakNet::RakNetGUID, std::uint32_t> previewObjectSequences;
+        std::map<RakNet::RakNetGUID, std::chrono::steady_clock::time_point> objectConflictAt;
         std::map<RakNet::RakNetGUID, std::pair<std::uint32_t, std::chrono::steady_clock::time_point>> doorRequests;
         struct ChatEntry { std::uint32_t sequence = 0; std::chrono::steady_clock::time_point received; };
         std::map<RakNet::RakNetGUID, ChatEntry> previewChat;

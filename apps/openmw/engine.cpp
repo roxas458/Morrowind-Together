@@ -1596,12 +1596,8 @@ void OMW::Engine::go()
                         };
                         if (batch.cell == cell && cell.kind == mwmp::CellKind::Interior)
                             mtNpcLifecycle.update(*mWorld, player, owner.first, batch, apply);
-                        auto staticBatch = batch;
-                        std::erase_if(staticBatch.actors, [&](const auto& actor) {
-                            if (claims.ambiguous(actor)) { ++summary.ambiguous; return true; }
-                            return actor.contentFile == -1;
-                        });
-                        const auto bound = mwmp::bindNativeNpcs(player, store->second, staticBatch, apply);
+                        // Filter in the resolver, without copying strings, statistics and combat data.
+                        const auto bound = mwmp::bindNativeNpcs(player, store->second, batch, apply, &claims);
                         summary.matched += bound.matched; summary.missing += bound.missing;
                         summary.mismatched += bound.mismatched; summary.ambiguous += bound.ambiguous;
                     }

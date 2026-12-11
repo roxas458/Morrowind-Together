@@ -890,11 +890,11 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
             npcCellInScope(value.cell, participant->second.value.cell), dead))
             actor.targetPlayer = 0;
     const bool acquired = old == previewNpcs.end();
-    previewNpcs.insert_or_assign(key, NpcEntry{value, now});
-    previewNpcSequences.insert_or_assign(packet->guid, value.sequence);
-    if (acquired) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_ACQUIRED");
     RakNet::BitStream out;
     if (!writeNpcBatch(out, packet->guid, value)) return;
+    previewNpcSequences.insert_or_assign(packet->guid, value.sequence);
+    previewNpcs.insert_or_assign(key, NpcEntry{std::move(value), now});
+    if (acquired) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_ACQUIRED");
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
 }
@@ -1010,7 +1010,12 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     for (const auto& [key, entry] : previewObjects)
         if (key.first != packet->guid && key.second == value.cell)
         {
-            LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_CONFLICT");
+            const auto previous = objectConflictAt.find(packet->guid);
+            if (previous == objectConflictAt.end() || now - previous->second >= std::chrono::seconds(2))
+            {
+                objectConflictAt.insert_or_assign(packet->guid, now);
+                LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_CONFLICT");
+            }
             return;
         }
     const auto watermark = previewObjectSequences.find(packet->guid);
@@ -1039,13 +1044,16 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     }
     RakNet::BitStream out;
     if (!writeObjectBatch(out, packet->guid, value)) return;
-    previewObjects.insert_or_assign(key, ObjectEntry{value, now});
+    const bool changed = acquiring || old->second.value.complete != value.complete
+        || old->second.value.objects != value.objects;
     previewObjectSequences.insert_or_assign(packet->guid, value.sequence);
-    if (const auto* progress = cellProgress.observe(value)) broadcastCellProgress(*progress);
+    if (changed)
+        if (const auto* progress = cellProgress.observe(value)) broadcastCellProgress(*progress);
+    previewObjects.insert_or_assign(key, ObjectEntry{std::move(value), now});
     for (const auto& [guid, entry] : previewPlayers)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     if (acquiring) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_ACQUIRED");
-    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_SNAPSHOT_ACCEPTED");
+    if (changed) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_SNAPSHOT_ACCEPTED");
 }
 
 void Networking::processDoorRequest(RakNet::Packet* packet)
@@ -1106,6 +1114,7 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     npcCombatRequests.erase(guid);
     std::erase_if(npcCombatHandoffs, [&](const auto& entry) { return entry.second.owner == guid; });
     npcConflictAt.erase(guid);
+    objectConflictAt.erase(guid);
     std::erase_if(previewObjects, [&](const auto& entry) {
         if (entry.first.first != guid) return false;
         releaseObjectAuthority(guid, entry.first.second, entry.second.value.sequence);
