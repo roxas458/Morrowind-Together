@@ -102,6 +102,7 @@ try {
                     if ($logA -notmatch 'MT_OBJECT_TRANSFORM_OK' -or $logB -notmatch 'MT_OBJECT_TRANSFORM_OK' -or $logA -notmatch 'MT_OBJECT_TRANSFORM_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_OBJECT_TRANSFORM_ROUNDTRIP_OK B') { throw 'Missing object transform validation marker' }
                     if ($logA -notmatch 'MT_OBJECT_LIFECYCLE_OK' -or $logB -notmatch 'MT_OBJECT_LIFECYCLE_OK' -or $logA -notmatch 'MT_OBJECT_LIFECYCLE_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_OBJECT_LIFECYCLE_ROUNDTRIP_OK B') { throw 'Missing object lifecycle marker' }
                     if ($logA -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_OK' -or $logA -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK A' -or $logB -notmatch 'MT_OBJECT_AUTHORITY_HANDOFF_OK B') { throw 'Missing object authority marker' }
+                    if ($logB -notmatch 'MT_OBJECT_STALE_CLAIM_REJECTED B') { throw 'Missing stale object acquisition rejection marker' }
                     if ($logA -notmatch 'MT_OBJECT_STABILITY_OK' -or $logB -notmatch 'MT_OBJECT_STABILITY_OK' -or $logA -notmatch 'MT_OBJECT_TRAFFIC_SUPPRESSION_OK A') { throw 'Missing object stability marker' }
                     if ($logA -notmatch 'MT_JOURNAL_CODEC_OK' -or $logB -notmatch 'MT_JOURNAL_CODEC_OK' -or $logA -notmatch 'MT_JOURNAL_ROUNDTRIP_OK A' -or $logB -notmatch 'MT_JOURNAL_ROUNDTRIP_OK B') { throw 'Missing journal synchronization markers' }
                     if ($logA -notmatch 'MT_WORLD_RECOVERY_PLAN_OK' -or $logB -notmatch 'MT_WORLD_RECOVERY_PLAN_OK') { throw 'Missing world recovery planning markers' }
@@ -166,6 +167,7 @@ try {
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne $expectedParticipants)) { throw 'Unexpected accepted chat count' }
     if ($PlayerSync -and [regex]::Matches($output, 'MT_OBJECT_SNAPSHOT_ACCEPTED').Count -lt 2) { throw 'Missing accepted object snapshots' }
     if ($PlayerSync -and ($output -notmatch 'MT_OBJECT_AUTHORITY_CONFLICT' -or $output -notmatch 'MT_OBJECT_AUTHORITY_RELEASED' -or [regex]::Matches($output, 'MT_OBJECT_AUTHORITY_ACQUIRED').Count -lt 2)) { throw 'Missing object authority server evidence' }
+    if ($PlayerSync -and $output -notmatch 'MT_WORLD_AUTHORITY_DENIED live-cell-items') { throw 'Missing server-side stale object acquisition rejection' }
     if ($PlayerSync -and ($output -notmatch 'MT_NPC_AUTHORITY_CONFLICT' -or $output -notmatch 'MT_NPC_AUTHORITY_EXPIRED' -or [regex]::Matches($output, 'MT_NPC_AUTHORITY_ACQUIRED').Count -lt 3)) { throw 'NPC authority lifecycle mismatch' }
     Write-Host 'Local server runtime validation passed'
 } finally {

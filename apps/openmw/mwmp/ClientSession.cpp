@@ -3236,6 +3236,7 @@ namespace
         mwmp::ObjectState spawned{-1, 102, "mt-spawn-fixture", mwmp::ObjectKind::Activator};
         bool objectDespawnSent = false, objectSpawnSeen = false, objectDespawnSeen = false;
         bool objectConflictSent = false, objectHandoffSeen = false, objectSuppressionSeen = false;
+        bool objectStaleClaimSent = false, objectStaleRejected = false;
         auto objectHandoffAt = deadline;
         auto nextObjectClaim = std::chrono::steady_clock::now();
         mwmp::ObjectState activator{0, 101, "mt-activator-fixture", mwmp::ObjectKind::Activator};
@@ -3249,6 +3250,11 @@ namespace
         object.door = {true, false, true, 50, mwmp::DoorMotion::Idle, 0.f};
         auto objectChanged = object; objectChanged.rotation[2] = 1.f;
         objectChanged.door = {true, false, false, -50, mwmp::DoorMotion::Opening, 1.f};
+        // A new publisher starts its own activation counter. Static item and
+        // container state must match the last accepted historical observation.
+        auto handoffActivated = activated;
+        handoffActivated.activationRevision = 0;
+        const std::vector<mwmp::ObjectState> handoffObjects{objectChanged, chestChanged, groundTaken, handoffActivated};
         bool conflictSent = false, handoffSeen = false, reclaimSeen = false;
         bool neighborSent = false, multiCellSeen = false, suppressionSeen = false;
         const auto npcExterior = mwmp::PlayerCell::exterior("sys::default", -2, 5);
@@ -3399,7 +3405,28 @@ namespace
                         if (!objectConflictSent && session.hasRemoteObjectAuthority(cell))
                             objectConflictSent = session.publishObjects(cell, {}, false);
                         else if (objectConflictSent && !session.hasRemoteObjectAuthority(cell) && session.objectAuthorityReleases())
-                            session.publishObjects(cell, {}, false);
+                        {
+                            if (!objectStaleClaimSent)
+                            {
+                                // Deliberately submit an incomplete stale observation AFTER
+                                // the old lease is released. The archive fence must deny it.
+                                objectStaleClaimSent = session.publishObjects(cell, {}, false);
+                            }
+                            else
+                            {
+                                if (!objectStaleRejected)
+                                {
+                                    if (session.hasLocalObjectAuthority(cell))
+                                    {
+                                        std::cerr << "MT_OBJECT_STALE_CLAIM_UNEXPECTEDLY_ACCEPTED" << std::endl;
+                                        return 23;
+                                    }
+                                    objectStaleRejected = true;
+                                }
+                                // Simulate a reconciled native observation, not a blank room.
+                                session.publishObjects(cell, handoffObjects, true);
+                            }
+                        }
                         nextObjectClaim = now + std::chrono::milliseconds(500);
                     }
                     if (first && objectDespawnSent && !objectSuppressionSeen && session.hasLocalObjectAuthority(cell))
@@ -3510,9 +3537,10 @@ namespace
                         && batch.objects == std::vector<mwmp::ObjectState>{objectChanged, chestChanged, groundTaken, activated};
                 }
             for (const auto& [key, batch] : session.objectSnapshots())
-                if (batch.cell == mwmp::PlayerCell::interior("MT-probe-cell") && !batch.complete && batch.objects.empty()
+                if (batch.cell == mwmp::PlayerCell::interior("MT-probe-cell") && batch.complete
+                    && batch.objects == handoffObjects
                     && session.isLocalPlayer(key.first) != first && session.isObjectSnapshotFresh(key)
-                    && (first || session.hasLocalObjectAuthority(batch.cell)))
+                    && (first || (objectStaleRejected && session.hasLocalObjectAuthority(batch.cell))))
                 {
                     if (!objectHandoffSeen) objectHandoffAt = now;
                     objectHandoffSeen = true;
@@ -3651,13 +3679,14 @@ namespace
             journalAck |= session.acknowledgedJournal().values == journalFixture(first, 2);
             const auto& accepted = session.acknowledgedInventory();
             if (accepted.revision >= 3 && accepted.items.empty()) inventoryAck = true;
-            if (gameplayStarted && !first && seen && objectConflictSent && objectHandoffSeen && session.objectAuthorityReleases()
+            if (gameplayStarted && !first && seen && objectConflictSent && objectStaleRejected && objectHandoffSeen && session.objectAuthorityReleases()
                 && now - objectHandoffAt > std::chrono::milliseconds(500) && objectSpawnSeen && objectDespawnSeen && objectTransformSeen && activationSeen && objectSeen && objectChangedSeen && multiCellSeen && npcSeen && npcRunSeen && conflictSent && handoffSeen
                 && session.npcExpiredCount() > 0
                 && now - handoffAt > std::chrono::milliseconds(500) && sawRoster && sawPeerJoin && ownChat && peerChat
                 && dialogueOpened && dialogueTopicSeen && dialogueTopicChanged && dialogueChoiceOffered && dialogueChoiceSelected && dialogueChoiceAck && dialogueClosed && dialogueAck && journalFinal && journalAck && authoritySeen && worldSeen && regionWeatherSeen && globalSyncSeen && cellProgressSeen && sawInteriorReturn && inventoryRemoved && inventoryAck && statisticsFinal && statisticsAck
                 && now - inventoryStarted > std::chrono::milliseconds(4800))
             {
+                std::cout << "MT_OBJECT_STALE_CLAIM_REJECTED B" << std::endl;
                 std::cout << "MT_OBJECT_AUTHORITY_HANDOFF_OK B" << std::endl;
                 std::cout << "MT_OBJECT_LIFECYCLE_ROUNDTRIP_OK B" << std::endl;
                 std::cout << "MT_OBJECT_TRANSFORM_ROUNDTRIP_OK B" << std::endl;
@@ -3779,6 +3808,8 @@ namespace
         else
         {
             require("objectConflictSent", objectConflictSent);
+            require("objectStaleClaimSent", objectStaleClaimSent);
+            require("objectStaleRejected", objectStaleRejected);
             require("conflictSent", conflictSent);
             require("session.npcExpiredCount() > 0", session.npcExpiredCount() > 0);
             require("std::chrono::steady_clock::now() - objectHandoffAt > std::chrono::milliseconds(500)", std::chrono::steady_clock::now() - objectHandoffAt > std::chrono::milliseconds(500));
