@@ -14,3 +14,9 @@ Standalone target-policy C++20 test compiled with GCC (-Wall -Wextra -Werror) an
 
 ## Remaining blockers
 This is observation and authority cleanup, not a full AI targeting overhaul. RC2.3 native player proxies are still validation-only and the ordinary combat path is RC2.2/RC2.4 cell handoff. Simultaneous NPC targeting of different players, actual target switching, player damage/death reconciliation and full magic combat remain unsupported. A dedicated native test fixture and successful Windows build are still required. No automatic compilation or public release.
+
+## Follow-up: player status presentation and fixture target selection
+- Refresh acknowledged player statistics at most once per five seconds when unchanged, and accept only an exact latest statistics echo. The local observed-target count now consults the local sent death state.
+- Render remote death with a one-shot native death animation (when available), suppress locomotion/combat animation while dead, and restore normal motion after revival. This is presentation only, not damage authority or resurrection mechanics.
+- Add deterministic nearest-target selection with a 20% distance hysteresis to the validation-only native fixture probe. It ignores dead, unknown, stale and unbound remote players; selection is diagnostic only and never changes gameplay AI. The origin is the local fixture player, not an NPC.
+- No new packet layout; protocol 51 unchanged. A compile-time selector regression is included. Full engine, death animation, packet and multiplayer tests are still required.

@@ -1,5 +1,8 @@
 #pragma once
 #include <components/openmw-mp/RemoteActorDirectory.hpp>
+#include <components/openmw-mp/FixtureTargetSelection.hpp>
+#include <components/openmw-mp/PlayerStatistics.hpp>
+#include <vector>
 #include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/esm3/loadnpc.hpp>
@@ -31,6 +34,7 @@ namespace mwmp
         std::map<RemotePlayerId, Entry> mEntries;
         RemoteActorDirectory<ESM::RefNum> mDirectory;
         std::uint64_t mGeneration = 0;
+        RemotePlayerId mSelectedTarget = 0;
         std::string mBase;
         static MWWorld::Ptr resolveRef(ESM::RefNum ref, RemotePlayerId id)
         {
@@ -59,6 +63,7 @@ namespace mwmp
             for (const auto& [id, entry] : mEntries) remove(world, id, entry);
             mEntries.clear();
             mDirectory.clear();
+            mSelectedTarget = 0;
         }
         MWWorld::Ptr resolve(RemotePlayerId id) const
         {
@@ -67,7 +72,8 @@ namespace mwmp
         }
         template<class Fresh>
         void update(MWBase::World& world, const MWWorld::Ptr& player, std::uint64_t generation,
-            const std::map<RemotePlayerId, PlayerSnapshot>& snapshots, float elapsed, Fresh&& fresh)
+            const std::map<RemotePlayerId, PlayerSnapshot>& snapshots, float elapsed, Fresh&& fresh,
+            const std::map<RemotePlayerId, PlayerStatistics>& statistics)
         {
             if (!enabled()) return;
             if (generation != mGeneration)
@@ -167,6 +173,31 @@ namespace mwmp
                     world.moveObject(ptr, ptr.getCell(), osg::Vec3f(pose.position[0], pose.position[1], pose.position[2]), true);
                 if (local.rotation != pose.rotation)
                     world.rotateObject(ptr, osg::Vec3f(pose.rotation[0], pose.rotation[1], pose.rotation[2]));
+            }
+            // Observe a stable candidate among bound fixture proxies only.
+            // This does not start combat or change the native AI package stack.
+            std::vector<FixtureTargetCandidate> candidates;
+            const auto& origin = player.getRefData().getPosition();
+            for (const auto& [id, entry] : mEntries)
+            {
+                (void)entry;
+                const auto state = snapshots.find(id);
+                const auto stats = statistics.find(id);
+                if (state == snapshots.end() || stats == statistics.end() || !fresh(id)
+                    || state->second.cell != cell || stats->second.values.dead || resolve(id).isEmpty()) continue;
+                float squared = 0.f;
+                for (unsigned i = 0; i < 3; ++i)
+                {
+                    const float delta = state->second.position[i] - origin.pos[i];
+                    squared += delta * delta;
+                }
+                candidates.push_back({id, squared, true});
+            }
+            const auto selected = selectFixtureTarget(candidates, mSelectedTarget);
+            if (selected != mSelectedTarget)
+            {
+                mSelectedTarget = selected;
+                Log(Debug::Info) << "MT_NATIVE_FIXTURE_TARGET_CHANGED " << selected;
             }
         }
         std::size_t count() const { return mEntries.size(); }

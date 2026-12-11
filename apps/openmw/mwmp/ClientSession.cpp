@@ -665,7 +665,8 @@ unsigned mwmp::ClientSession::observedNpcTargets() const
             if (!local && (remote == mImpl->remote.end() || !isRemotePlayerFresh(npc.targetPlayer))) continue;
             const auto& cell = local ? mImpl->publishedCell : remote->second.cell;
             const auto stats = mImpl->statistics.find(npc.targetPlayer);
-            const bool dead = stats != mImpl->statistics.end() && stats->second.values.dead;
+            const bool dead = local ? mImpl->sentStatistics.values.dead
+                : stats != mImpl->statistics.end() && stats->second.values.dead;
             if (observedNpcTargetAllowed(owner.first, npc.targetPlayer, true,
                 npcCellInScope(batch.cell, cell), dead)) ++count;
         }
@@ -749,7 +750,9 @@ bool mwmp::ClientSession::publishStatistics(const StatisticsValues& values)
     if (!mImpl->connected || !mImpl->peer || !mImpl->sequence) return false;
     const auto now = std::chrono::steady_clock::now();
     if (mImpl->sentStatistics.revision && values == mImpl->sentStatistics.values
-        && mImpl->acceptedStatistics.revision == mImpl->sentStatistics.revision) return true;
+        && mImpl->acceptedStatistics.revision == mImpl->sentStatistics.revision
+        && now - mImpl->lastStatisticsSend < std::chrono::seconds(5)) return true;
+    // Periodic full refresh recovers state that reached a peer before its first player snapshot.
     if (now - mImpl->lastStatisticsSend < std::chrono::milliseconds(250)) return true;
     if (mImpl->sentStatistics.revision == std::numeric_limits<std::uint32_t>::max()) return false;
     PlayerStatistics state{mImpl->sentStatistics.revision + 1, values};
@@ -1188,7 +1191,8 @@ bool mwmp::ClientSession::poll()
             if (!readStatistics(input, value)) continue;
             if (guid == mImpl->peer->GetMyGUID())
             {
-                if (value.revision > mImpl->acceptedStatistics.revision && value.revision <= mImpl->sentStatistics.revision)
+                if (value.revision > mImpl->acceptedStatistics.revision && value.revision == mImpl->sentStatistics.revision
+                    && value.values == mImpl->sentStatistics.values)
                     mImpl->acceptedStatistics = std::move(value);
             }
             else if (mImpl->remote.contains(guid.g))

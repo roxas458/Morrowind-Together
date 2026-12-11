@@ -82,6 +82,8 @@ namespace mwmp
         float mMotionSpeed = 1.f;
         PlayerAppearance mIdentity;
         NpcCombat mCombatVisual;
+        bool mDead = false;
+        std::string mDeathGroup;
 
         static std::array<std::string, 19> equippedIds(const MWWorld::InventoryStore& inv)
         {
@@ -208,8 +210,44 @@ namespace mwmp
         }
 
         // Returns whether a real animation clock advanced, not merely a requested group.
-        bool updateMotion(const PlayerMotion& motion, float dt)
+        bool updateMotion(const PlayerMotion& motion, float dt, bool dead = false)
         {
+            if (dead)
+            {
+                if (!mDead)
+                {
+                    if (!mMotionGroup.empty()) mAnimation->disable(mMotionGroup);
+                    if (!mCombatVisual.group.empty()) mAnimation->disable(mCombatVisual.group);
+                    mMotionGroup.clear();
+                    mCombatVisual = {};
+                    mRequestedMotion = MotionGroup::Count;
+                    mAnimation->setHeadYaw(0.f);
+                    mAnimation->setHeadPitch(0.f);
+                    mAnimation->setUpperBodyYawRadians(0.f);
+                    mAnimation->setLegsYawRadians(0.f);
+                    mAnimation->setBodyPitchRadians(0.f);
+                    for (const auto* group : {"death1", "death2", "death3", "death4", "death5"})
+                        if (mAnimation->hasAnimation(group))
+                        {
+                            mAnimation->play(group, 3, MWRender::BlendMask_All, false, 1.f, "start", "stop", 0.f, 0);
+                            mDeathGroup = group;
+                            break;
+                        }
+                    mDead = true;
+                }
+                // Do not restart the one-shot death animation every network update.
+                float before = 0.f, after = 0.f;
+                const bool active = !mDeathGroup.empty() && mAnimation->getInfo(mDeathGroup, &before);
+                mAnimation->runAnimation(std::min(interpolationFrameTime(dt), 0.2f));
+                return active && mAnimation->getInfo(mDeathGroup, &after) && std::abs(after - before) > 0.00001f;
+            }
+            if (mDead)
+            {
+                if (!mDeathGroup.empty()) mAnimation->disable(mDeathGroup);
+                mDeathGroup.clear();
+                mDead = false;
+                mRequestedMotion = MotionGroup::Count;
+            }
             const auto index = static_cast<unsigned>(motion.group);
             if (index >= motionNames.size()) return false;
             if (mRequestedMotion == MotionGroup::Count) mMotionSpeed = motion.speed;

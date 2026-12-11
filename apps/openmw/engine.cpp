@@ -1726,7 +1726,8 @@ void OMW::Engine::go()
                     if (haveLocal && mMtSession->isConnected() && mMtSession->worldReplayReady())
                         mtNativeActorProbe.update(*mWorld, mWorld->getPlayerPtr(),
                             mMtSession->sessionGeneration(), mMtSession->remoteSnapshots(), elapsed,
-                            [this](mwmp::RemotePlayerId id) { return mMtSession->isRemotePlayerFresh(id); });
+                            [this](mwmp::RemotePlayerId id) { return mMtSession->isRemotePlayerFresh(id); },
+                            mMtSession->remoteStatistics());
                     else mtNativeActorProbe.clear(*mWorld);
                 }
                 catch (const std::exception& e)
@@ -1737,7 +1738,12 @@ void OMW::Engine::go()
                 }
             }
             const auto changes = mMtRemoteView->update(visibility, mMtSession->remoteSnapshots(), elapsed,
-                [this](mwmp::RemotePlayerId id) { return mMtSession->isRemotePlayerFresh(id); });
+                [this](mwmp::RemotePlayerId id) { return mMtSession->isRemotePlayerFresh(id); },
+                [this](mwmp::RemotePlayerId id) {
+                    const auto& stats = mMtSession->remoteStatistics();
+                    const auto it = stats.find(id);
+                    return it != stats.end() && it->second.values.dead;
+                });
             if (mMtRemoteValidation && !mMtSession->remoteSnapshots().empty())
             {
                 const auto& remote = mMtSession->remoteSnapshots().begin()->second.cell;

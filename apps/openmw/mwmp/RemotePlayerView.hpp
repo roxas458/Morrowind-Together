@@ -41,7 +41,8 @@ namespace mwmp
         RemotePlayerView& operator=(const RemotePlayerView&) = delete;
 
         Changes update(const CellVisibility& visibility, const std::map<RemotePlayerId, PlayerSnapshot>& states, float dt,
-            const std::function<bool(RemotePlayerId)>& fresh = {})
+            const std::function<bool(RemotePlayerId)>& fresh = {},
+            const std::function<bool(RemotePlayerId)>& dead = {})
         {
             Changes changes;
             for (auto it = mPlayers.begin(); it != mPlayers.end();)
@@ -103,7 +104,7 @@ namespace mwmp
                 {
                     try
                     {
-                        if (entry.native->updateMotion(state.motion, dt)) ++changes.animated;
+                        if (entry.native->updateMotion(state.motion, dt, dead && dead(id))) ++changes.animated;
                         entry.nextMotionAttempt = {};
                     }
                     catch (const std::exception& e)
