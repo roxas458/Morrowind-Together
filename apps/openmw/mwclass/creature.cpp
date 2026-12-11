@@ -356,7 +356,7 @@ namespace MWClass
         if (!attacker.isEmpty() && attacker.getRefData().getMtRemotePlayer()) return;
         // A remote NPC is a replica, not an independent health authority.
         // Preserve a single native hit only for a matching, eligible claim.
-        auto* mtMechanics = MWBase::Environment::get().getMechanicsManager();
+        const auto mtMechanics = MWBase::Environment::get().getMechanicsManager();
         if (mtMechanics->isMtNpcRemote(ptr))
         {
             if (!attacker.isEmpty() && attacker == MWMechanics::getPlayer()

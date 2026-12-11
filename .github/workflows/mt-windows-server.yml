@@ -1,4 +1,4 @@
-name: Morrowind Together - 1.0.0-rc3 Final Multiplayer Validation (build 2)
+name: Morrowind Together - 1.0.0-rc3 Final Multiplayer Validation (build 3)
 on:
   workflow_dispatch:
   # Build only the RC3 candidate when this workflow itself is updated.
