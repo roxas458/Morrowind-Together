@@ -874,7 +874,7 @@ namespace MWRender
 
         try
         {
-            if (mTextKeyListener != nullptr)
+            if (!mRemoteRenderOnly && mTextKeyListener != nullptr)
                 mTextKeyListener->handleTextKey(groupname, key, map);
         }
         catch (std::exception& e)

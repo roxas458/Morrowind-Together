@@ -10,7 +10,7 @@ $build = (Resolve-Path $BuildDir).Path
 $deps = (Resolve-Path $DependencyDir).Path
 if (Test-Path $OutputDir) { throw 'Output directory must not exist' }
 $out = (New-Item -ItemType Directory $OutputDir).FullName
-$name = 'Morrowind-Together-1.0.0-rc2.7-Windows-x64'
+$name = 'Morrowind-Together-1.0.0-rc2.8-Windows-x64'
 $stage = Join-Path $out $name
 New-Item -ItemType Directory $stage | Out-Null
 & cmake --install $build --config Release --prefix $stage
@@ -83,8 +83,8 @@ foreach ($utility in @('prepare_local.py','verify_profile.py','mt_master.py','st
 $docs = New-Item -ItemType Directory (Join-Path $stage 'docs')
 Move-Item (Join-Path $stage 'README.txt') (Join-Path $docs.FullName 'OpenMW-README.txt')
 Move-Item (Join-Path $stage 'CHANGELOG.txt') (Join-Path $docs.FullName 'OpenMW-CHANGELOG.txt')
-Copy-Item docs/morrowind-together/RELEASE-PREPARATION-1.0.0-rc2.7.md (Join-Path $stage 'MT-README.md')
-Copy-Item docs/morrowind-together/RELEASE-NOTES-1.0.0-rc2.7.md (Join-Path $docs.FullName 'MT-RELEASE-NOTES.md')
+Copy-Item docs/morrowind-together/RELEASE-PREPARATION-1.0.0-rc2.8.md (Join-Path $stage 'MT-README.md')
+Copy-Item docs/morrowind-together/RELEASE-NOTES-1.0.0-rc2.8.md (Join-Path $docs.FullName 'MT-RELEASE-NOTES.md')
 # Remove remaining empty build directory skeletons, but never touch resource,
 # plugin or notice trees (some upstream empty directories may be intentional).
 Get-ChildItem -LiteralPath $stage -Directory -Force -Recurse |
@@ -97,7 +97,7 @@ Get-ChildItem -LiteralPath $stage -Directory -Force -Recurse |
     }
 $commit = (& git rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Missing source commit' }
-@{version='1.0.0-rc2.7';protocol=52;platform='Windows-x64';sourceCommit=$commit;channel='release-candidate'} |
+@{version='1.0.0-rc2.8';protocol=52;platform='Windows-x64';sourceCommit=$commit;channel='release-candidate'} |
     ConvertTo-Json | Set-Content (Join-Path $stage 'MT-BUILD.json') -Encoding ascii
 foreach ($required in @('tes3mp.exe','tes3mp-server.exe','openmw-launcher.exe','openmw-wizard.exe','openmw-iniimporter.exe','platforms/qwindows.dll','Qt6Core.dll','Qt6Widgets.dll','Qt6Network.dll','openmw.cfg','defaults.bin','gamecontrollerdb.txt','resources/version','LICENSE.txt','AUTHORS.txt','tools/prepare_local.py','tools/verify_profile.py','tools/mt_master.py','tools/start-client.cmd','MT-README.md','docs/MT-RELEASE-NOTES.md')) {
     if (-not (Test-Path (Join-Path $stage $required) -PathType Leaf)) { throw "Missing package file: $required" }
@@ -144,7 +144,7 @@ Push-Location $testDir
 try {
     $env:PATH = "$testDir;$env:SystemRoot/System32;$env:SystemRoot"
     $version = & .\tes3mp-server.exe --version
-    if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch 'Morrowind Together 1\.0\.0-rc2\.7.*Protocol 52') { throw "Packaged server version failed: $version" }
+    if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch 'Morrowind Together 1\.0\.0-rc2\.8.*Protocol 52') { throw "Packaged server version failed: $version" }
     & .\tes3mp-server.exe --check-config tes3mp-server-default.cfg
     if ($LASTEXITCODE -ne 0) { throw 'Packaged server config failed' }
     $client = Start-Process -FilePath (Join-Path $testDir 'tes3mp.exe') -ArgumentList '--version' -PassThru

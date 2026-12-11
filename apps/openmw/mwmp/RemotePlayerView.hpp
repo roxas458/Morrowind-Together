@@ -72,15 +72,27 @@ namespace mwmp
                     mRoot->addChild(node);
                     auto [inserted, ok] = mPlayers.emplace(id, Entry{node, state.sequence, state.cell, {}, {}, {}});
                     inserted->second.interpolation.reset(state);
+                    inserted->second.visualMotion = state.motion;
                     if (applyAppearance(inserted->second, state.appearance)) ++changes.nativeAppearance;
                     ++changes.spawned;
-                    continue;
                 }
+                // Use the entry inserted above as well, so its initial pose is animated
+                // immediately instead of showing the unanimated skeleton for one frame.
+                it = mPlayers.find(id);
                 auto& entry = it->second;
+                const auto before = entry.node->getPosition();
+                const bool newSnapshot = state.sequence != entry.sequence;
+                const auto& pose = entry.interpolation.update(state, dt);
+                entry.node->setPosition(osg::Vec3d(pose.position[0], pose.position[1], pose.position[2]));
+                entry.node->setAttitude(osg::Quat(pose.rotation[2], osg::Vec3d(0, 0, -1)));
+                const bool isDead = dead && dead(id);
+                entry.visualMotion = (entry.interpolation.snapped() || isDead)
+                    ? state.motion : alignedPlayerMotion(entry.visualMotion, state.motion,
+                        entry.interpolation.remainingHorizontalSquared());
                 const auto now = std::chrono::steady_clock::now();
-                if (entry.appearance != state.appearance && now >= entry.nextAppearanceAttempt)
+                if ((entry.rebuildAppearance || entry.appearance != state.appearance) && now >= entry.nextAppearanceAttempt)
                 {
-                    if (entry.native && entry.native->matchesIdentity(state.appearance))
+                    if (!entry.rebuildAppearance && entry.native && entry.native->matchesIdentity(state.appearance))
                     {
                         try
                         {
@@ -94,6 +106,7 @@ namespace mwmp
                         catch (const std::exception& e)
                         {
                             // Do not mark an unsuccessful equipment change as applied.
+                            entry.rebuildAppearance = true;
                             entry.nextAppearanceAttempt = now + std::chrono::seconds(2);
                             Log(Debug::Warning) << "MT remote equipment update failed: " << e.what();
                         }
@@ -104,7 +117,8 @@ namespace mwmp
                 {
                     try
                     {
-                        if (entry.native->updateMotion(state.motion, dt, dead && dead(id))) ++changes.animated;
+                        if (entry.native->updateMotion(entry.visualMotion, dt, isDead, newSnapshot,
+                            entry.interpolation.snapped())) ++changes.animated;
                         entry.nextMotionAttempt = {};
                     }
                     catch (const std::exception& e)
@@ -114,10 +128,6 @@ namespace mwmp
                         Log(Debug::Warning) << "MT remote animation update failed: " << e.what();
                     }
                 }
-                const auto before = entry.node->getPosition();
-                const auto& pose = entry.interpolation.update(state, dt);
-                entry.node->setPosition(osg::Vec3d(pose.position[0], pose.position[1], pose.position[2]));
-                entry.node->setAttitude(osg::Quat(pose.rotation[2], osg::Vec3d(0, 0, -1)));
                 if ((entry.node->getPosition() - before).length2() > 0.0001)
                     ++changes.moved;
                 entry.sequence = state.sequence;
@@ -139,6 +149,8 @@ namespace mwmp
             std::unique_ptr<RemotePlayerAppearance> native;
             PlayerPoseInterpolator interpolation;
             std::chrono::steady_clock::time_point nextAppearanceAttempt{}, nextMotionAttempt{};
+            PlayerMotion visualMotion{};
+            bool rebuildAppearance = false;
         };
         osg::ref_ptr<osg::Group> mScene;
         osg::ref_ptr<osg::Group> mRoot;
@@ -147,7 +159,7 @@ namespace mwmp
 
         bool applyAppearance(Entry& entry, const PlayerAppearance& appearance)
         {
-            if (entry.appearance == appearance) return false;
+            if (entry.appearance == appearance && !entry.rebuildAppearance) return false;
             auto candidate = makeAvatar();
             // Construct a replacement node first; the old avatar stays intact on failure.
             if (!appearance.race.empty())
@@ -165,6 +177,7 @@ namespace mwmp
                     entry.appearance = appearance;
                     entry.nextAppearanceAttempt = {};
                     entry.nextMotionAttempt = {};
+                    entry.rebuildAppearance = false;
                     return true;
                 }
                 catch (const std::exception& e)
@@ -183,6 +196,7 @@ namespace mwmp
                 entry.node = candidate;
                 entry.appearance = appearance;
                 entry.nextAppearanceAttempt = {};
+                entry.rebuildAppearance = false;
             }
             return false;
         }

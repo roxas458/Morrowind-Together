@@ -83,7 +83,7 @@ namespace mwmp
         PlayerAppearance mIdentity;
         NpcCombat mCombatVisual;
         bool mDead = false;
-        std::string mDeathGroup;
+        std::string mDeathGroup, mLandingGroup;
 
         static std::array<std::string, 19> equippedIds(const MWWorld::InventoryStore& inv)
         {
@@ -210,13 +210,16 @@ namespace mwmp
         }
 
         // Returns whether a real animation clock advanced, not merely a requested group.
-        bool updateMotion(const PlayerMotion& motion, float dt, bool dead = false)
+        bool updateMotion(const PlayerMotion& motion, float dt, bool dead = false,
+            bool freshSnapshot = true, bool snapped = false)
         {
             if (dead)
             {
                 if (!mDead)
                 {
                     if (!mMotionGroup.empty()) mAnimation->disable(mMotionGroup);
+                    if (!mLandingGroup.empty()) mAnimation->disable(mLandingGroup);
+                    mLandingGroup.clear();
                     if (!mCombatVisual.group.empty()) mAnimation->disable(mCombatVisual.group);
                     mMotionGroup.clear();
                     mCombatVisual = {};
@@ -251,9 +254,18 @@ namespace mwmp
             const auto index = static_cast<unsigned>(motion.group);
             if (index >= motionNames.size()) return false;
             if (mRequestedMotion == MotionGroup::Count) mMotionSpeed = motion.speed;
+            if (snapped || motion.group == MotionGroup::Jump || !motion.combat.group.empty())
+            {
+                if (!mLandingGroup.empty()) mAnimation->disable(mLandingGroup);
+                mLandingGroup.clear();
+            }
             if (motion.group != mRequestedMotion)
             {
+                const bool landing = !snapped && mRequestedMotion == MotionGroup::Jump
+                    && motion.group == MotionGroup::Idle && mMotionGroup == "jump"
+                    && motion.combat.group.empty();
                 mRequestedMotion = motion.group;
+                mMotionSpeed = motion.speed;
                 const auto desired = motionNames[index];
                 std::string next;
                 if (mAnimation->hasAnimation(desired)) next = desired;
@@ -274,11 +286,18 @@ namespace mwmp
                     mMotionGroup = std::move(next);
                     if (!mMotionGroup.empty())
                         mAnimation->play(mMotionGroup, 1, MWRender::BlendMask_All, false, mMotionSpeed,
-                                         "start", "stop", 0.f, std::numeric_limits<std::uint32_t>::max(), true);
+                                         "start", "stop", 0.f, std::numeric_limits<std::uint32_t>::max(),
+                                         motion.group != MotionGroup::Jump);
+                }
+                if (landing)
+                {
+                    mAnimation->disable("jump");
+                    mAnimation->play("jump", 3, MWRender::BlendMask_All, true, 1.f, "loop stop", "stop", 0.f, 0);
+                    if (mAnimation->isPlaying("jump")) mLandingGroup = "jump";
                 }
             }
             const float frameTime = interpolationFrameTime(dt);
-            const float alpha = 1.f - std::exp(-12.f * frameTime);
+            const float alpha = snapped ? 1.f : 1.f - std::exp(-12.f * frameTime);
             mMotionSpeed = std::lerp(mMotionSpeed, motion.speed, alpha);
             if (!mMotionGroup.empty())
                 mAnimation->adjustSpeedMult(mMotionGroup, mMotionSpeed);
@@ -290,7 +309,11 @@ namespace mwmp
             mAnimation->setBodyPitchRadians(smooth(mAnimation->getBodyPitchRadians(), motion.bodyPitch));
             // Reuse the bounded native combat segment format. This animation
             // instance is render-only, so text keys never execute gameplay.
-            if (newCombatSegment(mCombatVisual, motion.combat))
+            float localPhase = 0.f;
+            const bool phaseBehind = freshSnapshot && !motion.combat.group.empty()
+                && mAnimation->getInfo(motion.combat.group, &localPhase)
+                && motion.combat.phase - localPhase > 0.25f;
+            if (newCombatSegment(mCombatVisual, motion.combat) || phaseBehind)
             {
                 if (!mCombatVisual.group.empty()) mAnimation->disable(mCombatVisual.group);
                 if (!motion.combat.group.empty() && mAnimation->hasAnimation(motion.combat.group))
@@ -305,6 +328,8 @@ namespace mwmp
             const bool active = !mMotionGroup.empty() && mAnimation->getInfo(mMotionGroup, &before);
             // The returned root movement is deliberately ignored; network transforms own translation.
             mAnimation->runAnimation(std::min(frameTime, 0.2f));
+            if (!mLandingGroup.empty() && !mAnimation->isPlaying(mLandingGroup))
+                mLandingGroup.clear();
             return active && mAnimation->getInfo(mMotionGroup, &after) && std::abs(after - before) > 0.00001f;
         }
     };

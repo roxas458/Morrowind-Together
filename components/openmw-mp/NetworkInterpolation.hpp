@@ -68,6 +68,28 @@ namespace mwmp
         return result;
     }
 
+    // Presentation-only alignment of locomotion with buffered translation.
+    // Preserve the last compatible locomotion group while approaching a stop.
+    inline PlayerMotion alignedPlayerMotion(const PlayerMotion& previous, const PlayerMotion& next,
+        float remainingHorizontalSquared)
+    {
+        auto result = next;
+        const auto group = previous.group;
+        const bool compatible = (next.group == MotionGroup::Idle
+                && group >= MotionGroup::WalkForward && group <= MotionGroup::RunRight)
+            || (next.group == MotionGroup::SneakIdle
+                && group >= MotionGroup::SneakForward && group <= MotionGroup::SneakRight)
+            || (next.group == MotionGroup::SwimIdle
+                && group >= MotionGroup::SwimWalkForward && group <= MotionGroup::SwimRunRight);
+        if (compatible && remainingHorizontalSquared > 1.f)
+        {
+            result.group = group;
+            result.speed = previous.speed;
+        }
+        // All head/body angles and combat state are always from the new snapshot.
+        return result;
+    }
+
     // Render-only interpolation between the current visible pose and a new authoritative
     // target. No prediction, no extrapolation, no wire timestamps or clock synchronization.
     class PlayerPoseInterpolator
@@ -76,10 +98,20 @@ namespace mwmp
         PlayerCell mCell;
         std::uint32_t mSequence = 0;
         float mElapsed = 0.f, mDuration = 0.1f, mSincePacket = 0.f, mArrivalInterval = 0.1f;
+        bool mSnapped = false;
 
     public:
+        bool snapped() const { return mSnapped; }
+        float remainingHorizontalSquared() const
+        {
+            const float dx = mTarget.position[0] - mVisible.position[0];
+            const float dy = mTarget.position[1] - mVisible.position[1];
+            return dx * dx + dy * dy;
+        }
+
         void reset(const PlayerSnapshot& state)
         {
+            mSnapped = true;
             mFrom = mTarget = mVisible = {state.position, state.rotation};
             mCell = state.cell;
             mSequence = state.sequence;
@@ -89,6 +121,7 @@ namespace mwmp
 
         const NetworkPose& update(const PlayerSnapshot& state, float dt)
         {
+            mSnapped = false;
             const float elapsed = interpolationFrameTime(dt);
             if (!mSequence) { reset(state); return mVisible; }
             // Advance the OLD target using the elapsed frame, before installing
@@ -132,6 +165,20 @@ namespace mwmp
     {
         if (std::abs(shortestRotationDelta(3.13f, smoothNetworkAngle(3.13f, -3.13f, 0.5f))) > 0.013f
             || smoothNetworkAngle(0.f, 0.001f, 0.5f) != 0.001f) return false;
+        PlayerMotion moving, stopped;
+        moving.group = MotionGroup::RunForward;
+        moving.speed = 1.4f;
+        stopped.headYaw = 0.5f;
+        const auto buffered = alignedPlayerMotion(moving, stopped, 25.f);
+        if (buffered.group != moving.group || buffered.speed != moving.speed
+            || buffered.headYaw != stopped.headYaw
+            || alignedPlayerMotion(moving, stopped, 0.5f).group != MotionGroup::Idle
+            || alignedPlayerMotion(moving, stopped, 0.f).group != MotionGroup::Idle) return false;
+        stopped.group = MotionGroup::SwimIdle;
+        if (alignedPlayerMotion(moving, stopped, 25.f).group != MotionGroup::SwimIdle) return false;
+        moving.group = MotionGroup::Jump;
+        stopped.group = MotionGroup::Idle;
+        if (alignedPlayerMotion(moving, stopped, 25.f).group != MotionGroup::Idle) return false;
         PlayerSnapshot a;
         a.sequence = 1;
         a.cell = PlayerCell::interior("mt-interpolation");
@@ -151,7 +198,8 @@ namespace mwmp
         if (interpolation.update(c, 0.25f).position != b.position
             || interpolation.update(c, 0.15f).position != c.position) return false;
         auto teleport = c; ++teleport.sequence; teleport.position[0] = 3000.f;
-        if (interpolation.update(teleport, 0.01f).position != teleport.position) return false;
+        if (interpolation.update(teleport, 0.01f).position != teleport.position || !interpolation.snapped()
+            || interpolation.remainingHorizontalSquared() != 0.f) return false;
         auto other = teleport; ++other.sequence; other.cell = PlayerCell::interior("other");
         other.position[0] += 1.f;
         if (interpolation.update(other, 0.f).position != other.position) return false;
