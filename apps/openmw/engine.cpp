@@ -1588,10 +1588,11 @@ void OMW::Engine::go()
                             mwmp::applyNpcStatistics(*mMechanicsManager, ptr, target.statistics);
                             // Refresh remote AI/animation authority even on frames when
                             // the position is already correct or elapsed time is zero.
+                            mwmp::NpcVisualMotion visual{target.motion, target.motionSpeed};
                             if (mwmp::applyBufferedNativeNpcTransform(*mWorld, ptr, mtNpcPoseTracks,
-                                    owner.first, batch, target, npcElapsed))
+                                    owner.first, batch, target, npcElapsed, &visual))
                                 ++applied;
-                            mMechanicsManager->setMtNpcMotion(ptr, target.motion, target.motionSpeed, target.combat);
+                            mMechanicsManager->setMtNpcMotion(ptr, visual.group, visual.speed, target.combat);
                         };
                         if (batch.cell == cell && cell.kind == mwmp::CellKind::Interior)
                             mtNpcLifecycle.update(*mWorld, player, owner.first, batch, apply);

@@ -5,6 +5,35 @@
 
 namespace mwmp
 {
+    struct NpcVisualMotion
+    {
+        MotionGroup group = MotionGroup::Idle;
+        float speed = 1.f;
+    };
+
+    inline constexpr bool translatingNpcMotion(MotionGroup group)
+    {
+        return (group >= MotionGroup::WalkForward && group <= MotionGroup::RunRight)
+            || (group >= MotionGroup::SneakForward && group <= MotionGroup::SneakRight)
+            || (group >= MotionGroup::SwimWalkForward && group <= MotionGroup::SwimRunRight);
+    }
+
+    // Keep a walking/running replica visually moving until its buffered
+    // horizontal translation ends. Never extend jump, turn or death motion.
+    inline NpcVisualMotion npcVisualMotion(NpcVisualMotion previous, const NpcState& actor, float remainingSquared)
+    {
+        if (actor.statistics.dead) return {};
+        const bool idle = actor.motion == MotionGroup::Idle || actor.motion == MotionGroup::SneakIdle
+            || actor.motion == MotionGroup::SwimIdle;
+        const bool compatible = actor.motion == MotionGroup::SwimIdle
+            ? previous.group >= MotionGroup::SwimWalkForward && previous.group <= MotionGroup::SwimRunRight
+            : actor.motion == MotionGroup::SneakIdle
+                ? previous.group >= MotionGroup::SneakForward && previous.group <= MotionGroup::SneakRight
+                : previous.group >= MotionGroup::WalkForward && previous.group <= MotionGroup::RunRight;
+        if (idle && compatible && translatingNpcMotion(previous.group) && remainingSquared > 1.f) return previous;
+        return {actor.motion, actor.motionSpeed};
+    }
+
     // A bounded presentation timeline per actor, using local packet arrival times.
     // No prediction beyond the latest authoritative pose and no native pointer caching.
     class NpcPoseTrack
@@ -13,6 +42,12 @@ namespace mwmp
         std::uint32_t mSequence = 0;
         float mElapsed = 0.f, mDuration = 0.1f, mArrival = 0.1f, mSincePacket = 0.f;
     public:
+        float remainingHorizontalSquared() const
+        {
+            const float dx = mTarget.position[0] - mVisible.position[0];
+            const float dy = mTarget.position[1] - mVisible.position[1];
+            return dx * dx + dy * dy;
+        }
         NetworkPose update(const NetworkPose& local, const NetworkPose& target, std::uint32_t sequence, float dt)
         {
             const float elapsed = interpolationFrameTime(dt);
@@ -53,26 +88,37 @@ namespace mwmp
     class NpcPoseTracks
     {
         using Key = std::tuple<RemotePlayerId, PlayerCell, std::int32_t, std::uint32_t>;
-        struct Entry { std::string base; NpcPoseTrack track; bool seen = false; };
+        struct Entry { std::string base; NpcPoseTrack track; bool seen = false; NpcVisualMotion visual; };
         std::map<Key, Entry> mTracks;
     public:
         void clear() { mTracks.clear(); }
         void beginPass() { for (auto& [key, entry] : mTracks) entry.seen = false; }
         void endPass() { std::erase_if(mTracks, [](const auto& entry) { return !entry.second.seen; }); }
         NetworkPose sample(RemotePlayerId owner, const NpcBatch& batch, const NpcState& actor,
-            const NetworkPose& local, float elapsed)
+            const NetworkPose& local, float elapsed, NpcVisualMotion* visual = nullptr)
         {
             const Key key{owner, batch.cell, actor.contentFile, actor.reference};
             auto& entry = mTracks[key];
             const auto base = canonicalCellId(actor.baseId);
-            if (entry.base != base) entry = Entry{base, {}, false};
+            if (entry.base != base) entry = Entry{base, {}, false, {}};
             entry.seen = true;
-            return entry.track.update(local, {actor.position, actor.rotation}, batch.sequence, elapsed);
+            const auto pose = entry.track.update(local, {actor.position, actor.rotation}, batch.sequence, elapsed);
+            entry.visual = npcVisualMotion(entry.visual, actor, entry.track.remainingHorizontalSquared());
+            if (visual) *visual = entry.visual;
+            return pose;
         }
     };
 
     inline bool npcPoseTimelineSelfTest()
     {
+        NpcState stopped;
+        const NpcVisualMotion walking{MotionGroup::WalkForward, 1.2f};
+        if (npcVisualMotion(walking, stopped, 100.f).group != walking.group
+            || npcVisualMotion(walking, stopped, 0.5f).group != MotionGroup::Idle
+            || npcVisualMotion({MotionGroup::Jump, 1.f}, stopped, 100.f).group != MotionGroup::Idle)
+            return false;
+        stopped.statistics.dead = true;
+        if (npcVisualMotion(walking, stopped, 100.f).group != MotionGroup::Idle) return false;
         NpcPoseTrack track;
         NetworkPose local{}, target{};
         target.position[0] = 100.f;

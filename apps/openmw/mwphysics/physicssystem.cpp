@@ -649,9 +649,6 @@ namespace MWPhysics
         const MWBase::World* world = MWBase::Environment::get().getWorld();
         for (const auto& [ref, physicActor] : mActors)
         {
-            if (!physicActor->isActive())
-                continue;
-
             auto ptr = physicActor->getPtr();
             // Authoritative snapshots own all three coordinates. Keep the actor
             // in the collision world, but don't run a second gravity/movement
@@ -660,9 +657,11 @@ namespace MWPhysics
             {
                 physicActor->setVelocity(osg::Vec3f());
                 physicActor->setInertialForce(osg::Vec3f());
+                // Clear stale platform contact even for currently inactive replicas.
+                physicActor->setStandingOnPtr({});
                 continue;
             }
-            if (!ptr.getClass().isMobile(ptr))
+            if (!physicActor->isActive() || !ptr.getClass().isMobile(ptr))
                 continue;
 
             const MWWorld::CellStore& cell = *ptr.getCell();

@@ -1010,7 +1010,7 @@ namespace MWMechanics
     {
         if (!mAnimation)
             return;
-        if (mMtCombatVisual) return; // A remote visual must not execute gameplay text keys.
+        if (mMtCombatVisual || isMtNpcRemote()) return; // Replica animation never executes gameplay text keys.
         std::string_view evt = key->second;
 
         MWBase::Environment::get().getLuaManager()->animationTextKey(mPtr, key->second);
@@ -1977,10 +1977,14 @@ namespace MWMechanics
         const bool dead = mPtr.getClass().getCreatureStats(mPtr).isDead();
         // Corpses still have an authoritative position, but never animate
         // locomotion or replay a combat segment after death.
+        const auto nextGroup = dead ? mwmp::MotionGroup::Idle : group;
+        const float nextSpeed = dead ? 1.f : speed;
+        if (!isMtNpcRemote() || nextGroup != mMtMotion)
+            mMtRenderedMotionSpeed = nextSpeed;
         mMtCombat = dead ? mwmp::NpcCombat{} : combat;
-        mMtMotion = dead ? mwmp::MotionGroup::Idle : group;
-        mMtMotionSpeed = dead ? 1.f : speed;
-        mMtMotionExpires = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+        mMtMotion = nextGroup;
+        mMtMotionSpeed = nextSpeed;
+        mMtMotionExpires = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
         return true;
     }
 
@@ -2038,6 +2042,8 @@ namespace MWMechanics
         const bool mtCombatActive = cls.isActor() && mPtr != MWMechanics::getPlayer()
             && isMtNpcRemote() && !cls.getCreatureStats(mPtr).isDead() && !isScriptedAnimPlaying();
         updateMtCombatVisual(mtCombatActive);
+        // Dead and scripted replicas are still remote even when no combat visual is played.
+        mAnimation->setRemoteRenderOnly(cls.isActor() && mPtr != MWMechanics::getPlayer() && isMtNpcRemote());
 
         updateMagicEffects();
 
@@ -2081,6 +2087,7 @@ namespace MWMechanics
                 // Do not let native acceleration smoothing retain the old AI
                 // movement vector after a network authority handoff.
                 mSmoothedSpeed = osg::Vec2f();
+                stats.land(false); // Discard local fall accumulation; authority supplies health.
                 for (auto& v : movementSettings.mPosition) v = 0.f;
                 for (auto& v : movementSettings.mRotation) v = 0.f;
             }
@@ -2278,7 +2285,7 @@ namespace MWMechanics
                 movementSettings.mPosition[2] = 0;
             }
 
-            if (!inwater && !flying && solid)
+            if (!mtRemote && !inwater && !flying && solid)
             {
                 // In the air (either getting up —ascending part of jump— or falling).
                 if (!onground)
@@ -2312,7 +2319,7 @@ namespace MWMechanics
 
             if (!mInJump)
             {
-                if (mJumpState == JumpState_InAir && !flying && solid && wasInJump)
+                if (!mtRemote && mJumpState == JumpState_InAir && !flying && solid && wasInJump)
                 {
                     float height = cls.getCreatureStats(mPtr).land(isPlayer);
                     float healthLost = 0.f;
@@ -2513,7 +2520,9 @@ namespace MWMechanics
             {
                 const auto& group = !mCurrentMovement.empty() ? mCurrentMovement
                     : !mCurrentJump.empty() ? mCurrentJump : mCurrentIdle;
-                if (!group.empty()) mAnimation->adjustSpeedMult(group, mMtMotionSpeed);
+                const float dt = std::isfinite(duration) ? std::clamp(duration, 0.f, 0.25f) : 0.f;
+                mMtRenderedMotionSpeed = std::lerp(mMtRenderedMotionSpeed, mMtMotionSpeed, 1.f - std::exp(-12.f * dt));
+                if (!group.empty()) mAnimation->adjustSpeedMult(group, mMtRenderedMotionSpeed);
             }
             else if (isTurning())
             {

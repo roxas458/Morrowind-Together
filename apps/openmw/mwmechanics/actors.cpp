@@ -1507,7 +1507,12 @@ namespace MWMechanics
     bool Actors::setMtNpcMotion(const MWWorld::Ptr& ptr, mwmp::MotionGroup group, float speed, const mwmp::NpcCombat& combat)
     {
         const auto it = mIndex.find(ptr.mRef);
-        return it != mIndex.end() && it->second->getCharacterController().setMtNpcMotion(group, speed, combat);
+        if (it == mIndex.end() || !it->second->getCharacterController().setMtNpcMotion(group, speed, combat))
+            return false;
+        // An authoritative position replaces the initial native ground snap.
+        // Do not run that initial correction when this replica later becomes local.
+        it->second->setPositionAdjusted(true);
+        return true;
     }
 
     bool Actors::isMtNpcRemote(const MWWorld::Ptr& ptr) const

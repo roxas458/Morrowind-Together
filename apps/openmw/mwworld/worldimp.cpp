@@ -1130,6 +1130,10 @@ namespace MWWorld
     MWWorld::Ptr World::moveObjectBy(const Ptr& ptr, const osg::Vec3f& vec, bool moveToActive)
     {
         auto* actor = mPhysics->getActor(ptr);
+        // Replicas receive absolute world positions; an incremental local
+        // platform/script offset must not be added on top of that trajectory.
+        if (actor && MWBase::Environment::get().getMechanicsManager()->isMtNpcRemote(ptr))
+            return ptr;
         osg::Vec3f newpos = ptr.getRefData().getPosition().asVec3() + vec;
         if (actor)
             actor->adjustPosition(vec);

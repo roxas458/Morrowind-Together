@@ -8,7 +8,7 @@ namespace mwmp
     // Keep rendering, physics and native cell membership in sync. Apply the
     // buffered pose directly (a second exponential filter would add more lag).
     inline bool applyBufferedNativeNpcTransform(MWBase::World& world, const MWWorld::Ptr& ptr,
-        NpcPoseTracks& tracks, RemotePlayerId owner, const NpcBatch& batch, const NpcState& target, float elapsed)
+        NpcPoseTracks& tracks, RemotePlayerId owner, const NpcBatch& batch, const NpcState& target, float elapsed, NpcVisualMotion* visual = nullptr)
     {
         if (ptr.isEmpty() || !ptr.isInCell() || captureCell(*ptr.getCell()->getCell()) != batch.cell
             || !ptr.getRefData().isEnabled() || !ptr.getRefData().getBaseNode()) return false;
@@ -19,7 +19,7 @@ namespace mwmp
             || !validNpcState(target)) return false;
         for (float angle : current.rotation)
             if (!std::isfinite(angle) || std::abs(angle) > 1000.f) return false;
-        const auto pose = tracks.sample(owner, batch, target, current, elapsed);
+        const auto pose = tracks.sample(owner, batch, target, current, elapsed, visual);
         if (!npcPositionInCell(batch.cell, pose.position)) return false;
         auto moved = ptr;
         // Ignore negligible physics/float noise rather than dirtying the scene

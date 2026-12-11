@@ -199,7 +199,7 @@ namespace Launcher::Multiplayer
         layout.setSpacing(10);
         QHBoxLayout heading;
         QVBoxLayout brand;
-        QLabel eyebrow(QStringLiteral("OPENMW  /  TES3MP   •   1.0.0-rc2.6"));
+        QLabel eyebrow(QStringLiteral("OPENMW  /  TES3MP   •   1.0.0-rc2.7"));
         eyebrow.setObjectName("mtEyebrow");
         QLabel title(QStringLiteral("Morrowind Together"));
         title.setObjectName("mtTitle");

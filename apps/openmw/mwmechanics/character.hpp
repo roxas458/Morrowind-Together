@@ -184,6 +184,7 @@ namespace MWMechanics
         bool mSkipAnim{ false };
         mwmp::MotionGroup mMtMotion = mwmp::MotionGroup::Idle;
         float mMtMotionSpeed = 1.f;
+        float mMtRenderedMotionSpeed = 1.f;
         std::chrono::steady_clock::time_point mMtMotionExpires{};
         bool mMtMotionWasActive = false;
         mwmp::NpcCombat mMtCombat, mMtLastCombat;
