@@ -1,11 +1,13 @@
 #pragma once
 #include <components/openmw-mp/WorldStorage.hpp>
+#include <source_location>
 
 namespace mwmp
 {
-    inline void requireWorldStorageTest(bool value)
+    inline void requireWorldStorageTest(bool value, const std::source_location location = std::source_location::current())
     {
-        if (!value) throw std::runtime_error("World storage self-test assertion failed");
+        if (!value) throw std::runtime_error("World storage self-test assertion failed at line "
+            + std::to_string(location.line()));
     }
 
     inline void testWorldStorage(const std::filesystem::path& directory)
@@ -36,8 +38,16 @@ namespace mwmp
         PlayerJournal divergent = report;
         divergent.values.history.back().info = "different-info";
         divergent.values.rewards.clear();
+        // RC2.10 publishes an initial conflict for diagnostics without committing
+        // either branch to disk. A changed snapshot is not a storage mutation.
+        requireWorldStorageTest(disputed.refresh({{17, &report}, {18, &divergent}})
+            && !disputed.storageChanged && disputed.tracks.empty()
+            && disputed.persistentQuests().empty() && validQuestAuthority(disputed.snapshot));
+        const auto& conflict = disputed.snapshot.entries.at("fixture-quest");
+        requireWorldStorageTest(conflict.status == QuestAuthorityStatus::Conflict
+            && !conflict.owner && !conflict.journalRevision && !conflict.rewardObserved);
         requireWorldStorageTest(!disputed.refresh({{17, &report}, {18, &divergent}})
-            && disputed.persistentQuests().empty());
+            && !disputed.storageChanged && disputed.persistentQuests().empty());
         state.quests = registry.persistentQuests();
         requireWorldStorageTest(state.quests.size() == 1 && state.quests.at("fixture-quest") == quest);
         PersistentWorld loaded;
