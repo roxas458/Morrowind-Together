@@ -1,6 +1,6 @@
 # Morrowind Together RC3 — Private validation
 
-This is a test candidate, not a public release. Back up saves and use disposable profiles. Use identical legally installed Morrowind game data and mods and matching RC3 executables on both clients.
+This is a test candidate, not a public release. Back up saves and use disposable profiles. Use identical legally installed Morrowind game data and mods and matching RC3 protocol 53 executables on both clients.
 
 ## Build gate
 

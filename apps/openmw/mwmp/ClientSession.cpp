@@ -1014,7 +1014,7 @@ bool mwmp::ClientSession::poll()
             return false;
         }
         const auto id = packet->data[0];
-        const unsigned cap = (id == ID_MT_NPC_COMBAT_GRANT || id == ID_MT_NPC_COMBAT_ACK) ? maxNpcCombatClaimBytes : id == ID_MT_DOOR_REQUEST ? 1024u : id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
+        const unsigned cap = id == ID_MT_NPC_COMBAT ? maxNpcCombatClaimBytes : id == ID_MT_DOOR_REQUEST ? 1024u : id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
             : id == ID_MT_WORLD_REPLAY ? maxWorldReplayPacketBytes
@@ -1030,7 +1030,7 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
-            && id != ID_MT_NPC_COMBAT_GRANT && id != ID_MT_NPC_COMBAT_ACK && id != ID_MT_DOOR_REQUEST && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS && id != ID_MT_WORLD_REPLAY) continue;
+            && id != ID_MT_NPC_COMBAT && id != ID_MT_DOOR_REQUEST && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS && id != ID_MT_WORLD_REPLAY) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
@@ -1167,7 +1167,9 @@ bool mwmp::ClientSession::poll()
             mImpl->objectReceived.insert_or_assign(key, std::chrono::steady_clock::now());
             continue;
         }
-        if (type == ID_MT_NPC_COMBAT_ACK)
+        CombatMessage combatMode{};
+        if (type == ID_MT_NPC_COMBAT && (!readCombatMessage(input, combatMode) || combatMode == CombatMessage::Request)) continue;
+        if (type == ID_MT_NPC_COMBAT && combatMode == CombatMessage::Ack)
         {
             NpcCombatClaim claim; std::uint32_t seed{};
             if (guid != packet->guid || !readNpcCombatClaim(input, claim, seed) || !seed
@@ -1186,7 +1188,7 @@ bool mwmp::ClientSession::poll()
             mImpl->awaitingCombatConfirmation.reset();
             continue;
         }
-        if (type == ID_MT_NPC_COMBAT_GRANT)
+        if (type == ID_MT_NPC_COMBAT && combatMode == CombatMessage::Grant)
         {
             NpcCombatClaim claim; std::uint32_t seed{};
             if (guid != packet->guid || !readNpcCombatClaim(input, claim, seed) || !seed
@@ -1841,13 +1843,17 @@ namespace
             const std::uint32_t seed = mode ? 17 : 0;
             if (!writeNpcCombatClaim(packet, RakNet::RakNetGUID{}, claim, seed, mode == 2)) return false;
             unsigned char type{}; RakNet::RakNetGUID sender; NpcCombatClaim decoded; std::uint32_t actual{};
-            if (!packet.Read(type) || type != (mode == 0 ? ID_MT_NPC_COMBAT_REQUEST
-                : mode == 1 ? ID_MT_NPC_COMBAT_GRANT : ID_MT_NPC_COMBAT_ACK)
-                || !packet.Read(sender) || !readNpcCombatClaim(packet, decoded, actual)
+            CombatMessage decodedMode{};
+            if (!packet.Read(type) || type != ID_MT_NPC_COMBAT
+                || !packet.Read(sender) || !readCombatMessage(packet, decodedMode)
+                || decodedMode != static_cast<CombatMessage>(mode) || !readNpcCombatClaim(packet, decoded, actual)
                 || decoded != claim || actual != seed) return false;
         }
-        RakNet::BitStream invalid;
-        return !writeNpcCombatClaim(invalid, RakNet::RakNetGUID{}, claim, 0, true);
+        RakNet::BitStream invalid, invalidMode;
+        invalidMode.Write(static_cast<std::uint8_t>(255));
+        CombatMessage decodedMode{};
+        return !writeNpcCombatClaim(invalid, RakNet::RakNetGUID{}, claim, 0, true)
+            && !readCombatMessage(invalidMode, decodedMode);
     }
 
     bool npcTransformTest()

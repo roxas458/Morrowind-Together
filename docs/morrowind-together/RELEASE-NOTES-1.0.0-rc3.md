@@ -1,6 +1,6 @@
 # Morrowind Together 1.0.0 RC3 — Final Multiplayer Validation
 
-Validation candidate based on RC2.11 (e0215dfa35a01c4ffe318251dad57bf25d0faa36). Includes RC2.6 through RC2.11 in the same commit ancestry. OpenMW 0.51.0, original launcher and wire protocol 52 are retained. Use matching RC3 client/server.
+Validation candidate based on RC2.11 (e0215dfa35a01c4ffe318251dad57bf25d0faa36). Includes RC2.6 through RC2.11 in the same commit ancestry. OpenMW 0.51.0, original launcher and wire protocol 53 replaces protocol 52. Use matching RC3 build 2 client/server. Protocol 53 corrects the overflow of four message IDs; combat packets now carry a validated subtype within one byte-sized packet ID. Earlier protocol 52 clients are incompatible.
 
 - Recognize a provisional combat handoff seed for the exact pending cell even when the global local send sequence advanced in another cell; do not lower that sequence. Validate the cached seed sequence when checking provisional ownership, block ordinary publication while a claim is pending, and expire the retained claim/hit.
 - Recheck handoff batch count, sequence and duplicate identities. Add regression assertions for the seed sequence race and malformed claims.

@@ -97,7 +97,7 @@ Get-ChildItem -LiteralPath $stage -Directory -Force -Recurse |
     }
 $commit = (& git rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Missing source commit' }
-@{version='1.0.0-rc3';protocol=52;platform='Windows-x64';sourceCommit=$commit;channel='release-candidate'} |
+@{version='1.0.0-rc3';protocol=53;platform='Windows-x64';sourceCommit=$commit;channel='release-candidate'} |
     ConvertTo-Json | Set-Content (Join-Path $stage 'MT-BUILD.json') -Encoding ascii
 foreach ($required in @('tes3mp.exe','tes3mp-server.exe','openmw-launcher.exe','openmw-wizard.exe','openmw-iniimporter.exe','platforms/qwindows.dll','Qt6Core.dll','Qt6Widgets.dll','Qt6Network.dll','openmw.cfg','defaults.bin','gamecontrollerdb.txt','resources/version','LICENSE.txt','AUTHORS.txt','tools/prepare_local.py','tools/verify_profile.py','tools/mt_master.py','tools/start-client.cmd','MT-README.md','docs/MT-RELEASE-NOTES.md')) {
     if (-not (Test-Path (Join-Path $stage $required) -PathType Leaf)) { throw "Missing package file: $required" }
@@ -144,7 +144,7 @@ Push-Location $testDir
 try {
     $env:PATH = "$testDir;$env:SystemRoot/System32;$env:SystemRoot"
     $version = & .\tes3mp-server.exe --version
-    if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch 'Morrowind Together 1\.0\.0-rc3.*Protocol 52') { throw "Packaged server version failed: $version" }
+    if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch 'Morrowind Together 1\.0\.0-rc3.*Protocol 53') { throw "Packaged server version failed: $version" }
     & .\tes3mp-server.exe --check-config tes3mp-server-default.cfg
     if ($LASTEXITCODE -ne 0) { throw 'Packaged server config failed' }
     $client = Start-Process -FilePath (Join-Path $testDir 'tes3mp.exe') -ArgumentList '--version' -PassThru

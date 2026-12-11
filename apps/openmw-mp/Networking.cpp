@@ -908,9 +908,10 @@ void Networking::processNpcCombatRequest(RakNet::Packet* packet)
         || !authorityParticipant(packet->guid, now) || packet->length > maxNpcCombatClaimBytes) return;
     RakNet::BitStream input(packet->data, packet->length, false);
     unsigned char type{}; RakNet::RakNetGUID claimed;
-    NpcCombatClaim claim; std::uint32_t seedMarker{};
-    if (!input.Read(type) || type != ID_MT_NPC_COMBAT_REQUEST || !input.Read(claimed)
-        || claimed != packet->guid || !readNpcCombatClaim(input, claim, seedMarker) || seedMarker
+    NpcCombatClaim claim; std::uint32_t seedMarker{}; CombatMessage mode{};
+    if (!input.Read(type) || type != ID_MT_NPC_COMBAT || !input.Read(claimed)
+        || claimed != packet->guid || !readCombatMessage(input, mode) || mode != CombatMessage::Request
+        || !readNpcCombatClaim(input, claim, seedMarker) || seedMarker
         || claim.previousOwner == packet->guid.g || claim.cell != participant->second.value.cell) return;
     const auto previous = npcCombatRequests.find(packet->guid);
     if (previous != npcCombatRequests.end() && (claim.sequence <= previous->second.first
@@ -953,9 +954,10 @@ void Networking::processNpcCombatAck(RakNet::Packet* packet)
     if (!authorityParticipant(packet->guid, now) || packet->length > maxNpcCombatClaimBytes) return;
     RakNet::BitStream input(packet->data, packet->length, false);
     unsigned char type{}; RakNet::RakNetGUID claimed;
-    NpcCombatClaim claim; std::uint32_t seed{};
-    if (!input.Read(type) || type != ID_MT_NPC_COMBAT_ACK || !input.Read(claimed)
-        || claimed != packet->guid || !readNpcCombatClaim(input, claim, seed) || !seed) return;
+    NpcCombatClaim claim; std::uint32_t seed{}; CombatMessage mode{};
+    if (!input.Read(type) || type != ID_MT_NPC_COMBAT || !input.Read(claimed)
+        || claimed != packet->guid || !readCombatMessage(input, mode) || mode != CombatMessage::Ack
+        || !readNpcCombatClaim(input, claim, seed) || !seed) return;
     const auto transfer = npcCombatHandoffs.find(claim.cell);
     if (transfer == npcCombatHandoffs.end() || transfer->second.confirmed
         || transfer->second.owner != packet->guid || transfer->second.claim != claim
@@ -1165,12 +1167,17 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
         processPreviewChat(packet);
     else if (packet->data[0] == ID_MT_NPC_SNAPSHOT)
         processNpcSnapshot(packet);
-    else if (packet->data[0] == ID_MT_NPC_COMBAT_REQUEST)
-        processNpcCombatRequest(packet);
-    else if (packet->data[0] == ID_MT_NPC_COMBAT_ACK)
-        processNpcCombatAck(packet);
-    else if (packet->data[0] == ID_MT_NPC_COMBAT_GRANT)
-        return; // Server-only message
+    else if (packet->data[0] == ID_MT_NPC_COMBAT)
+    {
+        if (packet->length > maxNpcCombatClaimBytes) return;
+        RakNet::BitStream input(packet->data, packet->length, false);
+        unsigned char type{}; RakNet::RakNetGUID claimed; CombatMessage mode{};
+        if (!input.Read(type) || !input.Read(claimed) || claimed != packet->guid
+            || !readCombatMessage(input, mode)) return;
+        if (mode == CombatMessage::Request) processNpcCombatRequest(packet);
+        else if (mode == CombatMessage::Ack) processNpcCombatAck(packet);
+        // Grant is server-only.
+    }
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
     else if (packet->data[0] == ID_MT_DOOR_REQUEST)

@@ -5,8 +5,10 @@
 
 enum GameMessages
 {
-    _ID_UNUSED = ID_USER_PACKET_ENUM+1,
-    ID_USER_MYID,
+    // Use the two previously unused user-space slots. Keep every legacy ID unchanged.
+    ID_MT_NPC_COMBAT = ID_USER_PACKET_ENUM,
+    ID_MT_DOOR_REQUEST = ID_USER_PACKET_ENUM+1,
+    ID_USER_MYID = ID_USER_PACKET_ENUM+2,
     ID_USER_DISCONNECTED,
     ID_CHAT_MESSAGE,
 
@@ -134,12 +136,11 @@ enum GameMessages
     ID_MT_GLOBAL_STATE,
     ID_MT_CELL_PROGRESS,
     ID_MT_WORLD_REPLAY,
-    ID_MT_WORLD_REPLAY_ACK,
-    ID_MT_DOOR_REQUEST,
-    ID_MT_NPC_COMBAT_REQUEST,
-    ID_MT_NPC_COMBAT_GRANT,
-    ID_MT_NPC_COMBAT_ACK
+    ID_MT_WORLD_REPLAY_ACK
 };
+
+static_assert(ID_MT_WORLD_REPLAY_ACK <= 255, "Game message identifiers must fit in one byte");
+static_assert(ID_MT_NPC_COMBAT < ID_MT_DOOR_REQUEST && ID_MT_DOOR_REQUEST < ID_USER_MYID);
 
 enum OrderingChannel
 {
