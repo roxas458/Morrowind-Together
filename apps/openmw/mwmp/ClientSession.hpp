@@ -84,9 +84,11 @@ namespace mwmp
         std::array<unsigned, 4> objectLifecycleCounts() const;
         bool requestNpcCombat(const PlayerCell& cell, std::int32_t file, std::uint32_t ref, const std::string& base,
             const DeferredNpcHit& hit = {});
-        struct CombatGrant { NpcCombatClaim claim; NpcBatch seed; DeferredNpcHit hit; };
+        struct CombatGrant { NpcCombatClaim claim; NpcBatch seed; DeferredNpcHit hit; bool confirmed = false; };
         std::optional<CombatGrant> takeNpcCombatGrant();
         bool confirmNpcCombatGrant(const CombatGrant& grant);
+        bool isNpcHandoffPending(const PlayerCell& cell) const;
+        void finishNpcCombatGrant(const CombatGrant& grant);
         bool hasLocalNpcAuthority(const PlayerCell& cell) const;
         bool publishNpcs(const PlayerCell& cell, const std::vector<NpcState>& actors, bool complete = false);
         const std::map<NpcOwnerCell, NpcBatch>& npcSnapshots() const;

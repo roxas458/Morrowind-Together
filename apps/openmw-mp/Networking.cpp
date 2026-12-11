@@ -920,6 +920,8 @@ void Networking::processNpcCombatRequest(RakNet::Packet* packet)
     auto old = std::find_if(previewNpcs.begin(), previewNpcs.end(), [&](const auto& entry) {
         return entry.first.first.g == claim.previousOwner && entry.first.second == claim.cell;
     });
+    const auto stats = previewStatistics.find(packet->guid);
+    if (stats == previewStatistics.end() || stats->second.value.values.dead) return;
     if (old == previewNpcs.end() || !eligibleCombatHandoff(old->second.value, claim, participant->second.value))
         return;
     // The last canonical batch is the seed. Never trust a guest's claimed HP
@@ -961,6 +963,11 @@ void Networking::processNpcCombatAck(RakNet::Packet* packet)
     if (canonical == previewNpcs.end() || canonical->second.value.sequence != seed
         || !npcLeaseFresh(canonical->second.received, now)
         || previewPlayers.at(packet->guid).value.cell != claim.cell) return;
+    const auto stats = previewStatistics.find(packet->guid);
+    if (stats == previewStatistics.end() || stats->second.value.values.dead) return;
+    RakNet::BitStream confirmation;
+    if (!writeNpcCombatClaim(confirmation, peer->GetMyGUID(), claim, seed, true)) return;
+    if (!peer->Send(&confirmation, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false)) return;
     transfer->second.confirmed = true;
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_COMBAT_HANDOFF_CONFIRMED");
 }

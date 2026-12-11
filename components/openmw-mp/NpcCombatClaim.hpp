@@ -1,6 +1,7 @@
 #pragma once
 #include <components/openmw-mp/NpcSnapshot.hpp>
 #include <algorithm>
+#include <limits>
 
 namespace mwmp
 {
@@ -36,7 +37,7 @@ namespace mwmp
         // Do not interrupt an existing fight or move publisher-local generated
         // references to a different identity namespace.
         if (std::any_of(batch.actors.begin(), batch.actors.end(), [](const NpcState& actor) {
-            return actor.contentFile < 0 || !actor.statistics.present || actor.combat.engaged
+            return !validNpcState(actor) || actor.contentFile < 0 || !actor.statistics.present || actor.combat.engaged
                 || !actor.combat.group.empty();
         })) return false;
         const auto actor = std::find_if(batch.actors.begin(), batch.actors.end(),
@@ -75,6 +76,8 @@ namespace mwmp
         player.cell = PlayerCell::interior("other");
         if (eligibleCombatHandoff(batch, claim, player)) return false;
         player.cell = claim.cell;
+        bad = batch; bad.actors.front().position[0] = std::numeric_limits<float>::quiet_NaN();
+        if (eligibleCombatHandoff(bad, claim, player)) return false;
         claim.reference = 8;
         return !eligibleCombatHandoff(batch, claim, player);
     }

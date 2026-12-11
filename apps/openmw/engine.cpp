@@ -1474,7 +1474,8 @@ void OMW::Engine::go()
                     {
                     const auto player = mWorld->getPlayerPtr();
                     if (haveLocal && mMtSession->isConnected() && grant->claim.cell == cell
-                        && !player.isEmpty() && player.isInCell() && mMtSession->hasLocalNpcAuthority(cell))
+                        && !player.isEmpty() && player.isInCell() && mMtSession->isNpcHandoffPending(cell)
+                        && !player.getClass().getCreatureStats(player).isDead())
                     {
                         // Preflight every native static identity before applying the canonical seed.
                         std::vector<std::pair<MWWorld::Ptr, mwmp::NpcState>> bound;
@@ -1492,7 +1493,13 @@ void OMW::Engine::go()
                             ready = ready && ptr.isInCell() && ptr.getCell() == player.getCell()
                                 && ptr.getRefData().getBaseNode() && mwmp::validNpcState(state)
                                 && mwmp::npcPositionInCell(cell, state.position) && state.statistics.present;
-                        if (ready)
+                        if (ready && !grant->confirmed)
+                        {
+                            if (!mMtSession->confirmNpcCombatGrant(*grant))
+                                Log(Debug::Warning) << "MT_NPC_COMBAT_HANDOFF_ACK_FAILED";
+                            ready = false; // No canonical mutation or hit before the server echo.
+                        }
+                        if (ready && grant->confirmed)
                         {
                             for (const auto& [ptr, state] : bound)
                             {
@@ -1507,8 +1514,7 @@ void OMW::Engine::go()
                                 mWorld->rotateObject(moved, osg::Vec3f(state.rotation[0], state.rotation[1], state.rotation[2]));
                             }
                         }
-                        if (ready && !target.getClass().getCreatureStats(target).isDead()
-                            && mMtSession->confirmNpcCombatGrant(*grant))
+                        if (ready && grant->confirmed && !target.getClass().getCreatureStats(target).isDead())
                         {
                             for (const auto& [ptr, state] : bound)
                             {
@@ -1527,10 +1533,11 @@ void OMW::Engine::go()
                                 Log(Debug::Info) << "MT_DEFERRED_NPC_HIT_APPLIED";
                             }
                             else mMechanicsManager->startCombat(target, player, nullptr);
+                            mMtSession->finishNpcCombatGrant(*grant);
                             mtNextNpc = now;
                             Log(Debug::Info) << "MT_NPC_COMBAT_HANDOFF_APPLIED";
                         }
-                        else
+                        else if (grant->confirmed)
                             Log(Debug::Warning) << "MT_NPC_COMBAT_HANDOFF_NATIVE_MISMATCH";
                     }
                     }
@@ -1568,8 +1575,8 @@ void OMW::Engine::go()
                     for (const auto& [owner, batch] : mMtSession->npcSnapshots())
                     {
                         const auto store = npcCells.find(batch.cell);
-                        if (mMtSession->isLocalPlayer(owner.first) || store == npcCells.end()
-                            || !mMtSession->isNpcSnapshotFresh(owner)) continue;
+                        if ((mMtSession->isLocalPlayer(owner.first) && !mMtSession->isNpcHandoffPending(batch.cell))
+                            || store == npcCells.end() || !mMtSession->isNpcSnapshotFresh(owner)) continue;
                         mwmp::migrateNativeNpcs(*mWorld, player, npcCells, batch, claims, [&](const mwmp::PlayerCell& source) -> const mwmp::NpcBatch* {
                             const mwmp::NpcOwnerCell key{owner.first, source};
                             const auto it = mMtSession->npcSnapshots().find(key);
