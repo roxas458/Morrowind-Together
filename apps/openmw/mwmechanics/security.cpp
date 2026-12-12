@@ -62,10 +62,21 @@ namespace MWMechanics
             auto& prng = MWBase::Environment::get().getWorld()->getPrng();
             if (Misc::Rng::roll0to99(prng) <= x)
             {
-                lock.getCellRef().unlock();
-                resultMessage = "#{sLockSuccess}";
-                resultSound = "Open Lock";
-                mActor.getClass().skillUsageSucceeded(mActor, ESM::Skill::Security, ESM::Skill::Security_PickLock);
+                auto* world = MWBase::Environment::get().getWorld();
+                if (world->mtNeedsInteractionRoute(lock))
+                {
+                    const bool sent = world->mtRequestInteraction(lock, MWBase::MtInteraction::Unlock);
+                    resultMessage = sent ? "[MT] Successful attempt sent; wait for lock synchronization."
+                                         : "[MT] Lock state unavailable; no local change.";
+                    if (sent) mActor.getClass().skillUsageSucceeded(mActor, ESM::Skill::Security, ESM::Skill::Security_PickLock);
+                }
+                else
+                {
+                    lock.getCellRef().unlock();
+                    resultMessage = "#{sLockSuccess}";
+                    resultSound = "Open Lock";
+                    mActor.getClass().skillUsageSucceeded(mActor, ESM::Skill::Security, ESM::Skill::Security_PickLock);
+                }
             }
             else
                 resultMessage = "#{sLockFail}";
@@ -112,11 +123,21 @@ namespace MWMechanics
             auto& prng = MWBase::Environment::get().getWorld()->getPrng();
             if (Misc::Rng::roll0to99(prng) <= x)
             {
-                trap.getCellRef().setTrap(ESM::RefId());
-
-                resultSound = "Disarm Trap";
-                resultMessage = "#{sTrapSuccess}";
-                mActor.getClass().skillUsageSucceeded(mActor, ESM::Skill::Security, ESM::Skill::Security_DisarmTrap);
+                auto* world = MWBase::Environment::get().getWorld();
+                if (world->mtNeedsInteractionRoute(trap))
+                {
+                    const bool sent = world->mtRequestInteraction(trap, MWBase::MtInteraction::Disarm);
+                    resultMessage = sent ? "[MT] Successful attempt sent; wait for trap synchronization."
+                                         : "[MT] Trap state unavailable; no local change.";
+                    if (sent) mActor.getClass().skillUsageSucceeded(mActor, ESM::Skill::Security, ESM::Skill::Security_DisarmTrap);
+                }
+                else
+                {
+                    trap.getCellRef().setTrap(ESM::RefId());
+                    resultSound = "Disarm Trap";
+                    resultMessage = "#{sTrapSuccess}";
+                    mActor.getClass().skillUsageSucceeded(mActor, ESM::Skill::Security, ESM::Skill::Security_DisarmTrap);
+                }
             }
             else
                 resultMessage = "#{sTrapFail}";

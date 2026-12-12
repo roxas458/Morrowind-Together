@@ -1104,6 +1104,13 @@ void OMW::Engine::go()
             if (!mMtSession->pendingTransfer()) mtTransferGame = mStateManager->gameGeneration();
             return mwmp::handleGroundDrop(*mMtSession, mWorld->getPlayerPtr(), ptr, count, pos);
         });
+        mWorld->setMtInteractionHandler([this](const MWWorld::Ptr& ptr, MWBase::MtInteraction action) {
+            if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected() || ptr.isEmpty() || !ptr.isInCell()) return false;
+            const auto cell = mwmp::captureCell(*ptr.getCell()->getCell());
+            if (action != MWBase::MtInteraction::Activate && !mwmp::nativeSecurityObject(ptr)) return false;
+            auto state = mwmp::captureObjectState(ptr, cell);
+            return state && mMtSession->requestWorldInteraction(cell, *state, static_cast<mwmp::WorldInteraction>(action));
+        });
         mWorld->setMtDoorRequestHandler([this](const MWWorld::Ptr& ptr) {
             if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected()
                 || ptr.isEmpty() || !ptr.isInCell()) return false;
@@ -1473,6 +1480,10 @@ void OMW::Engine::go()
                         claims.add(request);
                         mwmp::bindNativeObjects(store->second, request, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& door) {
+                                if (request.interaction == mwmp::WorldInteraction::Activate)
+                                    return mwmp::applyNativeActivatorRequest(*mWorld, ptr, request.cell, door);
+                                if (request.interaction != mwmp::WorldInteraction::None)
+                                    return mwmp::applyNativeSecurityResult(ptr, request.cell, door, request.interaction);
                                 return mwmp::applyNativeDoorRequest(*mWorld, ptr, request.cell, door);
                             });
                     }
@@ -1872,6 +1883,8 @@ void OMW::Engine::go()
                             mwmp::bindNativeObjects(store, *archive->second.archive, claims,
                                 [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& saved) {
                                     mwmp::applyNativeContainerLock(ptr, objectCell, saved);
+                                    if (saved.kind == mwmp::ObjectKind::Door && saved.door.present && mwmp::nativeSecurityObject(ptr))
+                                        mwmp::applyNativeDoor(*mWorld, ptr, objectCell, saved, 0.05f);
                                     if (saved.container.present && mwmp::shareableContainerLock(ptr)
                                         && mwmp::applyNativeContainer(ptr, objectCell, saved))
                                         MWBase::Environment::get().getWindowManager()->inventoryUpdated(ptr);
@@ -2086,6 +2099,7 @@ void OMW::Engine::go()
         mWorld->setMtGroundTakeHandler({});
         mWorld->setMtGroundDropHandler({});
         mWorld->setMtDoorRequestHandler({});
+        mWorld->setMtInteractionHandler({});
         mMechanicsManager->setMtCombatClaimHandler({});
     }
     mWorld->pruneMtRemoteCollisions({});

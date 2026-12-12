@@ -488,6 +488,36 @@ bool mwmp::ClientSession::requestDoor(const PlayerCell& cell, ObjectState door)
     return true;
 }
 
+bool mwmp::ClientSession::requestWorldInteraction(const PlayerCell& cell, ObjectState object, WorldInteraction action)
+{
+    if (!isConnected() || !worldReplayReady() || mImpl->publishedCell != cell || !hasRemoteObjectAuthority(cell)
+        || mImpl->doorSequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    for (const auto& [key, batch] : mImpl->objects)
+    {
+        if (isLocalPlayer(key.first) || batch.cell != cell || !isObjectSnapshotFresh(key)) continue;
+        const auto found = std::find_if(batch.objects.begin(), batch.objects.end(), [&](const auto& candidate) {
+            if (action == WorldInteraction::Activate)
+            {
+                // The guest has no local owner activation counter. Use the
+                // last acknowledged revision, not the guest's zero counter.
+                auto observed = object;
+                observed.activationRevision = candidate.activationRevision;
+                return sameInteractionTarget(candidate, observed, action);
+            }
+            return sameInteractionTarget(candidate, object, action); });
+        if (found == batch.objects.end()) continue;
+        object = *found;
+        object.container = {};
+        ObjectBatch request{mImpl->doorSequence + 1, cell, {std::move(object)}, false, action};
+        RakNet::BitStream out;
+        if (!validWorldInteraction(request) || !writeObjectBatch(out, mImpl->peer->GetMyGUID(), request, 1024, ID_MT_DOOR_REQUEST)
+            || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+        mImpl->doorSequence = request.sequence;
+        return true;
+    }
+    return false;
+}
+
 std::vector<mwmp::ObjectBatch> mwmp::ClientSession::takeDoorRequests()
 {
     std::vector<ObjectBatch> result;
@@ -1257,7 +1287,7 @@ bool mwmp::ClientSession::poll()
         {
             ObjectBatch request;
             const auto remote = mImpl->remote.find(guid.g);
-            if (readObjectBatch(input, request) && validDoorRequest(request)
+            if (readObjectBatch(input, request) && validObjectRequest(request)
                 && !isLocalPlayer(guid.g) && remote != mImpl->remote.end()
                 && isRemotePlayerFresh(guid.g) && remote->second.cell == request.cell
                 && hasLocalObjectAuthority(request.cell))
@@ -1290,7 +1320,7 @@ bool mwmp::ClientSession::poll()
         if (type == ID_MT_OBJECT_SNAPSHOT)
         {
             ObjectBatch value;
-            if (!readObjectBatch(input, value)) continue;
+            if (!readObjectBatch(input, value) || value.interaction != WorldInteraction::None) continue;
             if (const auto saved = mImpl->progress.find(value.cell); saved != mImpl->progress.end())
                 reconcileGroundCounts(value, saved->second);
             const auto remote = mImpl->remote.find(guid.g);

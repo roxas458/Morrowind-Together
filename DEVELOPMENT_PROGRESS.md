@@ -1,6 +1,6 @@
 # Morrowind Together — development checkpoint
 
-Branch: main. Development checkpoint: 1.0.0-rc3.6, protocol 57. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
+Branch: main. Development checkpoint: 1.0.0-rc3.7, protocol 58. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
 
 ## Post-Codex source review
 
@@ -48,6 +48,13 @@ Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 comm
 - Equipped slot snapshots include supported state keys; cosmetic rendering resolves the real base ID and does not rebuild the skeleton when only metadata changes. Local inventory remains locally simulated; remote metadata does not grant equipment or alter gameplay.
 - Eligible unowned non-scripted non-trapped containers now carry the exact signed lock level and lock flag. Owner may unlock using the native game; other peers mirror the result, and server-side transfers reject locked containers. Guest independent lockpicking, traps, ownership/crime, respawning stores and arbitrary script effects remain outside this checkpoint. Existing archive content safety fences remain active; older archives lacking the new lock metadata need validation/migration before reuse.
 - Protocol 57, world archive version 6. Added source regressions for variant-key roundtrip, malformed keys, different instances, reserved debit/credit, locked state, persistence and shared drops. No builds, CI dispatch or native tests run. Back up world archive and character saves; use matching builds and a new test world first.
+
+## RC3.7 — Advanced Lockpicking & World Interaction Synchronization
+
+- Based on the inherited TES3MP ObjectLock/ObjectTrap/ObjectActivate separation, reuse the bounded door request transport for explicit unlock, disarm, key and activation intents. Guest native security success is routed to the cell owner, with server checks for sender, scope, range, alive state, identity and expected lock/trap state, then a second native identity/state check by the owner. Guest key use checks the local native inventory; the owner checks the target has a key. This is a cooperative-trust path, not authoritative server RNG, tool debit, key ownership or skill validation. Tool use and local skill progression are still native; submission is not acknowledgement, and a rejected/raced result can consume a use.
+- Eligible static, unowned, unscripted doors and containers publish optional trap-known/armed metadata. Owner-triggered or disarmed traps are cleared on peers without repeating spell effects. Armed state is checked before shared-container transactions. Trap triggering by a guest, spell effects, rearming, owned/scripted/trapped quest stores and full script execution remain unsupported. Old unknown trap metadata is preserved conservatively.
+- Unscripted activator use by guests is routed as an owner-counted event with revision validation; it does not execute Lua or player-context scripts on the owner. Existing owner activator path stays intact. Scripted levers and switches are not fully synchronized; no arbitrary script replay.
+- Protocol 58 and world archive version 7; the object codec retains legacy snapshot flag values and adds explicit trap flags and request modes. Added regression source checks for request codec, forged snapshots, stale state, activator revision and archive persistence. No build, CI dispatch or live tests. Test with matching client/server and backup saves.
 
 ## Outstanding release blockers
 

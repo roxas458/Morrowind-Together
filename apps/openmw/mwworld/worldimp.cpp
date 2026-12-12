@@ -2564,6 +2564,24 @@ namespace MWWorld
             && ptr.getCellRef().getCount() > 0 && mMtDoorRequestHandler(ptr);
     }
 
+    bool World::mtNeedsInteractionRoute(const Ptr& ptr) const
+    {
+        return mMtContainerAuthorityActive && !ptr.isEmpty() && ptr.isInCell()
+            && (ptr.getType() == ESM::REC_DOOR || ptr.getType() == ESM::REC_CONT || ptr.getType() == ESM::REC_ACTI)
+            && !mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
+    }
+
+    bool World::mtRequestInteraction(const Ptr& ptr, MWBase::MtInteraction action)
+    {
+        if (!mtNeedsInteractionRoute(ptr) || !mMtInteractionHandler || !ptr.getCellRef().hasContentFile()
+            || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0
+            || !ptr.getClass().getScript(ptr).empty() || ptr.getRefData().getLuaScripts()) return false;
+        if (action == MWBase::MtInteraction::Activate && ptr.getType() != ESM::REC_ACTI) return false;
+        if (action != MWBase::MtInteraction::Activate && ptr.getType() != ESM::REC_DOOR && ptr.getType() != ESM::REC_CONT)
+            return false;
+        return mMtInteractionHandler(ptr, action);
+    }
+
     bool World::mtRecordActivatorUse(const Ptr& ptr)
     {
         if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_ACTI) return true;

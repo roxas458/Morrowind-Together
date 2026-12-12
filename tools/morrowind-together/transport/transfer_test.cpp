@@ -333,5 +333,51 @@ int main()
     check(findGroundStack(*variantLoaded.cells.at(cell).archive, variantDrop.key, *wornKey)
         && lookupTransfer(variantLoaded.receipts.at(variantDrop.origin), variantDrop) == TransferStatus::Accepted);
     std::cout << "MT_ITEM_INSTANCE_LOCK_REGRESSION_OK\n";
+    // Routed interaction requests carry expected state, not replacement state.
+    ObjectState securityChest{0, 1001, "mt-security-chest", ObjectKind::Container};
+    securityChest.door.present = true;
+    securityChest.door.locked = true;
+    securityChest.door.lockLevel = 30;
+    securityChest.door.trapKnown = securityChest.door.trapArmed = true;
+    ObjectBatch unlockRequest{5, cell, {securityChest}, false, WorldInteraction::Unlock};
+    check(validWorldInteraction(unlockRequest) && !validDoorRequest(unlockRequest));
+    check(sameInteractionTarget(securityChest, unlockRequest.objects.front(), WorldInteraction::Unlock));
+    RakNet::BitStream securityWire;
+    check(writeObjectBatch(securityWire, guid, unlockRequest, 1024, ID_MT_DOOR_REQUEST));
+    ObjectBatch securityDecoded;
+    check(securityWire.Read(id) && securityWire.Read(source) && readObjectBatch(securityWire, securityDecoded)
+        && securityDecoded.interaction == WorldInteraction::Unlock && securityDecoded.objects == unlockRequest.objects);
+    RakNet::BitStream forbiddenSnapshot;
+    check(!writeObjectBatch(forbiddenSnapshot, guid, unlockRequest));
+    CellProgressRegistry securityRegistry;
+    check(!securityRegistry.observe(unlockRequest));
+    auto changedLock = securityChest; changedLock.door.locked = false; changedLock.door.lockLevel = -30;
+    check(!sameInteractionTarget(changedLock, securityChest, WorldInteraction::Unlock));
+    auto wrongReference = securityChest; ++wrongReference.reference;
+    check(!sameInteractionTarget(securityChest, wrongReference, WorldInteraction::Unlock));
+    auto disarmRequest = unlockRequest; disarmRequest.interaction = WorldInteraction::Disarm;
+    check(validWorldInteraction(disarmRequest));
+    auto clearedTrap = changedLock; clearedTrap.door.trapArmed = false;
+    check(!sameInteractionTarget(clearedTrap, changedLock, WorldInteraction::Disarm));
+    check(!interactionEligible(clearedTrap, WorldInteraction::Key));
+    auto invalidTrap = securityChest; invalidTrap.door.trapKnown = false;
+    check(!validObjectState(cell, invalidTrap));
+    auto activatorState = ObjectState{0, 1002, "mt-switch", ObjectKind::Activator};
+    ObjectBatch activationRequest{6, cell, {activatorState}, false, WorldInteraction::Activate};
+    check(validWorldInteraction(activationRequest));
+    ++activatorState.activationRevision;
+    check(!sameInteractionTarget(activatorState, activationRequest.objects.front(), WorldInteraction::Activate));
+    ObjectBatch trapArchive{1, cell, {securityChest}, true};
+    check(securityRegistry.observe(trapArchive));
+    check(!liveCellAcquisitionCompatible(securityRegistry.cells.at(cell), ObjectBatch{1, cell, {clearedTrap}, true}));
+    trapArchive.objects.front() = clearedTrap;
+    check(securityRegistry.observe(trapArchive));
+    PersistentWorld securityWorld, securityLoaded;
+    securityWorld.cells = securityRegistry.cells;
+    WorldStorageBytes securityBytes;
+    check(encodePersistentWorld(securityWorld, "security-test", securityBytes));
+    check(decodePersistentWorld(securityBytes, "security-test", securityLoaded) == WorldStorageStatus::Valid);
+    check(securityLoaded.cells.at(cell).archive->objects.front().door == clearedTrap.door);
+    std::cout << "MT_WORLD_INTERACTION_REGRESSION_OK\n";
     std::cout << "MT_TRANSFER_REGRESSION_OK\n";
 }

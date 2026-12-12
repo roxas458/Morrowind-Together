@@ -204,7 +204,29 @@ namespace MWWorld
         if (!toActivate.getClass().hasToolTip(toActivate))
             return;
 
-        if (!MWBase::Environment::get().getWorld()->mtDoorAccessAllowed(toActivate))
+        auto* world = MWBase::Environment::get().getWorld();
+        if (world->mtNeedsInteractionRoute(toActivate))
+        {
+            const auto type = toActivate.getType();
+            if (playerStats.isWerewolf() && (type == ESM::REC_CONT || type == ESM::REC_ACTI)) return;
+            if ((type == ESM::REC_DOOR || type == ESM::REC_CONT) && toActivate.getCellRef().isLocked()
+                && !toActivate.getCellRef().getKey().empty()
+                && !player.getClass().getContainerStore(player).search(toActivate.getCellRef().getKey()).isEmpty())
+            {
+                const bool sent = world->mtRequestInteraction(toActivate, MWBase::MtInteraction::Key);
+                MWBase::Environment::get().getWindowManager()->messageBox(sent
+                    ? "[MT] Key use requested; activate again after synchronization."
+                    : "[MT] Key use unavailable or waiting for cell state.");
+                return;
+            }
+            if (type == ESM::REC_ACTI)
+            {
+                if (!world->mtRequestInteraction(toActivate, MWBase::MtInteraction::Activate))
+                    MWBase::Environment::get().getWindowManager()->messageBox("[MT] Activator controlled by cell owner.");
+                return;
+            }
+        }
+        if (!world->mtDoorAccessAllowed(toActivate))
         {
             if (!MWBase::Environment::get().getWorld()->mtRequestDoor(toActivate))
                 MWBase::Environment::get().getWindowManager()->messageBox("Morrowind Together: this door requires cell-owner access.");

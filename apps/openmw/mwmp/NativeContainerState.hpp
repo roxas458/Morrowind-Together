@@ -161,7 +161,7 @@ namespace mwmp
         if (ptr.isEmpty() || ptr.getType() != ESM::REC_CONT || !ptr.isInCell()
             || !ptr.getCellRef().hasContentFile() || !ptr.getRefData().isEnabled()
             || ptr.getCellRef().getCount() <= 0 || !ptr.getClass().getScript(ptr).empty()
-            || ptr.getRefData().getLuaScripts() || !ptr.getCellRef().getTrap().empty()) return false;
+            || ptr.getRefData().getLuaScripts()) return false;
         const auto* base = ptr.get<ESM::Container>()->mBase;
         if (base->mFlags & (ESM::Container::Organic | ESM::Container::Respawn)) return false;
         if (canonicalInventoryId(ptr.getCellRef().getRefId().toString()) == "stolen_goods") return false;
@@ -198,7 +198,7 @@ namespace mwmp
     }
 
     inline bool ordinarySharedContainer(const MWWorld::Ptr& ptr)
-    { return shareableContainerLock(ptr) && !ptr.getCellRef().isLocked(); }
+    { return shareableContainerLock(ptr) && !ptr.getCellRef().isLocked() && ptr.getCellRef().getTrap().empty(); }
 
     // Only read deterministic, unowned lists. Do not initialize the store or
     // advance the world RNG when observing a previously untouched container.

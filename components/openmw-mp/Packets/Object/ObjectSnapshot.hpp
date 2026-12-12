@@ -8,11 +8,13 @@ namespace mwmp
     inline bool writeObjectBatch(RakNet::BitStream& out, RakNet::RakNetGUID guid, const ObjectBatch& batch, unsigned packetLimit = maxObjectPacketBytes,
         unsigned char message = ID_MT_OBJECT_SNAPSHOT)
     {
-        if (!validObjectBatch(batch)) return false;
+        if (!validObjectBatch(batch) || (batch.interaction != WorldInteraction::None
+                && (message != ID_MT_DOOR_REQUEST || !validWorldInteraction(batch)))) return false;
         out.Write(message);
         out.Write(guid); out.Write(batch.sequence); writeCell(out, batch.cell);
         out.Write(static_cast<std::uint8_t>(batch.objects.size()));
-        out.Write(static_cast<std::uint8_t>(batch.complete));
+        out.Write(batch.interaction == WorldInteraction::None ? static_cast<std::uint8_t>(batch.complete)
+            : static_cast<std::uint8_t>(1 + static_cast<unsigned>(batch.interaction)));
         for (const auto& value : batch.objects)
         {
             out.Write(value.contentFile); out.Write(value.reference); writeAppearanceId(out, value.baseId);
@@ -22,7 +24,9 @@ namespace mwmp
             for (float v : value.rotation) out.Write(v);
             out.Write(value.scale);
             out.Write(value.activationRevision);
-            out.Write(static_cast<std::uint8_t>(value.door.present));
+            const auto flags = static_cast<std::uint8_t>((value.door.present ? 1 : 0)
+                | (value.door.trapKnown ? 2 : 0) | (value.door.trapArmed ? 4 : 0));
+            out.Write(flags);
             if (value.door.present)
             {
                 out.Write(static_cast<std::uint8_t>(value.door.teleport));
@@ -48,8 +52,9 @@ namespace mwmp
         ObjectBatch batch;
         std::uint8_t count{}, complete{};
         if (!in.Read(batch.sequence) || !readCell(in, batch.cell) || !in.Read(count)
-            || count > maxArchiveObjectStates || !in.Read(complete) || complete > 1) return false;
-        batch.complete = complete != 0;
+            || count > maxArchiveObjectStates || !in.Read(complete) || complete > 5) return false;
+        batch.complete = complete == 1;
+        if (complete >= 2) batch.interaction = static_cast<WorldInteraction>(complete - 1);
         for (unsigned i = 0; i < count; ++i)
         {
             ObjectState value;
@@ -60,8 +65,10 @@ namespace mwmp
             for (auto& v : value.position) if (!in.Read(v)) return false;
             for (auto& v : value.rotation) if (!in.Read(v)) return false;
             std::uint8_t present{};
-            if (!in.Read(value.scale) || !in.Read(value.activationRevision) || !in.Read(present) || present > 1) return false;
-            value.door.present = present != 0;
+            if (!in.Read(value.scale) || !in.Read(value.activationRevision) || !in.Read(present) || (present != 0 && present != 1 && present != 3 && present != 7)) return false;
+            value.door.present = (present & 1) != 0;
+            value.door.trapKnown = (present & 2) != 0;
+            value.door.trapArmed = (present & 4) != 0;
             if (value.door.present)
             {
                 std::uint8_t teleport{}, locked{}, motion{};
@@ -87,7 +94,8 @@ namespace mwmp
             }
             batch.objects.push_back(std::move(value));
         }
-        if (in.GetNumberOfUnreadBits() != 0 || !validObjectBatch(batch)) return false;
+        if (in.GetNumberOfUnreadBits() != 0 || !validObjectBatch(batch)
+            || (batch.interaction != WorldInteraction::None && !validWorldInteraction(batch))) return false;
         result = std::move(batch);
         return true;
     }

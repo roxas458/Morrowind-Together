@@ -1,0 +1,3 @@
+# RC3.7 private test preparation
+
+Use matching protocol 58 clients and server, identical game data and backup saves. Validate successful and failed guest lockpick and probe attempts, simultaneous attempts by both players, key use followed by another activation, locked/trapped container transfer denial, host-triggered trap state, repeated unscripted activator events, lease change and reconnect. Verify old ordinary doors, container receipts, shared drops, collision and dialogue. Check MT_WORLD_INTERACTION_REGRESSION_OK after manually running transport tests. Do not distribute until builds and native tests pass. Next priority: native save/load and durable transfer recovery.

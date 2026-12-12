@@ -102,6 +102,7 @@ namespace MWWorld
 namespace MWBase
 {
     enum class MtContainerAction { Inspect, Take, Put, TakeAll };
+    enum class MtInteraction { Unlock = 1, Disarm = 2, Key = 3, Activate = 4 };
 
     /// \brief Interface for the World (implemented in MWWorld)
     class World
@@ -390,6 +391,8 @@ namespace MWBase
         virtual bool mtRequestGroundDrop(const MWWorld::Ptr&, int, float, float) { return false; }
         virtual bool mtDoorAccessAllowed(const MWWorld::Ptr&) const { return true; }
         virtual bool mtRequestDoor(const MWWorld::Ptr&) { return false; }
+        virtual bool mtNeedsInteractionRoute(const MWWorld::Ptr&) const { return false; }
+        virtual bool mtRequestInteraction(const MWWorld::Ptr&, MtInteraction) { return false; }
         virtual bool mtRecordActivatorUse(const MWWorld::Ptr&) { return true; }
         virtual std::uint32_t mtActivatorRevision(const MWWorld::Ptr&) const { return 0; }
         virtual void activateDoor(const MWWorld::Ptr& door) = 0;

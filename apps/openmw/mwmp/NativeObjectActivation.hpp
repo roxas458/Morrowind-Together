@@ -5,6 +5,16 @@
 
 namespace mwmp
 {
+    inline bool applyNativeActivatorRequest(MWBase::World& world, const MWWorld::Ptr& ptr,
+        const PlayerCell& cell, const ObjectState& request)
+    {
+        if (ptr.isEmpty() || !ptr.isInCell() || ptr.getType() != ESM::REC_ACTI
+            || !ptr.getClass().getScript(ptr).empty() || ptr.getRefData().getLuaScripts()) return false;
+        const auto local = captureObjectState(ptr, cell);
+        return local && sameInteractionTarget(*local, request, WorldInteraction::Activate)
+            && world.mtRecordActivatorUse(ptr); // event only: do not run the owner's player-context scripts
+    }
+
     inline bool applyNativeActivatorState(MWBase::World& world, const MWWorld::Ptr& ptr,
         const PlayerCell& cell, const ObjectState& target)
     {

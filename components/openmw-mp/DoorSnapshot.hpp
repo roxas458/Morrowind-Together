@@ -14,11 +14,14 @@ namespace mwmp
         std::int32_t lockLevel = 0;
         DoorMotion motion = DoorMotion::Idle;
         float angle = 0.f;
+        // Optional trap observation. Unknown is retained for legacy archives.
+        bool trapKnown = false, trapArmed = false;
         bool operator==(const DoorSnapshot&) const = default;
     };
     inline bool validDoorSnapshot(const DoorSnapshot& value)
     {
         if (!value.present) return value == DoorSnapshot{};
+        if (value.trapArmed && !value.trapKnown) return false;
         if (value.lockLevel < -1000000 || value.lockLevel > 1000000
             || static_cast<unsigned>(value.motion) > static_cast<unsigned>(DoorMotion::Closing)
             || !std::isfinite(value.angle) || value.angle < 0.f || value.angle > doorMaxAngle) return false;

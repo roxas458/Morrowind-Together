@@ -22,7 +22,8 @@ namespace mwmp
             || (!v.visits && !v.archive)) return false;
         if (!v.archive) return true;
         const auto& batch = *v.archive;
-        if (batch.sequence != 1 || batch.cell != v.cell || !validObjectBatch(batch)) return false;
+        if (batch.sequence != 1 || batch.cell != v.cell || batch.interaction != WorldInteraction::None
+            || !validObjectBatch(batch)) return false;
         return std::all_of(batch.objects.begin(), batch.objects.end(), [](const auto& object) {
             return (object.contentFile >= 0 || object.contentFile == sharedDropFile) && !object.activationRevision;
         });
@@ -53,7 +54,7 @@ namespace mwmp
 
         const CellProgress* observe(const ObjectBatch& batch)
         {
-            if (!validObjectBatch(batch)) return nullptr;
+            if (batch.interaction != WorldInteraction::None || !validObjectBatch(batch)) return nullptr;
             // Do not persist owner-scoped generated IDs or replayable activation counters.
             std::map<ObjectKey, ObjectState> observed;
             for (auto object : batch.objects)
@@ -96,10 +97,17 @@ namespace mwmp
                         it->second.container = value.container;
                         complete = false;
                     }
-                    if (it != observed.end() && value.kind == ObjectKind::Container
+                    if (it != observed.end() && (value.kind == ObjectKind::Container || value.kind == ObjectKind::Door)
                         && value.door.present && !it->second.door.present)
                     {
                         it->second.door = value.door;
+                        complete = false;
+                    }
+                    if (it != observed.end() && value.door.trapKnown && it->second.door.present
+                        && !it->second.door.trapKnown)
+                    {
+                        it->second.door.trapKnown = true;
+                        it->second.door.trapArmed = value.door.trapArmed;
                         complete = false;
                     }
                 }

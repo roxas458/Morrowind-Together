@@ -1,0 +1,3 @@
+# Morrowind Together 1.0.0 RC3.7 — Advanced Lockpicking & World Interaction Synchronization
+
+Development checkpoint, not a tested release. Adds cooperative guest lockpick-result, trap-disarm and key-use request routing through the server and native cell owner. Mirrors eligible trap-cleared and lock states, and rejects shared-container transfers while armed or locked. Adds unscripted activator event forwarding, not arbitrary remote script execution. Guest trap damage, rearming, scripted switches, server-side security rolls/key validation and confirmed skill/tool settlement remain incomplete. Protocol 58, world archive version 7. Back up saves; use matching builds. Tests added, not run; no automatic build or release.

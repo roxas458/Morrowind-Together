@@ -27,6 +27,21 @@ namespace mwmp
         return true;
     }
 
+    // Routed native result: compare the owner's current reference and expected
+    // lock/trap state again before mutating. Never execute a remote spell or script.
+    inline bool applyNativeSecurityResult(const MWWorld::Ptr& ptr, const PlayerCell& cell,
+        const ObjectState& request, WorldInteraction action)
+    {
+        if (!nativeSecurityObject(ptr)) return false;
+        const auto local = captureObjectState(ptr, cell);
+        if (!local || !sameInteractionTarget(*local, request, action)) return false;
+        auto& ref = ptr.getCellRef();
+        if (action == WorldInteraction::Key && ref.getKey().empty()) return false;
+        if (action == WorldInteraction::Unlock || action == WorldInteraction::Key) ref.unlock();
+        if (action == WorldInteraction::Disarm || action == WorldInteraction::Key) ref.setTrap(ESM::RefId());
+        return true;
+    }
+
     // Apply only explicit door metadata; no activation, trap, key or teleport action.
     inline bool applyNativeDoor(MWWorld::World& world, const MWWorld::Ptr& ptr,
         const PlayerCell& cell, const ObjectState& target, float elapsed)
@@ -50,6 +65,9 @@ namespace mwmp
             ptr.getCellRef().setLocked(target.door.locked);
             changed = true;
         }
+        if (target.door.trapKnown && !target.door.trapArmed && nativeSecurityObject(ptr)
+            && !ptr.getCellRef().getTrap().empty())
+        { ptr.getCellRef().setTrap(ESM::RefId()); changed = true; }
         if (!target.door.teleport)
             changed = world.syncMtDoorAngle(ptr, target.door.angle, elapsed) || changed;
         return changed;

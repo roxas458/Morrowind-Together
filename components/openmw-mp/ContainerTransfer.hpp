@@ -76,7 +76,7 @@ namespace mwmp
     {
         for (const auto& object : batch.objects)
             if (objectKey(object) == key && object.kind == ObjectKind::Container && object.enabled
-                && object.count && object.container.present && (allowLocked || !object.door.locked)
+                && object.count && object.container.present && (allowLocked || (!object.door.locked && !object.door.trapArmed))
                 && canonicalCellId(object.baseId) == canonicalCellId(base))
                 return &object;
         return nullptr;
@@ -239,7 +239,7 @@ namespace mwmp
                     }
                     else
                     {
-                        if (object.kind != ObjectKind::Container || !object.count || object.door.locked || plan.groundCount) return false;
+                        if (object.kind != ObjectKind::Container || !object.count || object.door.locked || object.door.trapArmed || plan.groundCount) return false;
                         object.container = plan.contents;
                     }
                     RakNet::BitStream encoded;

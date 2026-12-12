@@ -59,6 +59,18 @@ namespace mwmp
                 && eligibleGeneratedActivator(ptr)));
     }
 
+    inline bool nativeSecurityObject(const MWWorld::Ptr& ptr)
+    {
+        if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getCellRef().hasContentFile()
+            || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0
+            || ptr.getRefData().isDeletedByContentFile() || !ptr.getClass().getScript(ptr).empty()
+            || ptr.getRefData().getLuaScripts()) return false;
+        if (ptr.getType() == ESM::REC_CONT) return shareableContainerLock(ptr);
+        const auto& ref = ptr.getCellRef();
+        return ptr.getType() == ESM::REC_DOOR && ref.getOwner().empty()
+            && ref.getFaction().empty() && ref.getGlobalVariable().empty();
+    }
+
     inline std::optional<ObjectState> captureObjectState(const MWWorld::Ptr& ptr, const PlayerCell& cell)
     {
         if (ptr.isEmpty() || !ptr.isInCell() || captureCell(*ptr.getCell()->getCell()) != cell) return std::nullopt;
@@ -104,6 +116,11 @@ namespace mwmp
                 value.door.locked = ptr.getCellRef().isLocked();
                 value.door.lockLevel = ptr.getCellRef().getLockLevel();
             }
+        }
+        if (value.door.present && nativeSecurityObject(ptr))
+        {
+            value.door.trapKnown = true;
+            value.door.trapArmed = !ptr.getCellRef().getTrap().empty();
         }
         if (*kind == ObjectKind::Activator && ref.hasContentFile())
             value.activationRevision = MWBase::Environment::get().getWorld()->mtActivatorRevision(ptr);

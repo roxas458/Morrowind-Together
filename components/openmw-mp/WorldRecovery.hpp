@@ -52,7 +52,8 @@ namespace mwmp
             if (previous.contentFile == sharedDropFile) continue;
             const bool ground = previous.kind == ObjectKind::GroundItem;
             const bool container = previous.kind == ObjectKind::Container && previous.container.present;
-            const bool lock = previous.kind == ObjectKind::Container && previous.door.present;
+            const bool lock = (previous.kind == ObjectKind::Container || previous.kind == ObjectKind::Door)
+                && previous.door.present;
             if (!ground && !container && !lock) continue;
             const auto next = std::find_if(candidate.objects.begin(), candidate.objects.end(),
                 [&](const auto& value) { return objectKey(value) == objectKey(previous); });
@@ -65,7 +66,9 @@ namespace mwmp
                 return false;
             if (ground && next->count > previous.count) return false;
             if (container && next->container != previous.container) return false;
-            if (lock && next->door != previous.door) return false;
+            if (lock && (!next->door.present || next->door.locked != previous.door.locked
+                || next->door.lockLevel != previous.door.lockLevel
+                || (previous.door.trapKnown && (!next->door.trapKnown || next->door.trapArmed != previous.door.trapArmed)))) return false;
         }
         return true;
     }
@@ -93,6 +96,7 @@ namespace mwmp
             // Legacy archives did not record container lock metadata. Learn it
             // on the next validated lease rather than rejecting every old save.
             if (previous.kind == ObjectKind::Container && !previous.door.present) candidateState.door = {};
+            if (!previous.door.trapKnown) candidateState.door.trapKnown = candidateState.door.trapArmed = false;
             if (!sameObjectState(previous, candidateState)) return false;
         }
         // Generated objects are never restored from an archive; ignore them for the static

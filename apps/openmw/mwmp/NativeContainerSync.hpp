@@ -15,10 +15,16 @@ namespace mwmp
         if (ObjectKey{refNum.mContentFile, refNum.mIndex} != objectKey(target)
             || canonicalCellId(ptr.getCellRef().getRefId().toString()) != canonicalCellId(target.baseId)) return false;
         auto& ref = ptr.getCellRef();
-        if (ref.isLocked() == target.door.locked && ref.getLockLevel() == target.door.lockLevel) return false;
-        ref.setLockLevel(target.door.lockLevel);
-        ref.setLocked(target.door.locked);
-        return true;
+        bool changed = false;
+        if (ref.isLocked() != target.door.locked || ref.getLockLevel() != target.door.lockLevel)
+        {
+            ref.setLockLevel(target.door.lockLevel);
+            ref.setLocked(target.door.locked);
+            changed = true;
+        }
+        if (target.door.trapKnown && !target.door.trapArmed && !ref.getTrap().empty())
+        { ref.setTrap(ESM::RefId()); changed = true; }
+        return changed;
     }
 
     inline bool applyNativeContainer(const MWWorld::Ptr& ptr, const PlayerCell& cell, const ObjectState& target)

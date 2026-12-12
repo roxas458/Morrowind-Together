@@ -63,6 +63,7 @@ namespace mwmp
         };
         std::uint64_t playerSnapshotsSuppressed() const;
         bool requestDoor(const PlayerCell& cell, ObjectState door);
+        bool requestWorldInteraction(const PlayerCell& cell, ObjectState object, WorldInteraction action);
         std::vector<ObjectBatch> takeDoorRequests();
         bool publishObjects(const PlayerCell& cell, const std::vector<ObjectState>& objects, bool complete = false,
             bool suppressUnchanged = false);

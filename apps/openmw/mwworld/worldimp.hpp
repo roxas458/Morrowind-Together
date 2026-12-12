@@ -142,6 +142,7 @@ namespace MWWorld
 
         std::map<MWWorld::Ptr, MWWorld::DoorState> mDoorStates;
         std::function<bool(const Ptr&)> mMtDoorRequestHandler;
+        std::function<bool(const Ptr&, MWBase::MtInteraction)> mMtInteractionHandler;
         using ContainerHandler = std::function<bool(const Ptr&, MWBase::MtContainerAction, const Ptr&, int)>;
         ContainerHandler mMtContainerHandler;
         std::function<bool(const Ptr&)> mMtGroundTakeHandler;
@@ -510,6 +511,10 @@ namespace MWWorld
         void setMtGroundDropHandler(std::function<bool(const Ptr&, int, const ESM::Position&)> handler) { mMtGroundDropHandler = std::move(handler); }
         bool mtDoorAccessAllowed(const MWWorld::Ptr& ptr) const override;
         bool mtRequestDoor(const MWWorld::Ptr& ptr) override;
+        bool mtNeedsInteractionRoute(const Ptr& ptr) const override;
+        bool mtRequestInteraction(const Ptr& ptr, MWBase::MtInteraction action) override;
+        void setMtInteractionHandler(std::function<bool(const Ptr&, MWBase::MtInteraction)> handler)
+        { mMtInteractionHandler = std::move(handler); }
         void setMtDoorRequestHandler(std::function<bool(const Ptr&)> handler) { mMtDoorRequestHandler = std::move(handler); }
         bool mtRecordActivatorUse(const MWWorld::Ptr& ptr) override;
         std::uint32_t mtActivatorRevision(const MWWorld::Ptr& ptr) const override;

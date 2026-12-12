@@ -1045,7 +1045,7 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     RakNet::RakNetGUID claimed;
     ObjectBatch value;
     if (!input.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !input.Read(claimed)
-        || claimed != packet->guid || !readObjectBatch(input, value)
+        || claimed != packet->guid || !readObjectBatch(input, value) || value.interaction != WorldInteraction::None
         || !npcCellInScope(participant->second.value.cell, value.cell)
         || std::any_of(value.objects.begin(), value.objects.end(), [](const auto& object) {
             return object.contentFile == sharedDropFile; })) return;
@@ -1235,10 +1235,12 @@ void Networking::processDoorRequest(RakNet::Packet* packet)
     RakNet::RakNetGUID claimed;
     ObjectBatch request;
     if (!input.Read(type) || type != ID_MT_DOOR_REQUEST || !input.Read(claimed)
-        || claimed != packet->guid || !readObjectBatch(input, request) || !validDoorRequest(request)
+        || claimed != packet->guid || !readObjectBatch(input, request) || !validObjectRequest(request)
         || participant->second.value.cell != request.cell) return;
     const auto now = std::chrono::steady_clock::now();
     if (!authorityParticipant(packet->guid, now)) return;
+    const auto stats = previewStatistics.find(packet->guid);
+    if (stats != previewStatistics.end() && stats->second.value.values.dead) return;
     const auto previous = doorRequests.find(packet->guid);
     if (previous != doorRequests.end() && (request.sequence <= previous->second.first
         || now - previous->second.second < std::chrono::milliseconds(250))) return;
@@ -1249,7 +1251,8 @@ void Networking::processDoorRequest(RakNet::Packet* packet)
         if (key.first == packet->guid || key.second != request.cell) continue;
         const auto& wanted = request.objects.front();
         const auto match = std::find_if(entry.value.objects.begin(), entry.value.objects.end(),
-            [&](const auto& door) { return sameRequestedDoor(door, wanted); });
+            [&](const auto& door) { return request.interaction == WorldInteraction::None
+                ? sameRequestedDoor(door, wanted) : sameInteractionTarget(door, wanted, request.interaction); });
         if (match == entry.value.objects.end()) return;
         float distanceSquared = 0.f;
         for (unsigned i = 0; i < 3; ++i)
@@ -1260,7 +1263,8 @@ void Networking::processDoorRequest(RakNet::Packet* packet)
         if (!std::isfinite(distanceSquared) || distanceSquared > 512.f * 512.f) return;
         // Forward only the requested intent and the authority's known identity.
         auto approved = *match;
-        approved.door.motion = wanted.door.motion;
+        if (request.interaction == WorldInteraction::None) approved.door.motion = wanted.door.motion;
+        else approved.container = {};
         request.objects = {approved};
         RakNet::BitStream out;
         if (writeObjectBatch(out, packet->guid, request, 1024, ID_MT_DOOR_REQUEST))
