@@ -11,7 +11,8 @@ namespace mwmp
     inline std::optional<JournalRecord> nativeNextQuestStage(const std::string& quest, std::int32_t current,
         QuestTransition transition = QuestTransition::Advance)
     {
-        if (!validJournalId(quest) || current <= 0) return std::nullopt;
+        if (!validJournalId(quest) || current < 0 || ((current == 0) != (transition == QuestTransition::Start)))
+            return std::nullopt;
         const auto store = MWBase::Environment::get().getESMStore();
         const auto* dialogue = store->get<ESM::Dialogue>().search(ESM::RefId::stringRefId(quest));
         if (!dialogue || dialogue->mType != ESM::Dialogue::Journal) return std::nullopt;
@@ -39,13 +40,16 @@ namespace mwmp
     {
         const auto nativeId = ESM::RefId::stringRefId(id);
         const auto quest = journal.getQuests().find(nativeId);
-        if (quest == journal.getQuests().end() || quest->second.isFinished()) return std::nullopt;
-        const auto next = nativeNextQuestStage(id, quest->second.getIndex(), transition);
+        const bool start = transition == QuestTransition::Start;
+        if (start != (quest == journal.getQuests().end()) || (!start && quest->second.isFinished()))
+            return std::nullopt;
+        const auto next = nativeNextQuestStage(id, start ? 0 : quest->second.getIndex(), transition);
         if (!next || bindJournalRecord(*next, nativeJournalIndex) != JournalMatch::Known) return std::nullopt;
         // Internal quest records can include entries absent from the visible journal.
         const auto info = ESM::RefId::stringRefId(next->info);
-        for (const auto& entry : quest->second)
-            if (entry.mInfoId == info) return std::nullopt;
+        if (!start)
+            for (const auto& entry : quest->second)
+                if (entry.mInfoId == info) return std::nullopt;
         return planQuestStage(local, remote, id, *next, transition);
     }
 
@@ -58,7 +62,11 @@ namespace mwmp
             return QuestStageApply::Refused;
         const auto local = captureJournal(journal);
         const auto from = local.quests.find(id);
-        if (from == local.quests.end() || from->second.index != expectedCurrent) return QuestStageApply::Refused;
+        if (transition == QuestTransition::Start)
+        {
+            if (from != local.quests.end() || expectedCurrent != 0) return QuestStageApply::Refused;
+        }
+        else if (from == local.quests.end() || from->second.index != expectedCurrent) return QuestStageApply::Refused;
         const auto next = prepareNativeQuestStage(journal, local, remote, id, transition);
         if (!next || next->index != expectedNext) return QuestStageApply::Refused;
         const auto nativeId = ESM::RefId::stringRefId(id);

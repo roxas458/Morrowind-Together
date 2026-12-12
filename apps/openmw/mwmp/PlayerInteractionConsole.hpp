@@ -1,7 +1,7 @@
 #pragma once
 #include "ClientSession.hpp"
 #include "PlayerJournalCapture.hpp"
-#include "NativeQuestStage.hpp"
+#include "NativeQuestFollow.hpp"
 #include "WorldCapture.hpp"
 #include <components/openmw-mp/WorldTimeSync.hpp>
 #include "../mwgui/windowmanagerimp.hpp"
@@ -11,7 +11,8 @@
 
 namespace mwmp
 {
-    inline bool handleInteractionCommand(std::string_view command, ClientSession& session, MWGui::WindowManager& ui)
+    inline bool handleInteractionCommand(std::string_view command, ClientSession& session, MWGui::WindowManager& ui,
+        NativeQuestFollow& follow)
     {
         if (command != "/mt" && !command.starts_with("/mt ")) return false;
         const auto print = [&](const std::string& text) {
@@ -34,6 +35,7 @@ namespace mwmp
             print("World: /mt world | /mt weather | /mt globals | /mt cells | /mt recovery");
             print("Entities: /mt npcs | /mt npcstatus | /mt objects | /mt objectstatus | /mt netstats");
             print("Quests: /mt quests | /mt journal | /mt topics | /mt queststages | /mt questcompletions");
+            print("Follow journal entries with /mt questfollow <id> or stop with /mt questunfollow [id]");
             print("Quest actions: /mt questapply | /mt questfinish | /mt questrewards | /mt questauthority");
             print("Dialogue: /mt dialogues | /mt dialoguetopics | /mt dialoguechoices");
         }
@@ -94,6 +96,38 @@ namespace mwmp
             const auto lifecycle = session.objectLifecycleCounts();
             print("Replicas: " + std::to_string(lifecycle[0]) + ", spawned: " + std::to_string(lifecycle[1])
                 + ", despawned: " + std::to_string(lifecycle[2]) + ", conflicts: " + std::to_string(lifecycle[3]));
+        }
+        else if (command == "/mt questfollow" || command.starts_with("/mt questfollow ")
+            || command == "/mt questunfollow" || command.starts_with("/mt questunfollow "))
+        {
+            const bool stop = command.starts_with("/mt questunfollow");
+            const auto arg = command.find(' ', 4);
+            auto& chosen = follow.ids(session);
+            if (arg == std::string_view::npos)
+            {
+                if (stop) chosen.clear();
+                if (chosen.empty()) print("No quests followed.");
+                for (const auto& id : chosen) print("Following " + id);
+                return true;
+            }
+            const auto id = canonicalInventoryId(command.substr(arg + 1));
+            if (!validJournalId(id)) { print("Use an ID listed by /mt quests."); return true; }
+            if (stop)
+            {
+                chosen.erase(id);
+                print("Stopped following " + id);
+                return true;
+            }
+            if (!session.worldReplayReady() || !rewardCaptureEnabled
+                || MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_Running)
+            { print("Load a character and wait for world synchronization."); return true; }
+            const auto store = MWBase::Environment::get().getESMStore();
+            const auto* record = store->get<ESM::Dialogue>().search(ESM::RefId::stringRefId(id));
+            if (!record || record->mType != ESM::Dialogue::Journal || chosen.size() >= maxJournalQuests)
+            { print("Unknown journal ID or too many followed quests."); return true; }
+            chosen.insert(id);
+            print("Following " + id + " for this character and session. Simple journal entries only."
+                " Finish manually. No item or script replay.");
         }
         else if (command == "/mt quests")
         {

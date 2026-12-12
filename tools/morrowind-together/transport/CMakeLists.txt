@@ -49,3 +49,7 @@ add_test(NAME mt-transfer-test COMMAND mt-transfer-test)
 add_executable(mt-pose-test pose_test.cpp)
 target_link_libraries(mt-pose-test PRIVATE morrowind-together-transport)
 add_test(NAME mt-pose-test COMMAND mt-pose-test)
+
+add_executable(mt-quest-test quest_test.cpp)
+target_link_libraries(mt-quest-test PRIVATE morrowind-together-transport)
+add_test(NAME mt-quest-test COMMAND mt-quest-test)

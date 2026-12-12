@@ -1045,6 +1045,7 @@ void OMW::Engine::go()
     prepareEngine();
 #ifdef MT_CLIENT_INTEGRATION
     mwmp::NativeDialogueGate mtDialogue;
+    mwmp::NativeQuestFollow mtFollow;
     if (mMtPort != 0)
     {
         Log(Debug::Info) << "MT_ENGINE_RESOURCES_READY";
@@ -1107,8 +1108,8 @@ void OMW::Engine::go()
             return false;
         });
         mMtRemoteView = std::make_unique<mwmp::RemotePlayerView>(*mWorld->getRenderingManager()->getLightRoot(), *mResourceSystem);
-        mWindowManager->setInteractiveConsoleHandler([this](std::string_view command) {
-            return mMtSession && mwmp::handleInteractionCommand(command, *mMtSession, *mWindowManager);
+        mWindowManager->setInteractiveConsoleHandler([this, &mtFollow](std::string_view command) {
+            return mMtSession && mwmp::handleInteractionCommand(command, *mMtSession, *mWindowManager, mtFollow);
         });
         Log(Debug::Info) << "MT_ENGINE_SESSION_READY: handshake sent; preview only";
     }
@@ -1729,6 +1730,18 @@ void OMW::Engine::go()
                     const auto journal = MWBase::Environment::get().getJournal();
                     auto journalValues = mwmp::captureJournal(*journal);
                     mwmp::rewardLedger.attach(journalValues);
+                    if (!mWindowManager->isGuiMode() && !mWindowManager->isInteractiveMessageBoxActive()
+                        && !mtDialogue.pending() && !mMtSession->pendingTransfer())
+                    {
+                        if (const auto result = mtFollow.update(*mMtSession, *journal, journalValues))
+                        {
+                            if (*result != mwmp::QuestStageApply::Applied)
+                                mWindowManager->messageBox("[MT] Journal follow stopped. Check your journal.",
+                                    MWGui::ShowInDialogueMode_Never);
+                            journalValues = mwmp::captureJournal(*journal);
+                            mwmp::rewardLedger.attach(journalValues);
+                        }
+                    }
                     mMtSession->publishJournal(journalValues);
                     mtNextJournal = now + std::chrono::seconds(1);
                 }

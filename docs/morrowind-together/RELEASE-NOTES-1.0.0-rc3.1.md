@@ -10,6 +10,12 @@ A transaction uses the original connection ID, a sequence, cell and inventory re
 
 Only deterministic unowned, unlocked, unscripted, non-respawning static ESM3 containers without traps or organic flags are candidates. Limits include 16 distinct simple records per container, 128 aggregate IDs per character and 64 captured objects per cell. Individual ownership, charges, souls, equipment state, enchantments, scripts, random loot and restocking require additional support. The server checks aggregate inventory quantities supplied by trusted clients. It has no independent ESM simulation. Same-character continuity, saving or loading during transfers, server or client process loss, native inventory changes racing confirmation and persistent receipts across restarts remain release blockers. Stop testing and retain logs on MT_CONTAINER_TRANSFER_REVIEW.
 
+## Opt-in quest journal
+
+Back up your test save. Use /mt quests to find the journal ID, then /mt questfollow <id> on each character who wants to receive journal entries for that quest. Use /mt questfollow to list, /mt questunfollow <id> to stop one and /mt questunfollow to stop all. Consent resets on character load and connection changes. An entry already written to the native journal stays there.
+
+The client waits for its own acknowledged journal, a fresh active server authority and an exact remote history. Only one unambiguous first entry or immediate next entry can be inserted per tick. Changed branches, gaps, incomplete histories, observed rewards on the proposed stage and terminal entries stop automatic progression. /mt questapply and /mt questfinish remain manual tools. Journal insertion triggers the normal local Lua notification. A journal entry can affect scripts and does not prove that conditions, required items or world changes match. Do not follow personal or branching quests.
+
 ## Conversations
 
 Two players can talk to different actors. For the same static ESM3 reference the server grants the first opening and rejects a conflicting one. Retry after the first conversation closes. Ordinary activations and scripted greetings through the native dialogue window wait for confirmation. The client resolves the actor again and checks cell, identity, distance, life state and current GUI mode. Opening times out after two seconds. A granted conversation needs a heartbeat every second and expires after three seconds without renewal.
