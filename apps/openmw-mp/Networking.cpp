@@ -1156,15 +1156,14 @@ bool Networking::commitContainerTransfer(const ContainerTransfer& request, RakNe
     // Networking runs on one thread. Never acknowledge a change until the configured
     // world save has been replaced successfully. Leave lease times and owner sequences alone.
     const bool dirty = worldStorageDirty;
-    auto previous = transferReceipts.extract(request.origin);
-    transferReceipts.emplace(request.origin, TransferReceipt{request, TransferStatus::Accepted, now});
+    const auto key = receiptKey(request);
+    if (!transferReceipts.emplace(key, TransferReceipt{request, TransferStatus::Accepted, now}).second) return false;
     std::swap(cell->second, staged);
     worldStorageDirty = true;
     if (!flushWorldStorage())
     {
         std::swap(cell->second, staged);
-        transferReceipts.erase(request.origin);
-        if (previous) transferReceipts.insert(std::move(previous));
+        transferReceipts.erase(key);
         worldStorageDirty = dirty;
         return false;
     }
@@ -1201,23 +1200,34 @@ void Networking::processContainerTransfer(RakNet::Packet* packet)
         || (mode != TransferStatus::Request && mode != TransferStatus::Query)
         || (mode == TransferStatus::Request && request.origin != claimed.g)) return;
 
-    // Only one outstanding operation per client. Keep its last receipt across
-    // disconnects. A reconnect may check the outcome, never submit the old debit again.
-    const auto old = transferReceipts.find(request.origin);
+    // Exact historical keys survive later operations and persistent restarts.
+    // Unknown or reused sequence numbers never submit a historical debit again.
+    const auto key = receiptKey(request);
+    const auto old = transferReceipts.find(key);
     TransferStatus result = TransferStatus::Unknown;
-    if (mode == TransferStatus::Query || (old != transferReceipts.end()
-        && request.sequence <= old->second.request.sequence))
+    if (old != transferReceipts.end())
+        result = lookupTransfer(old->second, request);
+    else if (mode == TransferStatus::Request && newerTransferSequence(transferReceipts, request))
     {
-        if (old != transferReceipts.end()) result = lookupTransfer(old->second, request);
-    }
-    else if (old != transferReceipts.end() || transferReceipts.size() < maxTransferReceipts)
-    {
-        result = commitContainerTransfer(request, claimed, now) ? TransferStatus::Accepted : TransferStatus::Conflict;
-        if (result == TransferStatus::Conflict)
+        if (transferReceipts.size() < maxTransferReceipts)
         {
-            transferReceipts.insert_or_assign(request.origin, TransferReceipt{request, result, now});
-            worldStorageDirty = true;
+            result = commitContainerTransfer(request, claimed, now) ? TransferStatus::Accepted : TransferStatus::Conflict;
+            if (result == TransferStatus::Conflict)
+            {
+                const bool dirty = worldStorageDirty;
+                transferReceipts.emplace(key, TransferReceipt{request, result, now});
+                worldStorageDirty = true;
+                // A definitive rejection must also survive a persistent restart.
+                if (!flushWorldStorage())
+                {
+                    transferReceipts.erase(key);
+                    worldStorageDirty = dirty;
+                    result = TransferStatus::Unknown;
+                }
+            }
         }
+        else
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_WARN, "MT_TRANSFER_HISTORY_FULL; preserve world archive; new transfers refused");
     }
     RakNet::BitStream out;
     if (writeTransfer(out, peer->GetMyGUID(), result, request))
@@ -1577,7 +1587,7 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     cellProgress.cells = std::move(loaded.cells);
     transferReceipts = std::move(loaded.receipts);
     const auto now = std::chrono::steady_clock::now();
-    for (auto& [origin, receipt] : transferReceipts)
+    for (auto& [key, receipt] : transferReceipts)
     {
         receipt.received = now;
         if (receipt.status == TransferStatus::Accepted)
@@ -1654,11 +1664,11 @@ int Networking::mainLoop(bool headless, const std::function<void()>& discoveryTi
         if (sharedWorld.expire(questNow)) broadcastSharedWorld();
         if (questNow >= nextReceiptExpiry)
         {
-            // Periodic pruning keeps the per-packet lookup logarithmic even
-            // for a full archive. A restart grants one new recovery window.
-            if (std::erase_if(transferReceipts, [&](const auto& entry) {
+            // A persistent server must not discard receipt evidence by age.
+            // Session-only servers retain the original disconnected expiry policy.
+            if (worldStoragePath.empty() && std::erase_if(transferReceipts, [&](const auto& entry) {
                     return questNow - entry.second.received > std::chrono::minutes(10)
-                        && !previewPlayers.contains(RakNet::RakNetGUID(entry.first));
+                        && !previewPlayers.contains(RakNet::RakNetGUID(entry.first.first));
                 })) worldStorageDirty = true;
             nextReceiptExpiry = questNow + std::chrono::seconds(5);
         }

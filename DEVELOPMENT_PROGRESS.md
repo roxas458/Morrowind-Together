@@ -71,6 +71,13 @@ Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 comm
 - After a native save commit, archive the journal next to that exact save with byte length and FNV-1a fingerprint before removing the live fence. Keep earlier checkpoint evidence, refuse direct loading of backup/stage extensions in multiplayer, and do not reuse deleted slot names that still have recovery artifacts.
 - No protocol or native save format change. No automatic inventory grants, durable world identity linkage, full host world import/export, or automated rollback. The archive is diagnostic only and does not guarantee fsync/power-loss durability. Preserve server and client files for reconciliation. Added filesystem regression source; full engine build and multiplayer tests not run.
 
+## RC4.2 development — persistent receipt history and offline audit (partial)
+
+- World archive v8 retains exact (origin GUID, sequence) receipt keys and accepts older v1–v7 archives. Persistent servers stop age-based eviction; up to 16384 receipts subject to existing 24 MiB archive limit. New transfers fail closed when full; no automatic compaction. Older versions cannot open v8 archives. Back up before migration.
+- Accepted receipts and cell mutations are committed together; rejection receipts also flush before a definitive conflict response. Older and mismatched requests cannot submit historical debits. Restoring the archive reconstructs protected container keys from all retained accepted receipts. No wire protocol change.
+- New offline server command --mt-audit-recovery compares MT2 client request fields against the selected archive, reporting accepted/conflict, mismatch, missing or legacy unverified. It makes no writes and grants no items; it does not establish ownership, verify the checkpoint fingerprint or prove world identity beyond the explicitly supplied archive identity.
+- Full native host world import/export, unvisited cells, durable character identity, cross-peer atomic checkpoints and automatic recovery remain open. No build or multiplayer test run; source regression fixtures added.
+
 ## Outstanding release blockers
 
 1. Durable client-side transfer escrow across process termination and backup rollback; atomic native settlement and a recovery UX. Current quarantine is deliberately conservative, not recovery. Unsupported inventories, scripted/restocking containers, corpses and ground transactions still need real synchronization.

@@ -35,6 +35,7 @@
 #include "Player.hpp"
 #include "Networking.hpp"
 #include "WorldStorageTest.hpp"
+#include "RecoveryAudit.hpp"
 #include <components/openmw-mp/RuntimeBudget.hpp>
 #include "MasterClient.hpp"
 #include "Utils.hpp"
@@ -224,6 +225,24 @@ int main(int argc, char *argv[])
         catch (const std::exception& e)
         {
             std::cerr << "World snapshot operation failed: " << e.what() << std::endl;
+            return 1;
+        }
+    }
+    if (argc == 5 && std::string_view(argv[1]) == "--mt-audit-recovery")
+    {
+        try
+        {
+            PersistentWorld state;
+            if (readPersistentWorld(std::filesystem::path(argv[2]), argv[3], state) != WorldStorageStatus::Valid)
+                throw std::runtime_error("Invalid or incompatible world save");
+            const bool matched = auditRecoveryJournal(std::filesystem::path(argv[4]), state, std::cout);
+            std::cout << "MT_RECOVERY_AUDIT " << (matched ? "REQUESTS_MATCH" : "REVIEW_REQUIRED")
+                << "; diagnostic only; no character or world changes made\n";
+            return matched ? 0 : 2;
+        }
+        catch (const std::exception& e)
+        {
+            std::cerr << "Recovery audit failed: " << e.what() << '\n';
             return 1;
         }
     }

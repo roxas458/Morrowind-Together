@@ -12,9 +12,23 @@
 #include <stdexcept>
 #include <vector>
 #include <string_view>
+#include <iterator>
+#include <limits>
 
 namespace mwmp
 {
+    using TransferReceiptKey = std::pair<RemotePlayerId, std::uint32_t>;
+    using TransferReceiptHistory = std::map<TransferReceiptKey, TransferReceipt>;
+    inline TransferReceiptKey receiptKey(const ContainerTransfer& request) { return {request.origin, request.sequence}; }
+
+    inline bool newerTransferSequence(const TransferReceiptHistory& history, const ContainerTransfer& request)
+    {
+        const auto next = history.upper_bound({request.origin, std::numeric_limits<std::uint32_t>::max()});
+        if (next == history.begin()) return true;
+        const auto last = std::prev(next);
+        return last->first.first != request.origin || last->first.second < request.sequence;
+    }
+
     struct PersistentWorld
     {
         SharedWorld world;
@@ -24,12 +38,13 @@ namespace mwmp
         PersistentQuests quests;
         // The original transport number is an idempotency key only. No live
         // sessions, inventory grants, timestamps or leases are restored.
-        std::map<RemotePlayerId, TransferReceipt> receipts;
+        TransferReceiptHistory receipts;
     };
     using WorldStorageBytes = std::vector<unsigned char>;
     inline constexpr std::string_view worldStorageMagic = "MTWORLD1";
-    inline constexpr std::uint32_t worldStorageVersion = 7;
-    inline constexpr unsigned maxTransferReceipts = 4096;
+    inline constexpr std::uint32_t worldStorageVersion = 8;
+    inline constexpr unsigned maxTransferReceipts = 16384;
+    inline constexpr unsigned legacyMaxTransferReceipts = 4096;
     inline constexpr std::size_t maxWorldStorageBytes = 24u * 1024u * 1024u;
     inline constexpr unsigned maxStorageRecordBytes = maxJournalPacketBytes;
     enum class WorldStorageStatus { Missing, Valid, Invalid, WrongIdentity, UnsupportedVersion };
@@ -107,10 +122,10 @@ namespace mwmp
             if (!validPersistentQuest(id, values) || !writeJournal(packet, diskGuid, {1, values})
                 || !appendStoragePacket(out, packet)) return false;
         }
-        for (const auto& [origin, receipt] : state.receipts)
+        for (const auto& [key, receipt] : state.receipts)
         {
             RakNet::BitStream packet;
-            if (origin != receipt.request.origin
+            if (key != receiptKey(receipt.request)
                 || (receipt.status != TransferStatus::Accepted && receipt.status != TransferStatus::Conflict)
                 || !writeTransfer(packet, diskGuid, receipt.status, receipt.request)
                 || !appendStoragePacket(out, packet)) return false;
@@ -140,7 +155,7 @@ namespace mwmp
         if (stored != identity) return Status::WrongIdentity;
         pos += idLength;
         const auto limit = maxWeatherRegions + maxProgressCells + 2 + (version >= 2 ? maxAuthorityQuests : 0)
-            + (version >= 3 ? maxTransferReceipts : 0);
+            + (version >= 8 ? maxTransferReceipts : version >= 3 ? legacyMaxTransferReceipts : 0);
         if (!storageReadU32(bytes, pos, count) || count > limit || pos > end) return Status::Invalid;
         PersistentWorld state;
         const RakNet::RakNetGUID diskGuid{};
@@ -188,11 +203,16 @@ namespace mwmp
             else if (type == ID_MT_CONTAINER_TRANSFER && version >= 3)
             {
                 TransferReceipt receipt{};
-                if (state.receipts.size() >= maxTransferReceipts || length > maxTransferPacketBytes
+                if (state.receipts.size() >= (version >= 8 ? maxTransferReceipts : legacyMaxTransferReceipts) || length > maxTransferPacketBytes
                     || !readTransfer(in, receipt.status, receipt.request)
                     || (receipt.status != TransferStatus::Accepted && receipt.status != TransferStatus::Conflict))
                     return Status::Invalid;
-                const auto key = receipt.request.origin;
+                const auto key = receiptKey(receipt.request);
+                if (version < 8)
+                {
+                    const auto prior = state.receipts.lower_bound({key.first, 0});
+                    if (prior != state.receipts.end() && prior->first.first == key.first) return Status::Invalid;
+                }
                 if (!state.receipts.emplace(key, std::move(receipt)).second) return Status::Invalid;
             }
             else return Status::Invalid;

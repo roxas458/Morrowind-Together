@@ -148,7 +148,7 @@ namespace  mwmp
         void processContainerTransfer(RakNet::Packet* packet);
         bool commitContainerTransfer(const ContainerTransfer& request, RakNet::RakNetGUID sender,
             std::chrono::steady_clock::time_point now);
-        std::map<RemotePlayerId, TransferReceipt> transferReceipts;
+        TransferReceiptHistory transferReceipts;
         std::map<PlayerCell, std::set<ObjectKey>> transferredContainers;
         void expireObjectAuthority(std::chrono::steady_clock::time_point now);
         void releaseObjectAuthority(RakNet::RakNetGUID owner, const PlayerCell& cell, std::uint32_t sequence);

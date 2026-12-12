@@ -1,6 +1,7 @@
 #pragma once
 #include <components/openmw-mp/WorldStorage.hpp>
 #include <source_location>
+#include "RecoveryAudit.hpp"
 
 namespace mwmp
 {
@@ -128,6 +129,42 @@ namespace mwmp
         bytes.resize(bytes.size() - 4);
         storageU32(bytes, worldStorageChecksum(bytes, bytes.size()));
         requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::UnsupportedVersion);
+        // RC4.2 preserves multiple exact receipts for the same transport origin.
+        auto history = state;
+        ContainerTransfer first{17, 1, cell, {0, 99}, "fixture-item", 2, 1, ContainerOp::GroundTake, "fixture-item", 1};
+        auto second = first; second.sequence = 2; second.cellRevision = 3;
+        requireWorldStorageTest(validTransfer(first) && validTransfer(second));
+        history.receipts.emplace(receiptKey(first), TransferReceipt{first, TransferStatus::Accepted, {}});
+        history.receipts.emplace(receiptKey(second), TransferReceipt{second, TransferStatus::Conflict, {}});
+        requireWorldStorageTest(!newerTransferSequence(history.receipts, first) && !newerTransferSequence(history.receipts, second));
+        auto third = second; third.sequence = 3;
+        requireWorldStorageTest(newerTransferSequence(history.receipts, third));
+        const auto historyPath = directory / "receipt-history.mtw";
+        savePersistentWorld(historyPath, identity, history);
+        requireWorldStorageTest(readPersistentWorld(historyPath, identity, loaded) == Status::Valid
+            && loaded.receipts.size() == 2 && lookupTransfer(loaded.receipts.at(receiptKey(first)), first) == TransferStatus::Accepted
+            && lookupTransfer(loaded.receipts.at(receiptKey(second)), second) == TransferStatus::Conflict);
+        const auto record = std::string("MT2 17 1 2 ") + ClientSaveFence::hex(
+            "server localhost 25565\nbase-save \n" + recoveryRequestFields(first));
+        requireWorldStorageTest(matchRecoveryLine(record, loaded.receipts) == RecoveryMatch::Accepted);
+        requireWorldStorageTest(matchRecoveryLine("MT1 17 1 2", loaded.receipts) == RecoveryMatch::LegacyUnverified);
+        requireWorldStorageTest(matchRecoveryLine("MT1 17 99 2", loaded.receipts) == RecoveryMatch::Missing);
+        requireWorldStorageTest(matchRecoveryLine("MT2 17 1 2 zz", loaded.receipts) == RecoveryMatch::Malformed);
+        auto different = first; different.count = 2;
+        requireWorldStorageTest(matchRecoveryLine(std::string("MT2 17 1 2 ") + ClientSaveFence::hex(
+            "server localhost 25565\nbase-save \n" + recoveryRequestFields(different)), loaded.receipts) == RecoveryMatch::Mismatch);
+        // Old format supports one receipt per origin; duplicate origins are not a valid v7 archive.
+        requireWorldStorageTest(encodePersistentWorld(history, identity, bytes));
+        bytes[worldStorageMagic.size()] = 7;
+        bytes.resize(bytes.size() - 4);
+        storageU32(bytes, worldStorageChecksum(bytes, bytes.size()));
+        requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::Invalid);
+        history.receipts.erase(receiptKey(second));
+        requireWorldStorageTest(encodePersistentWorld(history, identity, bytes));
+        bytes[worldStorageMagic.size()] = 7;
+        bytes.resize(bytes.size() - 4);
+        storageU32(bytes, worldStorageChecksum(bytes, bytes.size()));
+        requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::Valid && loaded.receipts.size() == 1);
         // Keep the valid primary intact even if a different world occupies its backup path.
         const auto other = directory / "other.mtw";
         savePersistentWorld(other, "different-profile", state);
