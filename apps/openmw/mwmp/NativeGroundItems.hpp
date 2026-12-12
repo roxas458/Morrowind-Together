@@ -116,7 +116,8 @@ namespace mwmp
                     for (const auto& [key, replica] : mSharedDrops) tracked.insert(replica.identity);
                     std::vector<MWWorld::Ptr> orphaned;
                     store->forEach([&](const MWWorld::Ptr& ptr) {
-                        if (ptr.getRefData().isMtObjectReplica() && !ptr.getCellRef().hasContentFile()
+                        if (ptr.getRefData().isMtObjectReplica() && ptr.getType() != ESM::REC_NPC_
+                            && ptr.getType() != ESM::REC_CREA && !ptr.getCellRef().hasContentFile()
                             && ptr.getCellRef().getCount() > 0 && !tracked.contains(ptr.mRef)) orphaned.push_back(ptr);
                         return true;
                     });

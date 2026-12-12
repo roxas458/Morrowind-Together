@@ -230,7 +230,7 @@ namespace mwmp
     // Prefer a committed generation. Recover a verified staged file only when neither
     // committed generation is valid. Never silently overwrite another world or a future format.
     inline WorldLoadSource loadPersistentWorld(const std::filesystem::path& path, std::string_view identity,
-        PersistentWorld& result)
+        PersistentWorld& result, bool allowRollback = false)
     {
         namespace fs = std::filesystem;
         using Status = WorldStorageStatus;
@@ -252,12 +252,17 @@ namespace mwmp
         }
         if (previous == Status::Valid)
         {
+            if (!allowRollback)
+                throw std::runtime_error("Primary world unavailable; backup rollback requires explicit administrator approval");
             result = std::move(backupState);
             return WorldLoadSource::Backup;
         }
         if (staged == Status::Valid || stagedBackup == Status::Valid)
         {
             const bool useStaged = staged == Status::Valid;
+            if (!allowRollback && (!useStaged || primary != Status::Missing
+                || previous != Status::Missing || stagedBackup != Status::Missing))
+                throw std::runtime_error("Ambiguous world recovery generations; explicit administrator approval required");
             // Atomic rename in the same directory; no truncation of the recovery source.
             fs::rename(useStaged ? temporary : backupTemp, path);
             result = useStaged ? std::move(stagedState) : std::move(stagedBackupState);

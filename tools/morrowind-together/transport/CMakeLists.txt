@@ -53,3 +53,9 @@ add_test(NAME mt-pose-test COMMAND mt-pose-test)
 add_executable(mt-quest-test quest_test.cpp)
 target_link_libraries(mt-quest-test PRIVATE morrowind-together-transport)
 add_test(NAME mt-quest-test COMMAND mt-quest-test)
+
+# Filesystem-only tests; no engine or network dependency.
+add_executable(mt-save-checkpoint-test save_checkpoint_test.cpp)
+target_compile_features(mt-save-checkpoint-test PRIVATE cxx_std_20)
+target_include_directories(mt-save-checkpoint-test PRIVATE "${MT_ROOT}")
+add_test(NAME mt-save-checkpoint-test COMMAND mt-save-checkpoint-test)

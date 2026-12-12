@@ -41,6 +41,8 @@ std::string_view MWState::getFirstGameFile(const std::vector<std::string>& conte
 
 void MWState::Character::addSlot(const std::filesystem::path& path, const std::string& game)
 {
+    // Transaction stages and backups are recovery files, not playable slots.
+    if (path.extension() != ".omwsave" || !std::filesystem::is_regular_file(path)) return;
     Slot slot;
     slot.mPath = path;
     slot.mTimeStamp = std::filesystem::last_write_time(path);

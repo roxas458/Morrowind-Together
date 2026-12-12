@@ -4,6 +4,7 @@
 #include "mwmp/RemotePlayerView.hpp"
 #include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <components/openmw-mp/RuntimeBudget.hpp>
+#include <components/openmw-mp/ClientSaveFence.hpp>
 #include "mwmp/PlayerMotionCapture.hpp"
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerJournalCapture.hpp"
@@ -1049,8 +1050,12 @@ void OMW::Engine::go()
     mwmp::NativeQuestFollow mtFollow;
     std::uint64_t mtTransferGame = 0;
     auto mtLoadedGame = mStateManager->gameGeneration();
+    mwmp::ClientSaveFence mtSaveFence(mCfgMgr.getUserDataPath() / "mt-uncheckpointed-transfers.log");
+    bool mtReconnectAfterLoad = false;
     if (mMtPort != 0)
     {
+        if (!mMtRemoteValidation && mtSaveFence.blocked())
+            throw std::runtime_error("[MT] An uncheckpointed multiplayer inventory transfer remains. Preserve the character saves, server archive and mt-uncheckpointed-transfers.log for recovery. Multiplayer connection refused; singleplayer is still available.");
         Log(Debug::Info) << "MT_ENGINE_RESOURCES_READY";
         mwmp::ClientManifest manifest;
         for (const auto& name : mContentFiles)
@@ -1070,14 +1075,43 @@ void OMW::Engine::go()
             return mMtSession && !mMtRemoteValidation
                 && mtDialogue.intercept(*mMtSession, *mWorld, *mWindowManager, actor);
         });
-        mStateManager->setMtTransferGuard([this, &mtTransferGame](bool saving) {
-            if (!mMtSession || !mMtSession->pendingTransfer() || mtTransferGame != mStateManager->gameGeneration())
-                return false;
-            // A disconnected or ended game can still be abandoned. A later
-            // receipt must never be applied to the newly loaded character.
-            if (!saving && (!mMtSession->isConnected()
-                || mStateManager->getState() != MWBase::StateManager::State_Running)) return false;
+        mStateManager->setMtExactSaveContent(!mMtRemoteValidation);
+        if (!mMtRemoteValidation)
+        {
+            mMtSession->setTransferCheckpointHook([&mtSaveFence](const mwmp::ContainerTransfer& request) {
+                const bool recorded = mtSaveFence.record(request.origin, request.sequence, request.cellRevision);
+                if (!recorded) Log(Debug::Error) << "MT_TRANSFER_CHECKPOINT_WRITE_FAILED";
+                return recorded;
+            });
+            mStateManager->setMtCheckpointSaved([this, &mtSaveFence] {
+                if (!mMtSession || mMtSession->pendingTransfer()) return;
+                if (!mtSaveFence.checkpointSaved())
+                    Log(Debug::Error) << "MT_TRANSFER_CHECKPOINT_CLEAR_FAILED; preserve the recovery marker";
+            });
+        }
+        mStateManager->setMtTransferGuard([this, &mtTransferGame, &mtSaveFence](bool saving) {
+            if (!mMtSession) return false;
             const auto* transfer = mMtSession->pendingTransfer();
+            if (!transfer)
+            {
+                if (!saving && !mMtRemoteValidation && mtSaveFence.blocked())
+                {
+                    mWindowManager->messageBox("[MT] Save the settled character before loading or starting another game.", MWGui::ShowInDialogueMode_Never);
+                    return true;
+                }
+                if (saving && !mMtRemoteValidation && mMtSession->isConnected() && !mMtSession->worldReplayReady())
+                {
+                    mWindowManager->messageBox("[MT] Wait for the shared world to synchronize before saving.", MWGui::ShowInDialogueMode_Never);
+                    return true;
+                }
+                return false;
+            }
+            // Never abandon a reservation by loading another character, even offline.
+            if (mtTransferGame != mStateManager->gameGeneration())
+            {
+                mWindowManager->messageBox("[MT] Unresolved transfer belongs to another game; preserve recovery files.", MWGui::ShowInDialogueMode_Never);
+                return true;
+            }
             mWindowManager->messageBox(transfer->settlementFailed
                 ? "[MT] Inventory settlement failed. Preserve the server save and logs; manual recovery required."
                 : transfer->status == mwmp::TransferStatus::Unknown
@@ -1250,6 +1284,25 @@ void OMW::Engine::go()
             if (mtNativeActorProbe.configure(base))
                 Log(Debug::Info) << "MT_NATIVE_ACTOR_PROBE_ENABLED";
     mwmp::ActivationObservations mtActivations;
+    // Clear native replicas while their old world still exists, then require
+    // a new handshake before publishing the replacement character.
+    mtLoadedGame = mStateManager->gameGeneration();
+    if (mMtSession)
+        mStateManager->setMtBeforeWorldReset([&] {
+            mtReconnectAfterLoad = mtReconnectAfterLoad || mMtSession->isConnected();
+            mtDialogue.reset(*mWindowManager);
+            mWorld->pruneMtRemoteCollisions({});
+            mtNativeActorProbe.clear(*mWorld);
+            mtGroundItems.clear(*mWorld);
+            mtNpcLifecycle.clear(*mWorld);
+            mtNpcPoseTracks.clear();
+            mtActivations.clear();
+            mMechanicsManager->clearMtNpcMotion();
+            mwmp::clearRewardObservations();
+            if (mMtRemoteView) mMtRemoteView->update({}, {}, 0.f);
+            mMtSession->disconnect();
+            mWorld->setMtContainerAuthority(true, {});
+        });
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
     bool mtWasConnected = mMtSession && mMtSession->isConnected();
@@ -1300,6 +1353,12 @@ void OMW::Engine::go()
         const auto mtRuntimeStart = mwmp::RuntimeClock::now();
         if (mMtSession)
         {
+            if (mtReconnectAfterLoad && mStateManager->getState() == MWBase::StateManager::State_Running)
+            {
+                mtReconnectAfterLoad = false;
+                if (mMtSession->reconnect() != 0)
+                    Log(Debug::Warning) << "MT_SAVE_RECONNECT_FAILED; /mt reconnect is available";
+            }
             const bool connected = mMtSession->poll();
             if (mtLoadedGame != mStateManager->gameGeneration())
             {
@@ -2093,6 +2152,10 @@ void OMW::Engine::go()
     if (mMtSession)
     {
         mStateManager->setMtTransferGuard({});
+        mStateManager->setMtBeforeWorldReset({});
+        mStateManager->setMtCheckpointSaved({});
+        mStateManager->setMtExactSaveContent(false);
+        mMtSession->setTransferCheckpointHook({});
         mWindowManager->setMtDialogueHandler({});
         mWindowManager->setInteractiveConsoleHandler({});
         mWorld->setMtContainerHandler({});

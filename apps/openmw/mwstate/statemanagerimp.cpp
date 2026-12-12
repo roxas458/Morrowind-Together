@@ -1,6 +1,7 @@
 #include "statemanagerimp.hpp"
 
 #include <filesystem>
+#include <algorithm>
 
 #include <SDL_clipboard.h>
 
@@ -49,9 +50,46 @@
 #include "../mwscript/globalscripts.hpp"
 
 #include "quicksavemanager.hpp"
+#include "SaveFileTransaction.hpp"
+
+namespace
+{
+    // Structural preflight only. Native deserialization remains the authority
+    // for the original OpenMW format and records.
+    ESM::SavedGame preflightSave(const std::filesystem::path& path)
+    {
+        if (!std::filesystem::is_regular_file(path)) throw std::runtime_error("Save is not a regular file");
+        ESM::ESMReader reader;
+        reader.open(path);
+        const auto version = reader.getFormatVersion();
+        if (version < ESM::MinSupportedSaveGameFormatVersion || version > ESM::CurrentSaveGameFormatVersion)
+            throw std::runtime_error("Unsupported save format version");
+        if (!reader.hasMoreRecs() || reader.getRecName() != ESM::REC_SAVE)
+            throw std::runtime_error("Missing native save profile");
+        reader.getRecHeader();
+        ESM::SavedGame profile;
+        profile.load(reader);
+        bool player = false;
+        while (reader.hasMoreRecs())
+        {
+            const auto name = reader.getRecName();
+            reader.getRecHeader();
+            if (name == ESM::REC_PLAY)
+            {
+                if (player) throw std::runtime_error("Duplicate player record");
+                player = true;
+            }
+            if (name == ESM::REC_SAVE) throw std::runtime_error("Duplicate save profile");
+            reader.skipRecord();
+        }
+        if (!player) throw std::runtime_error("Missing player record");
+        return profile;
+    }
+}
 
 void MWState::StateManager::cleanup(bool force)
 {
+    if (mMtBeforeWorldReset) mMtBeforeWorldReset();
     ++mGameGeneration;
     if (mState != State_NoGame || force)
     {
@@ -214,8 +252,11 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
 {
     if (mMtTransferGuard && mMtTransferGuard(true)) return;
     MWBase::Environment::get().getLuaManager()->applyDelayedActions();
+    if (mMtTransferGuard && mMtTransferGuard(true)) return;
 
     MWState::Character* character = getCurrentCharacter();
+    bool createdSlot = false;
+    bool fileCommitted = false;
 
     try
     {
@@ -262,10 +303,12 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
         Log(Debug::Info) << "Making a screenshot for saved game '" << description << "'";
         writeScreenshot(profile.mScreenshot);
 
+        // Do not change the existing slot metadata before disk commit.
         if (!slot)
+        {
             slot = character->createSlot(profile);
-        else
-            slot = character->updateSlot(slot, profile);
+            createdSlot = true;
+        }
 
         // Make sure the animation state held by references is up to date before saving the game.
         MWBase::Environment::get().getMechanicsManager()->persistAnimationStates();
@@ -310,7 +353,7 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
         Loading::ScopedLoad load(&listener);
 
         writer.startRecord(ESM::REC_SAVE);
-        slot->mProfile.save(writer);
+        profile.save(writer);
         writer.endRecord(ESM::REC_SAVE);
 
         MWBase::Environment::get().getJournal()->write(writer, listener);
@@ -335,12 +378,12 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
             throw std::runtime_error(
                 "Write operation failed (memory stream): " + std::generic_category().message(errno));
 
-        // All good, write to file
-        std::ofstream filestream(slot->mPath, std::ios::binary);
-        filestream << stream.rdbuf();
-
-        if (filestream.fail())
-            throw std::runtime_error("Write operation failed (file stream): " + std::generic_category().message(errno));
+        if (mMtTransferGuard && mMtTransferGuard(true))
+            throw std::runtime_error("[MT] Save interrupted by a pending network operation");
+        commitSaveFile(slot->mPath, stream, [](const auto& candidate) { preflightSave(candidate); });
+        fileCommitted = true;
+        if (!createdSlot) slot = character->updateSlot(slot, profile);
+        if (mMtCheckpointSaved) mMtCheckpointSaved();
 
         Settings::saves().mCharacter.set(Files::pathToUnicodeString(slot->mPath.parent_path().filename()));
         mLastSavegame = slot->mPath;
@@ -363,7 +406,7 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
         MWBase::Environment::get().getWindowManager()->interactiveMessageBox(error.str(), buttons);
 
         // If no file was written, clean up the slot
-        if (character && slot && !std::filesystem::exists(slot->mPath))
+        if (character && slot && createdSlot && !fileCommitted && !std::filesystem::exists(slot->mPath))
         {
             character->deleteSlot(slot);
             character->cleanup();
@@ -405,7 +448,8 @@ void MWState::StateManager::loadGame(const std::filesystem::path& filepath)
     {
         for (const auto& slot : character)
         {
-            if (std::filesystem::equivalent(slot.mPath, filepath))
+            std::error_code ec;
+            if (std::filesystem::equivalent(slot.mPath, filepath, ec) && !ec)
             {
                 loadGame(&character, slot.mPath);
                 return;
@@ -413,8 +457,8 @@ void MWState::StateManager::loadGame(const std::filesystem::path& filepath)
         }
     }
 
-    MWState::Character* character = getCurrentCharacter();
-    loadGame(character, filepath);
+    // An external native save is an import, not an overwrite of the current character.
+    loadGame(nullptr, filepath);
 }
 
 struct SaveFormatVersionError : public std::exception
@@ -454,6 +498,29 @@ struct SaveVersionTooNewError : SaveFormatVersionError
 void MWState::StateManager::loadGame(const Character* character, const std::filesystem::path& filepath)
 {
     if (mMtTransferGuard && mMtTransferGuard(false)) return;
+    // Refuse broken or incompatible saves before destroying the running world.
+    try
+    {
+        const auto profile = preflightSave(filepath);
+        if (mMtExactSaveContent)
+        {
+            const auto& current = MWBase::Environment::get().getWorld()->getContentFiles();
+            if (current.size() != profile.mContentFiles.size()
+                || !std::equal(current.begin(), current.end(), profile.mContentFiles.begin(),
+                    [](const auto& a, const auto& b) { return Misc::StringUtils::ciEqual(a, b); }))
+                throw std::runtime_error("[MT] Save content or load order differs from the active game. Load with matching content in singleplayer first.");
+        }
+    }
+    catch (const std::exception& e)
+    {
+        const auto message = std::string("Save preflight failed: ") + e.what()
+            + ". Current game was not changed. Check the original save and its .bak or .tmp copies.";
+        Log(Debug::Error) << message;
+        if (mState == State_NoGame)
+            MWBase::Environment::get().getWindowManager()->pushGuiMode(MWGui::GM_MainMenu);
+        MWBase::Environment::get().getWindowManager()->interactiveMessageBox(message, {"#{Interface:OK}"});
+        return;
+    }
     try
     {
         cleanup();
@@ -760,7 +827,7 @@ void MWState::StateManager::update(float duration)
             mAskLoadRecent = false;
             // Load last saved game for current character
             // loadGame resets the game state along with mLastSavegame so we want to preserve it
-            const std::filesystem::path filePath = std::move(mLastSavegame);
+            const std::filesystem::path filePath = mLastSavegame;
             loadGame(curCharacter, filePath);
         }
         else if (iButton == 1)
@@ -786,7 +853,7 @@ void MWState::StateManager::update(float duration)
             return &c == character;
         }) != mCharacterManager.end();
         if (!validCharacter)
-            character = getCurrentCharacter();
+            character = nullptr;
         loadGame(character, mLoadRequest->second);
         mLoadRequest = std::nullopt;
     }

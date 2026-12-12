@@ -108,6 +108,7 @@ namespace mwmp
                     }
                     const auto ptr = world.placeObject(source.getPtr(), player.getCell(), pos);
                     if (ptr.isEmpty() || ptr.getCellRef().hasContentFile()) continue;
+                    ptr.getRefData().setMtObjectReplica(true); // transient, never a native save record
                     MWBase::Environment::get().getWorldModel()->registerPtr(ptr);
                     it = mReplicas.emplace(actor.reference, Replica{ptr.getCellRef().getRefNum(), actor.baseId, ptr.mRef}).first;
                 }

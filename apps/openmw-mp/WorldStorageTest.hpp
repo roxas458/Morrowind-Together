@@ -164,13 +164,23 @@ namespace mwmp
         requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::Primary
             && loaded.world.values.hour == 10.f);
         { std::ofstream corrupt(recovery, std::ios::binary | std::ios::trunc); corrupt << "invalid"; }
-        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::Backup
+        refused = false;
+        try { loadPersistentWorld(recovery, identity, loaded); } catch (const std::exception&) { refused = true; }
+        requireWorldStorageTest(refused && readPersistentWorld(recovery, identity, loaded) == Status::Invalid
+            && fs::exists(recoveryStage));
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded, true) == WorldLoadSource::Backup
             && loaded.world.values.hour == 9.f && fs::exists(recoveryStage));
         fs::remove(recoveryBackup);
-        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::RecoveredTemporary
+        refused = false;
+        try { loadPersistentWorld(recovery, identity, loaded); } catch (const std::exception&) { refused = true; }
+        requireWorldStorageTest(refused && fs::exists(recoveryStage));
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded, true) == WorldLoadSource::RecoveredTemporary
             && loaded.world.values.hour == 10.f && !fs::exists(recoveryStage));
         fs::rename(recovery, recoveryBackupStage);
-        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded) == WorldLoadSource::RecoveredBackupTemporary
+        refused = false;
+        try { loadPersistentWorld(recovery, identity, loaded); } catch (const std::exception&) { refused = true; }
+        requireWorldStorageTest(refused && fs::exists(recoveryBackupStage) && !fs::exists(recovery));
+        requireWorldStorageTest(loadPersistentWorld(recovery, identity, loaded, true) == WorldLoadSource::RecoveredBackupTemporary
             && loaded.world.values.hour == 10.f && !fs::exists(recoveryBackupStage));
         // Wrong-identity staged files are preserved even beside a valid primary.
         fs::copy_file(other, recoveryStage);

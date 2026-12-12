@@ -23,7 +23,7 @@ namespace mwmp
         const bool interior = !store->isExterior();
         const auto cell = captureCell(*store->getCell());
         const bool visited = store->forEach([&](const MWWorld::Ptr& ptr) {
-            if (ptr == player || ptr.getRefData().getMtRemotePlayer() || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
+            if (ptr == player || ptr.getRefData().getMtRemotePlayer() || ptr.getRefData().isMtObjectReplica() || (ptr.getType() != ESM::REC_NPC_ && ptr.getType() != ESM::REC_CREA)
                 || !ptr.getRefData().isEnabled() || ptr.getCellRef().getCount() <= 0) return true;
             const auto ref = ptr.getCellRef().getRefNum();
             const auto id = ptr.getCellRef().getRefId();

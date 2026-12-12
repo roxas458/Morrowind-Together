@@ -1551,7 +1551,7 @@ void signalHandler(int signum)
     }
 }
 
-void Networking::configureWorldStorage(const std::filesystem::path& path, const std::string& identity, bool initializeEmpty)
+void Networking::configureWorldStorage(const std::filesystem::path& path, const std::string& identity, bool initializeEmpty, bool allowRollback)
 {
     if (path.empty())
     {
@@ -1560,7 +1560,7 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     }
     if (!validWorldStorageId(identity)) throw std::runtime_error("--world-save requires a nonempty ASCII --world-save-id");
     PersistentWorld loaded;
-    const auto source = loadPersistentWorld(path, identity, loaded);
+    const auto source = loadPersistentWorld(path, identity, loaded, allowRollback);
     worldRecovered = source != WorldLoadSource::NewWorld;
     worldStorageDirty = source == WorldLoadSource::Backup || (initializeEmpty && source == WorldLoadSource::NewWorld);
     if (source == WorldLoadSource::Backup)
@@ -1590,7 +1590,7 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     // Disk snapshots contain no live owners; transport sequence and lease maps stay empty.
     worldStoragePath = path;
     worldStorageIdentity = identity;
-    nextWorldStorageSave = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    nextWorldStorageSave = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_WORLD_STORAGE_READY cells=%u regions=%u",
         static_cast<unsigned>(cellProgress.cells.size()), static_cast<unsigned>(regionalWeather.states.size()));
 }
@@ -1669,7 +1669,7 @@ int Networking::mainLoop(bool headless, const std::function<void()>& discoveryTi
             const auto saveEnd = RuntimeClock::now();
             runtimeWindow.recordSave(saveEnd - saveStart);
             // Keep dirty data and retry failed writes promptly, without a busy loop.
-            nextWorldStorageSave = saveEnd + (saved ? std::chrono::seconds(30) : std::chrono::seconds(5));
+            nextWorldStorageSave = saveEnd + (saved ? std::chrono::seconds(10) : std::chrono::seconds(5));
         }
         if (questNow >= nextQuestAuthorityRefresh)
         {

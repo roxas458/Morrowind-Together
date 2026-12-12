@@ -88,7 +88,7 @@ Launcher::MainDialog::MainDialog(const Files::ConfigurationManager& configuratio
 
     createIcons();
 #ifdef MT_LAUNCHER
-    setWindowTitle(tr("Morrowind Together Launcher 1.0.0-rc3.7"));
+    setWindowTitle(tr("Morrowind Together Launcher 1.0.0-rc4"));
     // Match the existing 48px TextUnderIcon toolbar actions, rather than
     // inserting a text-only action centered in the icon row.
     QPixmap multiplayerPixmap(48, 48);

@@ -155,6 +155,7 @@ boost::program_options::variables_map launchOptions(int argc, char *argv[])
             ("headless", bpo::bool_switch()->default_value(false), "disable interactive console input")
             ("world-save", bpo::value<std::string>()->default_value(""), "opt-in persistent world file")
             ("world-save-id", bpo::value<std::string>()->default_value(""), "identity of the matching world and content profile")
+            ("allow-world-rollback", bpo::bool_switch()->default_value(false), "allow explicit recovery from an older or ambiguous world generation after administrator review")
             ("mt-managed", bpo::bool_switch()->default_value(false), "launcher-owned stdin control")
             ("mt-bind-address", bpo::value<std::string>()->default_value(""), "override managed profile bind IPv4")
             ("mt-bind-port", bpo::value<int>()->default_value(0), "override managed profile port")
@@ -181,7 +182,7 @@ int main(int argc, char *argv[])
     // start scripts or modify the user's configuration.
     if (argc == 2 && std::string_view(argv[1]) == "--version")
     {
-        std::cout << "Morrowind Together 1.0.0-rc3.7"
+        std::cout << "Morrowind Together 1.0.0-rc4"
                   << " | OpenMW " << Version::getVersion()
                   << " | Protocol " << TES3MP_PROTO_VERSION << '\n';
         return 0;
@@ -478,7 +479,8 @@ int main(int argc, char *argv[])
 
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server controllers initialized; invoking post-init callbacks");
         networking.postInit();
-        networking.configureWorldStorage(worldPath, variables["world-save-id"].as<std::string>(), managed);
+        networking.configureWorldStorage(worldPath, variables["world-save-id"].as<std::string>(), managed,
+            variables["allow-world-rollback"].as<bool>());
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "Server initialization finished; entering network loop");
         std::unique_ptr<Discovery> discovery;
         if (variables["mt-discovery"].as<bool>())
