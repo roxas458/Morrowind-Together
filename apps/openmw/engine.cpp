@@ -1046,6 +1046,8 @@ void OMW::Engine::go()
 #ifdef MT_CLIENT_INTEGRATION
     mwmp::NativeDialogueGate mtDialogue;
     mwmp::NativeQuestFollow mtFollow;
+    std::uint64_t mtTransferGame = 0;
+    auto mtLoadedGame = mStateManager->gameGeneration();
     if (mMtPort != 0)
     {
         Log(Debug::Info) << "MT_ENGINE_RESOURCES_READY";
@@ -1067,10 +1069,24 @@ void OMW::Engine::go()
             return mMtSession && !mMtRemoteValidation
                 && mtDialogue.intercept(*mMtSession, *mWorld, *mWindowManager, actor);
         });
-        mWorld->setMtContainerHandler([this](const MWWorld::Ptr& ptr, MWBase::MtContainerAction action,
+        mStateManager->setMtTransferGuard([this, &mtTransferGame](bool saving) {
+            if (!mMtSession || !mMtSession->pendingTransfer() || mtTransferGame != mStateManager->gameGeneration())
+                return false;
+            // A disconnected or ended game can still be abandoned. A later
+            // receipt must never be applied to the newly loaded character.
+            if (!saving && (!mMtSession->isConnected()
+                || mStateManager->getState() != MWBase::StateManager::State_Running)) return false;
+            mWindowManager->messageBox(mMtSession->isConnected()
+                ? "[MT] Wait for the container transfer and try again."
+                : "[MT] Reconnect to resolve the container transfer before saving.", MWGui::ShowInDialogueMode_Never);
+            return true;
+        });
+        mWorld->setMtContainerHandler([this, &mtTransferGame](const MWWorld::Ptr& ptr, MWBase::MtContainerAction action,
             const MWWorld::Ptr& item, int count) {
-            return mMtSession && !mMtRemoteValidation && mwmp::handleContainerAction(
-                *mMtSession, mWorld->getPlayerPtr(), ptr, action, item, count);
+            if (!mMtSession || mMtRemoteValidation) return false;
+            if (action != MWBase::MtContainerAction::Inspect && !mMtSession->pendingTransfer())
+                mtTransferGame = mStateManager->gameGeneration();
+            return mwmp::handleContainerAction(*mMtSession, mWorld->getPlayerPtr(), ptr, action, item, count);
         });
         mWorld->setMtDoorRequestHandler([this](const MWWorld::Ptr& ptr) {
             if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected()
@@ -1263,6 +1279,11 @@ void OMW::Engine::go()
         if (mMtSession)
         {
             const bool connected = mMtSession->poll();
+            if (mtLoadedGame != mStateManager->gameGeneration())
+            {
+                mtLoadedGame = mStateManager->gameGeneration();
+                mtDialogue.reset(*mWindowManager);
+            }
             mwmp::enableRewardCapture(connected && !mMtRemoteValidation
                 && mStateManager->getState() == MWBase::StateManager::State_Running);
             const auto generation = mMtSession->sessionGeneration();
@@ -1388,14 +1409,15 @@ void OMW::Engine::go()
                 if (const auto* transfer = mMtSession->pendingTransfer();
                     haveLocal && mMtSession->isConnected() && transfer && transfer->status != mwmp::TransferStatus::Request)
                 {
-                    if (transfer->status == mwmp::TransferStatus::Conflict)
-                        mWindowManager->messageBox("Morrowind Together: transfer refused. Review the refreshed contents.");
-                    else if (!mwmp::applyTransferReceipt(mWorld->getPlayerPtr(), *transfer))
+                    if (mtTransferGame != mStateManager->gameGeneration()
+                        || !mwmp::applyTransferReceipt(mWorld->getPlayerPtr(), *transfer))
                     {
                         Log(Debug::Error) << "MT_CONTAINER_TRANSFER_REVIEW origin=" << transfer->request.origin
                             << " sequence=" << transfer->request.sequence;
                         mWindowManager->messageBox("Morrowind Together: inventory conflict. Check the server save before continuing.");
                     }
+                    else if (transfer->status == mwmp::TransferStatus::Conflict)
+                        mWindowManager->messageBox("Morrowind Together: transfer refused. Review the refreshed contents.");
                     mMtSession->finishTransfer();
                     mtNextInventory = mtNextObjectBinding = now;
                 }
@@ -1965,6 +1987,7 @@ void OMW::Engine::go()
     mtReportRuntime();
     if (mMtSession)
     {
+        mStateManager->setMtTransferGuard({});
         mWindowManager->setMtDialogueHandler({});
         mWindowManager->setInteractiveConsoleHandler({});
         mWorld->setMtContainerHandler({});

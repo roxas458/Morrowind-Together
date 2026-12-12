@@ -998,7 +998,8 @@ const mwmp::ObjectState* mwmp::ClientSession::sharedContainer(const PlayerCell& 
 }
 
 bool mwmp::ClientSession::requestContainerTransfer(const PlayerCell& cell, const ObjectState& box,
-    ContainerOp op, const std::string& item, std::uint32_t count, const InventoryItems& current)
+    ContainerOp op, const std::string& item, std::uint32_t count, const InventoryItems& current,
+    const std::function<bool()>& reserveDeposit)
 {
     if (!isConnected() || !mImpl->peer || mImpl->transfer
         || mImpl->transferSequence == std::numeric_limits<std::uint32_t>::max()) return false;
@@ -1016,11 +1017,13 @@ bool mwmp::ClientSession::requestContainerTransfer(const PlayerCell& cell, const
     auto plan = planTransfer(request, progress, ObjectBatch{1, cell, {*live}, false}, inv);
     if (!plan) return false;
     RakNet::BitStream out;
-    if (!writeTransfer(out, mImpl->peer->GetMyGUID(), TransferStatus::Request, request)
-        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
+    if (!writeTransfer(out, mImpl->peer->GetMyGUID(), TransferStatus::Request, request)) return false;
+    PendingTransfer pending{std::move(request), std::move(*plan), current};
+    if (op == ContainerOp::Put && reserveDeposit && !reserveDeposit()) return false;
+    if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
         return false;
     ++mImpl->transferSequence;
-    mImpl->transfer.emplace(PendingTransfer{std::move(request), std::move(*plan), current});
+    mImpl->transfer.emplace(std::move(pending));
     mImpl->lastTransferQuery = std::chrono::steady_clock::now();
     return true;
 }

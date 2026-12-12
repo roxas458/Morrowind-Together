@@ -139,7 +139,13 @@ namespace mwmp
         if (!send(guest, ContainerOp::Take, 2)
             || !wait([&] { return accepted(guest) && synced({{"mt-a", 5}, {"mt-b", 3}}); })) return 106;
         guest.finishTransfer();
-        if (!send(guest, ContainerOp::Put, 1)
+        unsigned reservations = 0;
+        const auto deposit = [&](unsigned count, bool available) {
+            return shared(guest) && guest.requestContainerTransfer(cell, *shared(guest), ContainerOp::Put, "mt-a",
+                count, guest.acknowledgedInventory().items, [&] { ++reservations; return available; });
+        };
+        if (deposit(9999, true) || reservations || deposit(1, false) || reservations != 1
+            || guest.pendingTransfer() || !deposit(1, true) || deposit(1, true) || reservations != 2
             || !wait([&] { return accepted(guest) && synced({{"mt-a", 6}, {"mt-b", 3}}); })) return 107;
         guest.finishTransfer();
         const auto guestCount = hostWon ? 1u : 3u;

@@ -83,6 +83,29 @@ namespace mwmp
         ContainerDelta playerDelta;
     };
 
+    // A native deposit has already left the selected stack before submission.
+    // Rejection returns the reservation. Accepted takes are additive, so an
+    // unrelated script adding or consuming the same ID cannot lose an item.
+    inline std::optional<ContainerDelta> settlementCredits(const ContainerTransfer& request,
+        const ContainerPlan& plan, TransferStatus status)
+    {
+        if (!validTransfer(request) || (status != TransferStatus::Conflict && status != TransferStatus::Accepted))
+            return std::nullopt;
+        if (request.op == ContainerOp::Put)
+        {
+            if (plan.playerDelta != ContainerDelta{{request.item, -static_cast<int>(request.count)}})
+                return std::nullopt;
+            if (status == TransferStatus::Conflict) return ContainerDelta{{request.item, static_cast<int>(request.count)}};
+            return ContainerDelta{};
+        }
+        if (status == TransferStatus::Conflict) return ContainerDelta{};
+        if (plan.playerDelta.empty() || (request.op == ContainerOp::Take
+            && plan.playerDelta != ContainerDelta{{request.item, static_cast<int>(request.count)}})) return std::nullopt;
+        for (const auto& [id, delta] : plan.playerDelta)
+            if (delta <= 0 || static_cast<unsigned>(delta) > maxContainerItemCount) return std::nullopt;
+        return plan.playerDelta;
+    }
+
     // Pure compare-and-swap. Both peers compute the same result from the two
     // acknowledged revisions. A rejected operation cannot publish a partial stack.
     inline std::optional<ContainerPlan> planTransfer(const ContainerTransfer& t, const CellProgress& progress,

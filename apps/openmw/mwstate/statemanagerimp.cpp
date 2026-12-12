@@ -52,6 +52,7 @@
 
 void MWState::StateManager::cleanup(bool force)
 {
+    ++mGameGeneration;
     if (mState != State_NoGame || force)
     {
         MWBase::Environment::get().getSoundManager()->clear();
@@ -163,6 +164,7 @@ MWState::StateManager::State MWState::StateManager::getState() const
 
 void MWState::StateManager::newGame(bool bypass)
 {
+    if (mMtTransferGuard && mMtTransferGuard(false)) return;
     cleanup();
 
     if (!bypass)
@@ -210,6 +212,7 @@ void MWState::StateManager::resumeGame()
 
 void MWState::StateManager::saveGame(std::string_view description, const Slot* slot)
 {
+    if (mMtTransferGuard && mMtTransferGuard(true)) return;
     MWBase::Environment::get().getLuaManager()->applyDelayedActions();
 
     MWState::Character* character = getCurrentCharacter();
@@ -450,6 +453,7 @@ struct SaveVersionTooNewError : SaveFormatVersionError
 
 void MWState::StateManager::loadGame(const Character* character, const std::filesystem::path& filepath)
 {
+    if (mMtTransferGuard && mMtTransferGuard(false)) return;
     try
     {
         cleanup();

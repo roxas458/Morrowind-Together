@@ -1,7 +1,9 @@
 #ifndef GAME_STATE_STATEMANAGER_H
 #define GAME_STATE_STATEMANAGER_H
 
+#include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <utility>
 
@@ -18,6 +20,8 @@ namespace MWState
         bool mNewGameRequest = false;
         std::optional<std::pair<const Character*, std::filesystem::path>> mLoadRequest;
         State mState;
+        std::uint64_t mGameGeneration = 0;
+        std::function<bool(bool)> mMtTransferGuard;
         CharacterManager mCharacterManager;
         double mTimePlayed;
         std::filesystem::path mLastSavegame;
@@ -35,6 +39,9 @@ namespace MWState
 
     public:
         StateManager(const std::filesystem::path& saves, const std::vector<std::string>& contentFiles);
+
+        std::uint64_t gameGeneration() const { return mGameGeneration; }
+        void setMtTransferGuard(std::function<bool(bool)> guard) { mMtTransferGuard = std::move(guard); }
 
         void requestQuit() override;
 

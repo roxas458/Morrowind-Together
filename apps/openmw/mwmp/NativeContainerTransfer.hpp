@@ -6,16 +6,6 @@
 
 namespace mwmp
 {
-    inline MWWorld::Ptr transferablePlayerStack(MWWorld::InventoryStore& store,
-        const ESM::RefId& id, int count)
-    {
-        for (const auto& item : store)
-            if (item.getCellRef().getRefId() == id && item.getCellRef().getCount(false) >= count
-                && simpleContainerItem(item) && !store.isEquipped(item))
-                return item;
-        return {};
-    }
-
     inline bool handleContainerAction(ClientSession& session, const MWWorld::Ptr& player,
         const MWWorld::Ptr& ptr, MWBase::MtContainerAction action, const MWWorld::Ptr& item, int count)
     {
@@ -57,39 +47,44 @@ namespace mwmp
             else if (item.getContainerStore() != &ptr.getClass().getContainerStore(ptr))
                 return refuse("Morrowind Together: the selected stack changed.");
         }
-        if (!session.requestContainerTransfer(cell, *box, op, id, static_cast<std::uint32_t>(count), *inventory))
+        // Reserve only after both revisions, stack limits and the outgoing
+        // packet have passed validation. A failed send restores the same ID.
+        int reserved = 0;
+        const auto reserve = [&] {
+            auto& store = player.getClass().getInventoryStore(player);
+            reserved = store.remove(item, count, false);
+            return reserved == count;
+        };
+        const bool sent = session.requestContainerTransfer(cell, *box, op, id,
+            static_cast<std::uint32_t>(count), *inventory, reserve);
+        if (reserved > 0)
+        {
+            if (!sent)
+            {
+                MWWorld::ContainerStore& store = player.getClass().getInventoryStore(player);
+                store.add(ESM::RefId::stringRefId(id), reserved, false);
+            }
+            MWBase::Environment::get().getWindowManager()->inventoryUpdated(player);
+        }
+        if (!sent)
             return refuse("Morrowind Together: transfer unavailable. Check stack limits and try again after sync.");
         return true;
     }
 
-    // Only the requesting client receives the receipt. Revalidate the affected
-    // stacks before applying any delta. Never replace an unrelated local inventory.
     inline bool applyTransferReceipt(const MWWorld::Ptr& player, const ClientSession::PendingTransfer& transfer)
     {
-        if (player.isEmpty() || transfer.status != TransferStatus::Accepted) return false;
-        auto& store = player.getClass().getInventoryStore(player);
-        const auto current = captureInventory(player);
-        if (!current) return false;
-        for (const auto& [id, delta] : transfer.plan.playerDelta)
-        {
-            const auto before = transfer.before.find(id);
-            const auto now = current->find(id);
-            if ((before == transfer.before.end() ? 0u : before->second)
-                != (now == current->end() ? 0u : now->second)) return false;
-            const auto ref = ESM::RefId::stringRefId(id);
-            if (!simpleContainerRecord(ref)
-                || (delta < 0 && transferablePlayerStack(store, ref, -delta).isEmpty())) return false;
-        }
-        for (const auto& [id, delta] : transfer.plan.playerDelta)
+        if (player.isEmpty()) return false;
+        const auto credits = settlementCredits(transfer.request, transfer.plan, transfer.status);
+        if (!credits) return false;
+        if (credits->empty()) return true;
+        MWWorld::ContainerStore& store = player.getClass().getInventoryStore(player);
+        for (const auto& [id, delta] : *credits)
         {
             const auto ref = ESM::RefId::stringRefId(id);
-            if (delta > 0) static_cast<MWWorld::ContainerStore&>(store).add(ref, delta, false);
-            else
-            {
-                const auto stack = transferablePlayerStack(store, ref, -delta);
-                if (stack.isEmpty() || store.remove(stack, -delta, false) != -delta) return false;
-            }
+            if (!simpleContainerRecord(ref) || store.count(ref) > std::numeric_limits<int>::max() - delta)
+                return false;
         }
+        for (const auto& [id, delta] : *credits) store.add(ESM::RefId::stringRefId(id), delta, false);
         MWBase::Environment::get().getWindowManager()->inventoryUpdated(player);
         return true;
     }

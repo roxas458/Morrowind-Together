@@ -40,6 +40,8 @@ int main()
     check(lookupTransfer(receipt, take) == TransferStatus::Accepted);
     ++take.count;
     check(lookupTransfer(receipt, take) == TransferStatus::Unknown);
+    check(!settlementCredits(take, *plan, TransferStatus::Accepted));
+    --take.count;
     auto late = stale;
     check(!liveCellAcquisitionCompatible(progress, late));
     check(reconcileContainerPayloads(late, progress) && late.objects == live.objects);
@@ -63,6 +65,13 @@ int main()
     check(!planTransfer(invalid, progress, live, bag));
     const auto deposit = planTransfer(put, progress, live, bag);
     check(deposit && deposit->inventory.items.at("a") == 3 && deposit->contents.items.at("a") == 8);
+    check(settlementCredits(put, *deposit, TransferStatus::Accepted) == ContainerDelta{});
+    check(settlementCredits(put, *deposit, TransferStatus::Conflict) == ContainerDelta{{"a", 2}});
+    check(!settlementCredits(put, *deposit, TransferStatus::Unknown));
+    check(!settlementCredits(put, *plan, TransferStatus::Accepted));
+    check(settlementCredits(take, *plan, TransferStatus::Accepted) == ContainerDelta{{"a", 3}});
+    check(settlementCredits(take, *plan, TransferStatus::Conflict) == ContainerDelta{});
+    check(!settlementCredits(take, *plan, TransferStatus::Request));
     check(stageTransfer(put, *deposit, progress, live));
     bag = deposit->inventory;
     ContainerTransfer all{44, 3, cell, objectKey(chest), chest.baseId, progress.revision, bag.revision,
@@ -73,6 +82,7 @@ int main()
     check(live.objects.front().container.items.at("a") == 8);
     auto emptied = planTransfer(all, progress, live, bag);
     check(emptied && emptied->contents.items.empty() && emptied->inventory.items == InventoryItems{{"a", 11}, {"b", 7}});
+    check(settlementCredits(all, *emptied, TransferStatus::Accepted) == ContainerDelta{{"a", 8}, {"b", 7}});
     check(stageTransfer(all, *emptied, progress, live));
     const RakNet::RakNetGUID guid(44);
     RakNet::BitStream out;
