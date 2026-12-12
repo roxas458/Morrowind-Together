@@ -92,7 +92,7 @@ namespace mwmp
                 || found->second.cell == destination.cell) continue;
             const auto match = found->second.ptr;
             const auto base = match.getCellRef().getRefId();
-            if (!base.is<ESM::StringRefId>()
+            if (!base.template is<ESM::StringRefId>()
                 || canonicalCellId(base.getRefIdString()) != canonicalCellId(actor.baseId)) continue;
             const auto* source = sourceLookup(found->second.cell);
             if (!source || !canMigrateNpc(*source, destination, actor)) continue;

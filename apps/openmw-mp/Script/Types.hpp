@@ -96,16 +96,17 @@ struct CallbackIdentity
 };
 
 
+struct ScriptFunctionSignature
+{
+    const char* name;
+    ScriptIdentity func;
+};
+
 struct ScriptFunctionPointer : public ScriptIdentity
 {
-    void *addr;
-#if (!defined(__clang__) && defined(__GNUC__))
+    void* addr;
     template<typename R, typename... Types>
-    constexpr ScriptFunctionPointer(Function<R, Types...> addr) : ScriptIdentity(addr), addr((void*)(addr)) {}
-#else
-    template<typename R, typename... Types>
-    constexpr ScriptFunctionPointer(Function<R, Types...> addr) : ScriptIdentity(addr), addr(addr) {}
-#endif
+    ScriptFunctionPointer(Function<R, Types...> addr) : ScriptIdentity(addr), addr(reinterpret_cast<void*>(addr)) {}
 };
 
 struct ScriptFunctionData
@@ -113,7 +114,7 @@ struct ScriptFunctionData
     const char* name;
     const ScriptFunctionPointer func;
 
-    constexpr ScriptFunctionData(const char* name, ScriptFunctionPointer func) : name(name), func(func) {}
+    ScriptFunctionData(const char* name, ScriptFunctionPointer func) : name(name), func(func) {}
 };
 
 struct ScriptCallbackData
