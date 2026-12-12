@@ -28,7 +28,7 @@ namespace mwmp
     };
     using WorldStorageBytes = std::vector<unsigned char>;
     inline constexpr std::string_view worldStorageMagic = "MTWORLD1";
-    inline constexpr std::uint32_t worldStorageVersion = 4;
+    inline constexpr std::uint32_t worldStorageVersion = 5;
     inline constexpr unsigned maxTransferReceipts = 4096;
     inline constexpr std::size_t maxWorldStorageBytes = 24u * 1024u * 1024u;
     inline constexpr unsigned maxStorageRecordBytes = maxJournalPacketBytes;

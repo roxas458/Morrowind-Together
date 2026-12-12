@@ -145,6 +145,7 @@ namespace MWWorld
         using ContainerHandler = std::function<bool(const Ptr&, MWBase::MtContainerAction, const Ptr&, int)>;
         ContainerHandler mMtContainerHandler;
         std::function<bool(const Ptr&)> mMtGroundTakeHandler;
+        std::function<bool(const Ptr&, int, const ESM::Position&)> mMtGroundDropHandler;
         bool mMtContainerAuthorityActive = false;
         std::set<mwmp::PlayerCell> mMtOwnedContainerCells;
         std::map<std::pair<std::int32_t, std::uint32_t>, std::uint32_t> mMtActivatorRevisions;
@@ -505,6 +506,8 @@ namespace MWWorld
         bool mtRequestGroundTake(const MWWorld::Ptr& ptr) override;
         void setMtGroundTakeHandler(std::function<bool(const Ptr&)> handler) { mMtGroundTakeHandler = std::move(handler); }
         bool mtGroundDropAllowed() const override;
+        bool mtRequestGroundDrop(const Ptr& item, int count, float x, float y) override;
+        void setMtGroundDropHandler(std::function<bool(const Ptr&, int, const ESM::Position&)> handler) { mMtGroundDropHandler = std::move(handler); }
         bool mtDoorAccessAllowed(const MWWorld::Ptr& ptr) const override;
         bool mtRequestDoor(const MWWorld::Ptr& ptr) override;
         void setMtDoorRequestHandler(std::function<bool(const Ptr&)> handler) { mMtDoorRequestHandler = std::move(handler); }

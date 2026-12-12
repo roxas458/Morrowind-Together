@@ -24,6 +24,7 @@ namespace mwmp
         out.Write(static_cast<std::uint8_t>(t.op));
         writeAppearanceId(out, t.item);
         out.Write(t.count);
+        if (t.op == ContainerOp::GroundDrop) for (float v : t.dropPosition) out.Write(v);
         return out.GetNumberOfBytesUsed() <= maxTransferPacketBytes;
     }
 
@@ -35,9 +36,10 @@ namespace mwmp
             || !in.Read(t.origin) || !in.Read(t.sequence) || !readCell(in, t.cell)
             || !in.Read(t.key.first) || !in.Read(t.key.second) || !readAppearanceId(in, t.base)
             || !in.Read(t.cellRevision) || !in.Read(t.inventoryRevision) || !in.Read(op)
-            || !readAppearanceId(in, t.item) || !in.Read(t.count) || in.GetNumberOfUnreadBits()) return false;
+            || !readAppearanceId(in, t.item) || !in.Read(t.count)) return false;
         t.op = static_cast<ContainerOp>(op);
-        if (!validTransfer(t)) return false;
+        if (t.op == ContainerOp::GroundDrop) for (float& v : t.dropPosition) if (!in.Read(v)) return false;
+        if (in.GetNumberOfUnreadBits() || !validTransfer(t)) return false;
         result = std::move(t);
         status = static_cast<TransferStatus>(mode);
         return true;

@@ -73,13 +73,15 @@ namespace mwmp
 
     // Both host and guest request the same server transaction. Never perform
     // a local inventory addition before the canonical world count is committed.
-    inline bool handleGroundTake(ClientSession& session, const MWWorld::Ptr& player, const MWWorld::Ptr& ptr)
+    inline bool handleGroundTake(ClientSession& session, const MWWorld::Ptr& player, const MWWorld::Ptr& ptr,
+        std::optional<ObjectKey> sharedKey = std::nullopt)
     {
-        if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getCellRef().hasContentFile()
+        if (ptr.isEmpty() || !ptr.isInCell() || (!ptr.getCellRef().hasContentFile() && !sharedKey)
             || !simpleContainerItem(ptr) || !ptr.getRefData().isEnabled()) return false;
         const auto cell = captureCell(*ptr.getCell()->getCell());
-        const auto object = captureObjectState(ptr, cell);
+        auto object = captureObjectState(ptr, cell);
         if (!object || object->kind != ObjectKind::GroundItem) return false;
+        if (sharedKey) { object->contentFile = sharedKey->first; object->reference = sharedKey->second; }
         const auto refuse = [](const char* reason) {
             MWBase::Environment::get().getWindowManager()->messageBox(reason);
             return true;
@@ -94,6 +96,38 @@ namespace mwmp
         if (!session.requestContainerTransfer(cell, *object, ContainerOp::GroundTake,
                 canonicalInventoryId(object->baseId), object->count, *inventory))
             return refuse("Morrowind Together: pickup waiting for inventory synchronization. Try again.");
+        return true;
+    }
+
+    inline bool handleGroundDrop(ClientSession& session, const MWWorld::Ptr& player, const MWWorld::Ptr& item,
+        int count, const ESM::Position& position)
+    {
+        const auto refuse = [](const char* reason) {
+            MWBase::Environment::get().getWindowManager()->messageBox(reason);
+            return true;
+        };
+        if (!simpleContainerItem(item)) return false;
+        if (player.isEmpty() || !player.isInCell() || count <= 0 || count > item.getCellRef().getCount(false)
+            || !session.isConnected() || session.pendingTransfer()) return refuse("[MT] Wait for the shared inventory.");
+        const auto cell = captureCell(*player.getCell()->getCell());
+        const auto saved = session.cellProgress().find(cell);
+        if (saved == session.cellProgress().end() || !saved->second.archive
+            || saved->second.revision >= std::numeric_limits<std::uint32_t>::max()) return refuse("[MT] Waiting for cell state.");
+        auto& store = player.getClass().getInventoryStore(player);
+        if (item.getContainerStore() != &store || store.isEquipped(item)) return refuse("[MT] Unequip this item first.");
+        const auto inventory = captureInventory(player);
+        if (!inventory) return refuse("[MT] Unsupported inventory.");
+        const auto id = canonicalInventoryId(item.getCellRef().getRefId().toString());
+        ObjectState drop{sharedDropFile, static_cast<std::uint32_t>(saved->second.revision + 1), id,
+            ObjectKind::GroundItem, true, static_cast<std::uint32_t>(count)};
+        for (unsigned i = 0; i < 3; ++i) drop.position[i] = position.pos[i];
+        int reserved = 0;
+        const auto reserve = [&] { reserved = store.remove(item, count, false); return reserved == count; };
+        const bool sent = session.requestContainerTransfer(cell, drop, ContainerOp::GroundDrop, id,
+            static_cast<std::uint32_t>(count), *inventory, reserve);
+        if (!sent && reserved > 0) store.add(ESM::RefId::stringRefId(id), reserved, false);
+        if (reserved > 0) MWBase::Environment::get().getWindowManager()->inventoryUpdated(player);
+        if (!sent) return refuse("[MT] Drop unavailable. Wait for synchronization or choose another location.");
         return true;
     }
 

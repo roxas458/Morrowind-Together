@@ -190,5 +190,79 @@ int main()
     check(pickupReloaded.cells.at(cell).archive->objects.front().count == 0);
     check(lookupTransfer(pickupReloaded.receipts.at(pickup.origin), pickup) == TransferStatus::Accepted);
     std::cout << "MT_GROUND_TAKE_REGRESSION_OK\n";
+    // Persistent placement has a separate server-owned namespace. Neither
+    // publisher changes nor native snapshots can create or delete these IDs.
+    CellProgressRegistry drops;
+    ObjectBatch native{1, cell, {chest}, true};
+    check(drops.observe(native) != nullptr);
+    auto& dropProgress = drops.cells.at(cell);
+    PlayerInventory dropBag{1, {{"vase", 5}}};
+    ContainerTransfer drop{90, 1, cell, {sharedDropFile, static_cast<std::uint32_t>(dropProgress.revision + 1)},
+        "vase", dropProgress.revision, dropBag.revision, ContainerOp::GroundDrop, "vase", 2};
+    drop.dropPosition = {12.f, 3.f, 1.f};
+    auto badDrop = drop; ++badDrop.key.second;
+    check(!validTransfer(badDrop));
+    badDrop = drop; badDrop.dropPosition[2] = std::numeric_limits<float>::quiet_NaN();
+    check(!validTransfer(badDrop));
+    badDrop = drop; badDrop.count = 6;
+    check(!planTransfer(badDrop, dropProgress, native, dropBag));
+    auto placedPlan = planTransfer(drop, dropProgress, native, dropBag);
+    check(placedPlan && placedPlan->inventory.items.at("vase") == 3);
+    check(settlementCredits(drop, *placedPlan, TransferStatus::Accepted) == ContainerDelta{});
+    check(settlementCredits(drop, *placedPlan, TransferStatus::Conflict) == ContainerDelta{{"vase", 2}});
+    check(stageTransfer(drop, *placedPlan, dropProgress, native));
+    check(!stageTransfer(drop, *placedPlan, dropProgress, native));
+    check(native.objects.size() == 1 && findGroundStack(*dropProgress.archive, drop.key, "vase"));
+    check(!findGroundStack(native, drop.key, "vase"));
+    check(liveCellAcquisitionCompatible(dropProgress, native) && recoveredCellCompatible(dropProgress, native));
+    dropBag = placedPlan->inventory;
+    auto second = drop; ++second.sequence;
+    second.cellRevision = dropProgress.revision; second.inventoryRevision = dropBag.revision;
+    second.key.second = static_cast<std::uint32_t>(second.cellRevision + 1); second.count = 1;
+    auto secondPlan = planTransfer(second, dropProgress, native, dropBag);
+    check(secondPlan && stageTransfer(second, *secondPlan, dropProgress, native));
+    check(drop.key != second.key && findGroundStack(*dropProgress.archive, drop.key, "vase")
+        && findGroundStack(*dropProgress.archive, second.key, "vase"));
+    auto changedNative = native; changedNative.objects.front().count = 2;
+    check(drops.observe(changedNative) != nullptr);
+    check(findGroundStack(*dropProgress.archive, drop.key, "vase")
+        && findGroundStack(*dropProgress.archive, second.key, "vase"));
+    RakNet::BitStream dropWire;
+    check(writeTransfer(dropWire, guid, TransferStatus::Request, drop));
+    check(dropWire.Read(id) && dropWire.Read(source) && readTransfer(dropWire, status, decoded)
+        && decoded == drop && status == TransferStatus::Request);
+    PersistentWorld dropWorld, dropReloaded;
+    dropWorld.cells = drops.cells;
+    dropWorld.receipts.emplace(drop.origin, TransferReceipt{drop, TransferStatus::Accepted, {}});
+    WorldStorageBytes dropBytes;
+    check(encodePersistentWorld(dropWorld, "drop-test", dropBytes));
+    check(decodePersistentWorld(dropBytes, "drop-test", dropReloaded) == WorldStorageStatus::Valid);
+    check(findGroundStack(*dropReloaded.cells.at(cell).archive, drop.key, "vase")
+        && lookupTransfer(dropReloaded.receipts.at(drop.origin), drop) == TransferStatus::Accepted);
+    PlayerInventory recipient{1, {}};
+    ContainerTransfer takeDrop{91, 1, cell, drop.key, "vase", dropProgress.revision, recipient.revision,
+        ContainerOp::GroundTake, "vase", 2};
+    const auto takeDropPlan = planTransfer(takeDrop, dropProgress, changedNative, recipient);
+    check(takeDropPlan && takeDropPlan->groundCount == 0 && takeDropPlan->inventory.items.at("vase") == 2);
+    check(stageTransfer(takeDrop, *takeDropPlan, dropProgress, changedNative));
+    check(!findGroundStack(*dropProgress.archive, drop.key, "vase")
+        && findGroundStack(*dropProgress.archive, second.key, "vase"));
+    takeDrop.cellRevision = dropProgress.revision;
+    check(!planTransfer(takeDrop, dropProgress, changedNative, recipient));
+    ObjectBatch capacity{1, cell, {}, true};
+    for (unsigned i = 1; i <= maxObjectStates; ++i)
+    {
+        auto item = vase; item.reference = i; capacity.objects.push_back(item);
+    }
+    for (unsigned i = 1; i <= maxSharedDropsPerCell; ++i)
+    {
+        ObjectState placed{sharedDropFile, i, "vase", ObjectKind::GroundItem};
+        capacity.objects.push_back(placed);
+    }
+    RakNet::BitStream capacityWire;
+    check(validObjectBatch(capacity) && writeObjectBatch(capacityWire, guid, capacity));
+    capacity.objects.push_back({sharedDropFile, maxSharedDropsPerCell + 1, "vase", ObjectKind::GroundItem});
+    check(!validObjectBatch(capacity));
+    std::cout << "MT_SHARED_DROP_REGRESSION_OK\n";
     std::cout << "MT_TRANSFER_REGRESSION_OK\n";
 }

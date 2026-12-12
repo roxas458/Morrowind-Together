@@ -1046,7 +1046,9 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     ObjectBatch value;
     if (!input.Read(type) || type != ID_MT_OBJECT_SNAPSHOT || !input.Read(claimed)
         || claimed != packet->guid || !readObjectBatch(input, value)
-        || !npcCellInScope(participant->second.value.cell, value.cell)) return;
+        || !npcCellInScope(participant->second.value.cell, value.cell)
+        || std::any_of(value.objects.begin(), value.objects.end(), [](const auto& object) {
+            return object.contentFile == sharedDropFile; })) return;
     const auto now = std::chrono::steady_clock::now();
     if (!authorityParticipant(packet->guid, now)) return;
     expireObjectAuthority(now);
@@ -1121,14 +1123,21 @@ bool Networking::commitContainerTransfer(const ContainerTransfer& request, RakNe
     const auto owner = std::find_if(previewObjects.begin(), previewObjects.end(),
         [&](const auto& entry) { return entry.first.second == request.cell; });
     if (owner == previewObjects.end()) return false;
-    if (request.op == ContainerOp::GroundTake)
+    if (request.op == ContainerOp::GroundTake || request.op == ContainerOp::GroundDrop)
     {
-        const auto* ground = findGroundStack(owner->second.value, request.key, request.base);
-        if (!ground || !ground->count) return false;
+        auto position = request.dropPosition;
+        if (request.op == ContainerOp::GroundTake)
+        {
+            if (!cell->second.archive) return false;
+            const auto* ground = findGroundStack(request.key.first == sharedDropFile ? *cell->second.archive : owner->second.value,
+                request.key, request.base);
+            if (!ground || !ground->count) return false;
+            position = ground->position;
+        }
         float distanceSquared = 0.f;
         for (unsigned i = 0; i < 3; ++i)
         {
-            const float delta = participant->second.value.position[i] - ground->position[i];
+            const float delta = participant->second.value.position[i] - position[i];
             distanceSquared += delta * delta;
         }
         if (!std::isfinite(distanceSquared) || distanceSquared > 512.f * 512.f) return false;
@@ -1159,7 +1168,8 @@ bool Networking::commitContainerTransfer(const ContainerTransfer& request, RakNe
         worldStorageDirty = dirty;
         return false;
     }
-    if (request.op != ContainerOp::GroundTake) transferredContainers[request.cell].insert(request.key);
+    if (request.op != ContainerOp::GroundTake && request.op != ContainerOp::GroundDrop)
+        transferredContainers[request.cell].insert(request.key);
     owner->second.value = std::move(live);
     inventory->second = InventoryEntry{std::move(plan->inventory), now};
     for (const auto& [guid, entry] : previewPlayers)
@@ -1170,6 +1180,8 @@ bool Networking::commitContainerTransfer(const ContainerTransfer& request, RakNe
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_CONTAINER_TRANSFER_COMMITTED sequence=%u", request.sequence);
     if (request.op == ContainerOp::GroundTake)
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_GROUND_TAKE_COMMITTED sequence=%u", request.sequence);
+    if (request.op == ContainerOp::GroundDrop)
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_GROUND_DROP_COMMITTED sequence=%u", request.sequence);
     return true;
 }
 
@@ -1565,7 +1577,7 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     {
         receipt.received = now;
         if (receipt.status == TransferStatus::Accepted)
-            if (receipt.request.op != ContainerOp::GroundTake)
+            if (receipt.request.op != ContainerOp::GroundTake && receipt.request.op != ContainerOp::GroundDrop)
                 transferredContainers[receipt.request.cell].insert(receipt.request.key);
     }
     if (!transferReceipts.empty())

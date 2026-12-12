@@ -1,6 +1,6 @@
 # Morrowind Together — development checkpoint
 
-Branch: main. Development checkpoint: 1.0.0-rc3.4, protocol 55. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
+Branch: main. Development checkpoint: 1.0.0-rc3.5, protocol 56. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
 
 ## Post-Codex source review
 
@@ -33,6 +33,13 @@ Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 comm
 - Reused the inherited TES3MP Container/ObjectDelete/ObjectPlace separation as design reference; current bounded authoritative transaction protocol remains in use. Static ground pickups (including scaled unowned vases) now use a server-confirmed GroundTake transaction for owner and guest. One accepted world-count change and inventory credit, with persisted receipt, range check, replay and stale-snapshot protection. Ordinary activation and inventory pickup are intercepted before local credit. Committed counts are applied to the cell owner, guests and archived loaded cells even if the publisher omits a tombstone.
 - Increase snapshot bounds from 64 to 128 references and 16 to 32 item IDs per container, with 16 KiB aggregate payload budget and 48 KiB wire cap. Add ordinary unenchanted apparatus, equipment and tools with default condition to supported deterministic records. Ownership, enchantments, explicit condition, souls, random/respawning/quest stores, and generated item pickups by guests remain unsupported. The old owner-only fallback is not a general shared inventory implementation.
 - Protocol 55 required; world file version 4 reads old versions 1–3. Existing save format for local characters is unchanged. Back up world file and .bak before changing versions. No automatic builds or gameplay tests. Regression source checks added for competing pickups, stale owner snapshot, wrong identity, wire codec and receipt persistence.
+
+## RC3.5 — Persistent item placement and extended container coverage
+
+- GroundDrop and GroundTake share the receipt and reservation path. Placement creates a server-owned, cell-scoped ID in the persistent archive, independent of the current object publisher. Both peers materialize the same drop; server-owned drops do not appear in client owner snapshots. Server rejects client-injected drop IDs, validates cell/range, prevents reuse and credits only accepted takes. There is a separate bounded capacity of 16 simultaneous server-owned drops per cell in addition to 128 native references. Network replicas are omitted from character saves and cannot be picked up through the old local fallback.
+- Standard inventory/HUD placement for host and guest is routed through the new operation for supported items. Cursor/ground ray provides placement position. Legacy generated objects remain separate and not universally transferable.
+- Unowned, unlocked, non-respawning containers with safe positive leveled lists can now use a resolved owner seed; validation traverses nested lists with a cycle/depth/work limit. Resolve at most four new eligible lists per owned cell per capture pass. This changes loot generation timing to cell-authority acquisition. Base-record enchantments are allowed only with otherwise default item state and unchanged charge. No arbitrary item-instance serialization, custom soul/condition/enchantment charge, traps, ownership/crime, scripted or respawning inventory, or full TES3MP parity.
+- Protocol 56 and world archive version 5; old versions 1–4 can be read by the new codec. Back up character and server saves before upgrade. Added pure regression cases and a two-peer transport probe. Tests not executed; no CI/build/release dispatched. Native gameplay, placement geometry, random loot behavior and performance remain unverified.
 
 ## Outstanding release blockers
 

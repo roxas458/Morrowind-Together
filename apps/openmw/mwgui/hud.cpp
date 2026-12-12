@@ -162,11 +162,17 @@ namespace MWGui
 
     void HUD::dropDraggedItem(float mouseX, float mouseY)
     {
-        if (!MWBase::Environment::get().getWorld()->mtGroundDropAllowed()) return;
-        if (!mDragAndDrop->mIsOnDragAndDrop)
+        if (!mDragAndDrop->mIsOnDragAndDrop) return;
+        auto* world = MWBase::Environment::get().getWorld();
+        if (mDragAndDrop->mItem.mFlags & ItemStack::Flag_Bound) return;
+        if (world->mtRequestGroundDrop(mDragAndDrop->mItem.mBase,
+                static_cast<int>(mDragAndDrop->mDraggedCount), mouseX, mouseY))
+        {
+            mDragAndDrop->finish();
             return;
-
-        MWBase::Environment::get().getWorld()->breakInvisibility(MWMechanics::getPlayer());
+        }
+        if (!world->mtGroundDropAllowed()) return;
+        world->breakInvisibility(MWMechanics::getPlayer());
 
         WorldItemModel drop(mouseX, mouseY);
         mDragAndDrop->drop(&drop, nullptr);
@@ -180,15 +186,13 @@ namespace MWGui
         MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
         if (mDragAndDrop->mIsOnDragAndDrop)
         {
-            if (!MWBase::Environment::get().getWorld()->mtGroundDropAllowed()) return;
             const MyGUI::IntSize viewSize = MyGUI::RenderManager::getInstance().getViewSize();
             const MyGUI::IntPoint cursorPosition = MyGUI::InputManager::getInstance().getMousePosition();
             const float cursorX = cursorPosition.left / static_cast<float>(viewSize.width);
             const float cursorY = cursorPosition.top / static_cast<float>(viewSize.height);
 
             // drop item into the gameworld
-            WorldItemModel worldItemModel(cursorX, cursorY);
-            mDragAndDrop->drop(&worldItemModel, nullptr);
+            dropDraggedItem(cursorX, cursorY);
 
             winMgr->changePointer("arrow");
         }

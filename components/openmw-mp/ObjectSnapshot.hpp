@@ -7,6 +7,7 @@
 
 namespace mwmp
 {
+    inline constexpr std::int32_t sharedDropFile = -2;
     enum class ObjectKind : std::uint8_t { Door, Container, Activator, GroundItem };
     inline bool supportsGeneratedObject(ObjectKind kind)
     { return kind == ObjectKind::GroundItem || kind == ObjectKind::Activator; }
@@ -26,6 +27,8 @@ namespace mwmp
         bool operator==(const ObjectState&) const = default;
     };
     constexpr unsigned maxObjectStates = 128;
+    constexpr unsigned maxSharedDropsPerCell = 16;
+    constexpr unsigned maxArchiveObjectStates = maxObjectStates + maxSharedDropsPerCell;
     struct ObjectBatch
     {
         std::uint32_t sequence = 0;
@@ -35,7 +38,9 @@ namespace mwmp
     };
     inline bool validObjectState(const PlayerCell& cell, const ObjectState& value)
     {
-        if (value.contentFile < -1 || value.contentFile >= 1000 || !value.reference
+        if (value.contentFile < sharedDropFile || value.contentFile >= 1000 || !value.reference
+            || (value.contentFile == sharedDropFile && (value.kind != ObjectKind::GroundItem
+                || !value.enabled || !value.count || std::abs(value.scale - 1.f) > 0.001f || value.activationRevision))
             || (value.contentFile == -1 && (!supportsGeneratedObject(value.kind)
                 || !value.enabled || !value.count || std::abs(value.scale - 1.f) > 0.001f
                 || value.activationRevision || (value.kind == ObjectKind::Activator && value.count != 1)))
@@ -52,13 +57,16 @@ namespace mwmp
     inline bool validObjectBatch(const ObjectBatch& batch)
     {
         if (!batch.sequence || !validCell(batch.cell) || batch.cell.kind == CellKind::Unavailable
-            || batch.objects.size() > maxObjectStates) return false;
+            || batch.objects.size() > maxArchiveObjectStates) return false;
+        unsigned shared = 0, native = 0;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         unsigned containerBytes = 0;
         for (const auto& value : batch.objects)
         {
             if (!validObjectState(batch.cell, value) || !ids.emplace(value.contentFile, value.reference).second)
                 return false;
+            if (value.contentFile == sharedDropFile) { if (++shared > maxSharedDropsPerCell) return false; }
+            else if (++native > maxObjectStates) return false;
             containerBytes += containerPayloadBytes(value.container);
             if (containerBytes > maxContainerBatchBytes) return false;
         }

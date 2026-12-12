@@ -1013,6 +1013,7 @@ const mwmp::ObjectState* mwmp::ClientSession::sharedGroundStack(const PlayerCell
     if (progress == mImpl->progress.end() || !progress->second.archive) return nullptr;
     const auto* saved = findGroundStack(*progress->second.archive, key, base);
     if (!saved || !saved->count) return nullptr;
+    if (key.first == sharedDropFile) return saved;
     for (const auto& [owner, batch] : mImpl->objects)
     {
         if (owner.second != cell || !isObjectSnapshotFresh(owner)) continue;
@@ -1028,7 +1029,10 @@ bool mwmp::ClientSession::requestContainerTransfer(const PlayerCell& cell, const
 {
     if (!isConnected() || !mImpl->peer || mImpl->transfer
         || mImpl->transferSequence == std::numeric_limits<std::uint32_t>::max()) return false;
-    const auto* live = op == ContainerOp::GroundTake
+    if (!worldReplayReady() || cell != mImpl->publishedCell) return false;
+    const auto saved = mImpl->progress.find(cell);
+    if (saved == mImpl->progress.end() || !saved->second.archive) return false;
+    const auto* live = op == ContainerOp::GroundDrop ? &box : op == ContainerOp::GroundTake
         ? sharedGroundStack(cell, objectKey(box), box.baseId) : sharedContainer(cell, objectKey(box), box.baseId);
     if (!live || (op == ContainerOp::GroundTake ? live->count != box.count : live->container != box.container)) return false;
     const auto& inv = mImpl->acceptedInventory;
@@ -1040,12 +1044,13 @@ bool mwmp::ClientSession::requestContainerTransfer(const PlayerCell& cell, const
     const auto& progress = mImpl->progress.at(cell);
     ContainerTransfer request{localPlayerId(), mImpl->transferSequence + 1, cell, objectKey(box),
         box.baseId, progress.revision, inv.revision, op, item, count};
+    if (op == ContainerOp::GroundDrop) request.dropPosition = box.position;
     auto plan = planTransfer(request, progress, ObjectBatch{1, cell, {*live}, false}, inv);
     if (!plan) return false;
     RakNet::BitStream out;
     if (!writeTransfer(out, mImpl->peer->GetMyGUID(), TransferStatus::Request, request)) return false;
     PendingTransfer pending{std::move(request), std::move(*plan), current};
-    if (op == ContainerOp::Put && reserveDeposit && !reserveDeposit()) return false;
+    if ((op == ContainerOp::Put || op == ContainerOp::GroundDrop) && (!reserveDeposit || !reserveDeposit())) return false;
     if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
         return false;
     ++mImpl->transferSequence;

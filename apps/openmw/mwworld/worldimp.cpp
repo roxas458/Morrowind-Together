@@ -2504,12 +2504,37 @@ namespace MWWorld
 
     bool World::mtGroundItemAccessAllowed(const Ptr& ptr) const
     {
-        if (!mMtContainerAuthorityActive || ptr.isEmpty() || !ptr.isInCell()) return true;
+        if (ptr.isEmpty()) return true;
+        // Never allow a network replica to fall through to a native pickup.
+        if (ptr.getRefData().isMtObjectReplica()) return false;
+        if (!mMtContainerAuthorityActive || !ptr.isInCell()) return true;
         const auto type = ptr.getType();
         if (!mwmp::simpleContainerItemType(type)) return true;
         // New categories participate only if the individual item is eligible for replication.
         if ((type == ESM::REC_BOOK || type == ESM::REC_CLOT) && !mwmp::simpleContainerItem(ptr)) return true;
         return mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
+    }
+
+    bool World::mtRequestGroundDrop(const Ptr& item, int count, float x, float y)
+    {
+        if (!mMtContainerAuthorityActive || !mMtGroundDropHandler) return false;
+        const auto player = getPlayerPtr();
+        if (player.isEmpty() || !player.isInCell()) return false;
+        ESM::Position pos = player.getRefData().getPosition();
+        pos.rot[0] = pos.rot[1] = pos.rot[2] = 0;
+        if (canPlaceObject(x, y))
+        {
+            const auto ray = mRendering->castCameraToViewportRay(x, y, 200.f, true, true);
+            if (ray.mHit)
+                for (unsigned i = 0; i < 3; ++i) pos.pos[i] = ray.mHitPointWorld[i];
+        }
+        else
+        {
+            osg::Vec3f orig = pos.asVec3(); orig.z() += 20.f;
+            const auto ray = mRendering->castRay(orig, orig - osg::Vec3f(0, 0, 200.f), true, true);
+            if (ray.mHit) pos.pos[2] = ray.mHitPointWorld.z();
+        }
+        return mMtGroundDropHandler(item, count, pos);
     }
 
     bool World::mtGroundDropAllowed() const

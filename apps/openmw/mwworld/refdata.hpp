@@ -54,6 +54,7 @@ namespace MWWorld
         unsigned int mFlags;
         // Runtime-only network identity. Never serialized into a save record.
         std::uint64_t mMtRemotePlayer = 0;
+        bool mMtObjectReplica = false;
 
         /// separate delete flag used for deletion by a content file
         /// @note not stored in the save game file.
@@ -75,6 +76,8 @@ namespace MWWorld
         RefData();
         std::uint64_t getMtRemotePlayer() const { return mMtRemotePlayer; }
         void setMtRemotePlayer(std::uint64_t id) { mMtRemotePlayer = id; }
+        bool isMtObjectReplica() const { return mMtObjectReplica; }
+        void setMtObjectReplica(bool value) { mMtObjectReplica = value; }
 
         /// @param cellRef Used to copy constant data such as position into this class where it can
         /// be altered without affecting the original data. This makes it possible

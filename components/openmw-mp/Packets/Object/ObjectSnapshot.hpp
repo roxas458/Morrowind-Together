@@ -48,7 +48,7 @@ namespace mwmp
         ObjectBatch batch;
         std::uint8_t count{}, complete{};
         if (!in.Read(batch.sequence) || !readCell(in, batch.cell) || !in.Read(count)
-            || count > maxObjectStates || !in.Read(complete) || complete > 1) return false;
+            || count > maxArchiveObjectStates || !in.Read(complete) || complete > 1) return false;
         batch.complete = complete != 0;
         for (unsigned i = 0; i < count; ++i)
         {

@@ -4,7 +4,7 @@
 
 namespace mwmp
 {
-    enum class ContainerOp : std::uint8_t { Take, Put, TakeAll, GroundTake };
+    enum class ContainerOp : std::uint8_t { Take, Put, TakeAll, GroundTake, GroundDrop };
     enum class TransferStatus : std::uint8_t { Request, Query, Accepted, Conflict, Unknown };
 
     // An unknown receipt is not a rejection: the server may already have
@@ -34,6 +34,7 @@ namespace mwmp
         ContainerOp op = ContainerOp::Take;
         std::string item;
         std::uint32_t count = 0;
+        std::array<float, 3> dropPosition{}; // GroundDrop only; legacy receipt layout unchanged for other operations.
         bool operator==(const ContainerTransfer&) const = default;
     };
 
@@ -52,9 +53,16 @@ namespace mwmp
     inline bool validTransfer(const ContainerTransfer& t)
     {
         if (!t.origin || !t.sequence || !validCell(t.cell) || t.cell.kind == CellKind::Unavailable
-            || t.key.first < 0 || t.key.first >= 1000 || !t.key.second || t.base.empty()
+            || (t.key.first < 0 && !(t.key.first == sharedDropFile
+                && (t.op == ContainerOp::GroundDrop || t.op == ContainerOp::GroundTake)))
+            || t.key.first >= 1000 || !t.key.second || t.base.empty()
             || t.base.size() > 128 || t.base.find('\0') != std::string::npos
             || !t.cellRevision || !t.inventoryRevision) return false;
+        if (t.op == ContainerOp::GroundDrop)
+            return t.key.first == sharedDropFile && t.cellRevision < std::numeric_limits<std::uint32_t>::max()
+                && t.key.second == t.cellRevision + 1 && t.item == canonicalInventoryId(t.base)
+                && t.count && t.count <= maxContainerItemCount && npcPositionInCell(t.cell, t.dropPosition);
+        if (t.dropPosition != std::array<float, 3>{}) return false;
         if (t.op == ContainerOp::TakeAll) return t.item.empty() && !t.count;
         if (t.op == ContainerOp::GroundTake)
             return t.item == canonicalInventoryId(t.base) && t.count && t.count <= maxContainerItemCount;
@@ -75,7 +83,8 @@ namespace mwmp
     inline const ObjectState* findGroundStack(const ObjectBatch& batch, ObjectKey key, std::string_view base)
     {
         for (const auto& object : batch.objects)
-            if (objectKey(object) == key && object.contentFile >= 0 && object.kind == ObjectKind::GroundItem
+            if (objectKey(object) == key && (object.contentFile >= 0 || object.contentFile == sharedDropFile)
+                && object.kind == ObjectKind::GroundItem
                 && object.enabled && canonicalCellId(object.baseId) == canonicalCellId(base)) return &object;
         return nullptr;
     }
@@ -132,7 +141,7 @@ namespace mwmp
     {
         if (!validTransfer(request) || (status != TransferStatus::Conflict && status != TransferStatus::Accepted))
             return std::nullopt;
-        if (request.op == ContainerOp::Put)
+        if (request.op == ContainerOp::Put || request.op == ContainerOp::GroundDrop)
         {
             if (plan.playerDelta != ContainerDelta{{request.item, -static_cast<int>(request.count)}})
                 return std::nullopt;
@@ -158,10 +167,23 @@ namespace mwmp
             || t.cellRevision != progress.revision || t.inventoryRevision != inventory.revision
             || inventory.revision == std::numeric_limits<std::uint32_t>::max()
             || progress.revision == std::numeric_limits<std::uint64_t>::max()) return std::nullopt;
+        if (t.op == ContainerOp::GroundDrop)
+        {
+            if (std::count_if(progress.archive->objects.begin(), progress.archive->objects.end(),
+                    [](const auto& value) { return value.contentFile == sharedDropFile; }) >= maxSharedDropsPerCell
+                || std::any_of(progress.archive->objects.begin(),
+                    progress.archive->objects.end(), [&](const auto& value) { return objectKey(value) == t.key; })) return std::nullopt;
+            ContainerPlan drop{{}, inventory, {{t.item, -static_cast<int>(t.count)}}, std::nullopt};
+            auto it = drop.inventory.items.find(t.item);
+            if (it == drop.inventory.items.end() || it->second < t.count) return std::nullopt;
+            if ((it->second -= t.count) == 0) drop.inventory.items.erase(it);
+            ++drop.inventory.revision;
+            return drop;
+        }
         if (t.op == ContainerOp::GroundTake)
         {
-            const auto* ground = findGroundStack(live, t.key, t.base);
             const auto* savedGround = findGroundStack(*progress.archive, t.key, t.base);
+            const auto* ground = t.key.first == sharedDropFile ? savedGround : findGroundStack(live, t.key, t.base);
             if (!ground || !savedGround || ground->count != savedGround->count || t.count > ground->count)
                 return std::nullopt;
             ContainerPlan pickup{{}, inventory, {{t.item, static_cast<int>(t.count)}}, ground->count - t.count};
@@ -200,7 +222,7 @@ namespace mwmp
     inline bool stageTransfer(const ContainerTransfer& t, const ContainerPlan& plan,
         CellProgress& progress, ObjectBatch& live)
     {
-        if (!progress.archive || t.cellRevision != progress.revision || progress.cell != t.cell
+        if (!validTransfer(t) || !progress.archive || t.cellRevision != progress.revision || progress.cell != t.cell
             || live.cell != t.cell || progress.revision == std::numeric_limits<std::uint64_t>::max()) return false;
         auto replace = [&](ObjectBatch& batch) {
             for (auto& object : batch.objects)
@@ -227,7 +249,35 @@ namespace mwmp
         // second replacement must not leave the first archive changed.
         auto stagedProgress = progress;
         auto stagedLive = live;
-        if (!replace(*stagedProgress.archive) || !replace(stagedLive)) return false;
+        if (t.key.first == sharedDropFile)
+        {
+            auto& records = stagedProgress.archive->objects;
+            if (t.op == ContainerOp::GroundDrop)
+            {
+                if (plan.groundCount || plan.playerDelta != ContainerDelta{{t.item, -static_cast<int>(t.count)}}
+                    || std::count_if(records.begin(), records.end(), [](const auto& value) {
+                        return value.contentFile == sharedDropFile; }) >= maxSharedDropsPerCell
+                    || std::any_of(records.begin(), records.end(),
+                    [&](const auto& value) { return objectKey(value) == t.key; })) return false;
+                ObjectState drop{sharedDropFile, t.key.second, t.item, ObjectKind::GroundItem, true, t.count};
+                drop.position = t.dropPosition;
+                records.push_back(std::move(drop));
+                std::sort(records.begin(), records.end(), [](const auto& a, const auto& b) { return objectKey(a) < objectKey(b); });
+            }
+            else if (t.op == ContainerOp::GroundTake && plan.groundCount)
+            {
+                auto it = std::find_if(records.begin(), records.end(), [&](const auto& value) {
+                    return objectKey(value) == t.key && value.kind == ObjectKind::GroundItem
+                        && canonicalCellId(value.baseId) == canonicalCellId(t.base); });
+                if (it == records.end() || it->count < t.count || *plan.groundCount != it->count - t.count) return false;
+                if (*plan.groundCount == 0) records.erase(it);
+                else it->count = *plan.groundCount;
+            }
+            else return false;
+            RakNet::BitStream encoded;
+            if (!writeObjectBatch(encoded, RakNet::RakNetGUID{}, *stagedProgress.archive)) return false;
+        }
+        else if (!replace(*stagedProgress.archive) || !replace(stagedLive)) return false;
         ++stagedProgress.revision;
         if (!validCellProgress(stagedProgress)) return false;
         progress = std::move(stagedProgress);

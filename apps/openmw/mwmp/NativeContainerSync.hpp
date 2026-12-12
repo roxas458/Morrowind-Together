@@ -7,7 +7,7 @@ namespace mwmp
     inline bool applyNativeContainer(const MWWorld::Ptr& ptr, const PlayerCell& cell, const ObjectState& target)
     {
         if (target.kind != ObjectKind::Container || !target.container.present || !target.enabled || !target.count
-            || !validObjectState(cell, target) || !eligibleNativeContainer(ptr)
+            || !validObjectState(cell, target) || !ordinarySharedContainer(ptr)
             || captureCell(*ptr.getCell()->getCell()) != cell) return false;
         const auto localObject = captureObjectState(ptr, cell);
         if (!localObject || objectKey(*localObject) != objectKey(target)

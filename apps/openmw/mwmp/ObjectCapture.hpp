@@ -102,9 +102,11 @@ namespace mwmp
         return value;
     }
 
-    // Read-only capture of native, content-backed interactive ESM3 objects.
+    // Capture native ESM3 objects; only the acknowledged cell owner may seed
+    // previously unresolved, eligible leveled loot. Limit initializations per pass.
     template<class IsReplica>
-    inline std::vector<ObjectState> captureObjects(MWWorld::CellStore* store, bool& complete, IsReplica&& isReplica)
+    inline std::vector<ObjectState> captureObjects(MWWorld::CellStore* store, bool& complete, IsReplica&& isReplica,
+        bool seedLeveledLoot = false)
     {
         complete = false;
         std::vector<ObjectState> objects;
@@ -112,12 +114,23 @@ namespace mwmp
         const auto cell = captureCell(*store->getCell());
         if (!validCell(cell) || cell.kind == CellKind::Unavailable) return objects;
         bool incomplete = false;
+        unsigned seedBudget = 4;
         std::set<std::pair<std::int32_t, std::uint32_t>> ids;
         const bool visited = store->forEach([&](const MWWorld::Ptr& ptr) {
             if (isReplica(ptr)) return true;
             const auto kind = nativeObjectKind(ptr);
             if (!kind) return true;
             if (!ptr.getCellRef().hasContentFile() && !eligibleGeneratedObject(ptr, *kind)) return true;
+            if (seedLeveledLoot && seedBudget && *kind == ObjectKind::Container
+                && ordinarySharedContainer(ptr) && hasLeveledLoot(ptr))
+            {
+                auto& contents = ptr.getClass().getContainerStore(ptr);
+                if (!contents.isResolved() && !contents.getContListener())
+                {
+                    --seedBudget;
+                    contents.resolve();
+                }
+            }
             auto value = captureObjectState(ptr, cell);
             if (!value || !ids.emplace(value->contentFile, value->reference).second)
             { incomplete = true; return true; }

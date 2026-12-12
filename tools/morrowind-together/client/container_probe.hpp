@@ -186,6 +186,26 @@ namespace mwmp
         guest.finishTransfer();
         if (guest.pendingTransfer() || send(host, ContainerOp::TakeAll, 0)) return 111;
         std::cout << "MT_CONTAINER_CONFLICT_AND_RECOVERY_OK" << std::endl;
+        // The recovered receipt was settled against the original connection.
+        // Publish the simulated native bag on the new transport before placing.
+        const InventoryItems recoveredBag{{"mt-a", guestCount + 6}, {"mt-b", 3}};
+        if (!wait([&] { return guest.publishInventory(recoveredBag)
+                && guest.acknowledgedInventory().revision && guest.acknowledgedInventory().items == recoveredBag; })) return 130;
+        // Guest drop is persisted independently of the host's stale snapshots.
+        const auto revision = guest.cellProgress().at(cell).revision;
+        ObjectState placed{sharedDropFile, static_cast<std::uint32_t>(revision + 1), "mt-a", ObjectKind::GroundItem};
+        const auto key = objectKey(placed);
+        if (!guest.requestContainerTransfer(cell, placed, ContainerOp::GroundDrop, "mt-a", 1,
+                guest.acknowledgedInventory().items, [] { return true; })
+            || !wait([&] { return accepted(guest) && host.sharedGroundStack(cell, key, "mt-a")
+                && guest.sharedGroundStack(cell, key, "mt-a"); })) return 128;
+        guest.finishTransfer();
+        if (!host.requestContainerTransfer(cell, *host.sharedGroundStack(cell, key, "mt-a"), ContainerOp::GroundTake,
+                "mt-a", 1, host.acknowledgedInventory().items)
+            || !wait([&] { return accepted(host) && !host.sharedGroundStack(cell, key, "mt-a")
+                && !guest.sharedGroundStack(cell, key, "mt-a"); })) return 129;
+        host.finishTransfer();
+        std::cout << "MT_SHARED_DROP_TWO_PEER_OK" << std::endl;
         return 0;
     }
 }

@@ -387,6 +387,7 @@ namespace MWBase
         virtual bool mtGroundItemAccessAllowed(const MWWorld::Ptr&) const { return true; }
         virtual bool mtRequestGroundTake(const MWWorld::Ptr&) { return false; }
         virtual bool mtGroundDropAllowed() const { return true; }
+        virtual bool mtRequestGroundDrop(const MWWorld::Ptr&, int, float, float) { return false; }
         virtual bool mtDoorAccessAllowed(const MWWorld::Ptr&) const { return true; }
         virtual bool mtRequestDoor(const MWWorld::Ptr&) { return false; }
         virtual bool mtRecordActivatorUse(const MWWorld::Ptr&) { return true; }

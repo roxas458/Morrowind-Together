@@ -1045,6 +1045,7 @@ void OMW::Engine::go()
     prepareEngine();
 #ifdef MT_CLIENT_INTEGRATION
     mwmp::NativeDialogueGate mtDialogue;
+    mwmp::NativeGroundItems mtGroundItems;
     mwmp::NativeQuestFollow mtFollow;
     std::uint64_t mtTransferGame = 0;
     auto mtLoadedGame = mStateManager->gameGeneration();
@@ -1093,10 +1094,15 @@ void OMW::Engine::go()
                 mtTransferGame = mStateManager->gameGeneration();
             return mwmp::handleContainerAction(*mMtSession, mWorld->getPlayerPtr(), ptr, action, item, count);
         });
-        mWorld->setMtGroundTakeHandler([this, &mtTransferGame](const MWWorld::Ptr& ptr) {
+        mWorld->setMtGroundTakeHandler([this, &mtTransferGame, &mtGroundItems](const MWWorld::Ptr& ptr) {
             if (!mMtSession || mMtRemoteValidation) return false;
             if (!mMtSession->pendingTransfer()) mtTransferGame = mStateManager->gameGeneration();
-            return mwmp::handleGroundTake(*mMtSession, mWorld->getPlayerPtr(), ptr);
+            return mwmp::handleGroundTake(*mMtSession, mWorld->getPlayerPtr(), ptr, mtGroundItems.sharedDropKey(ptr));
+        });
+        mWorld->setMtGroundDropHandler([this, &mtTransferGame](const MWWorld::Ptr& ptr, int count, const ESM::Position& pos) {
+            if (!mMtSession || mMtRemoteValidation) return false;
+            if (!mMtSession->pendingTransfer()) mtTransferGame = mStateManager->gameGeneration();
+            return mwmp::handleGroundDrop(*mMtSession, mWorld->getPlayerPtr(), ptr, count, pos);
         });
         mWorld->setMtDoorRequestHandler([this](const MWWorld::Ptr& ptr) {
             if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected()
@@ -1236,7 +1242,6 @@ void OMW::Engine::go()
         if (const auto* base = std::getenv("MT_NATIVE_ACTOR_TEST_BASE"))
             if (mtNativeActorProbe.configure(base))
                 Log(Debug::Info) << "MT_NATIVE_ACTOR_PROBE_ENABLED";
-    mwmp::NativeGroundItems mtGroundItems;
     mwmp::ActivationObservations mtActivations;
     bool mtStatisticsWarning = false;
     bool mtPublishedLocation = false;
@@ -1561,6 +1566,8 @@ void OMW::Engine::go()
                                 return !local || !mwmp::sameObjectState(*local, remote);
                             }));
                     }
+                    if (mMtSession->worldReplayReady())
+                        mtGroundItems.updateSharedDrops(*mWorld, cells, mMtSession->cellProgress());
                     // Reapply persisted static pickup counts to loaded cells even
                     // when the live publisher omitted a tombstone or left the cell.
                     for (const auto& [archiveCell, store] : cells)
@@ -1872,7 +1879,8 @@ void OMW::Engine::go()
                         }
                         bool complete = false;
                         const auto objects = mwmp::captureObjects(store, complete,
-                            [&](const MWWorld::Ptr& ptr) { return mtGroundItems.isReplica(ptr); });
+                            [&](const MWWorld::Ptr& ptr) { return mtGroundItems.isReplica(ptr); },
+                            mMtSession->hasLocalObjectAuthority(objectCell));
                         mMtSession->publishObjects(objectCell, objects, complete, true);
                     }
                     mtNextObject = now + std::chrono::milliseconds(500);
@@ -2074,6 +2082,7 @@ void OMW::Engine::go()
         mWindowManager->setInteractiveConsoleHandler({});
         mWorld->setMtContainerHandler({});
         mWorld->setMtGroundTakeHandler({});
+        mWorld->setMtGroundDropHandler({});
         mWorld->setMtDoorRequestHandler({});
         mMechanicsManager->setMtCombatClaimHandler({});
     }

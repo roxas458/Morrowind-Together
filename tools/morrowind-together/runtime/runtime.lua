@@ -11,7 +11,7 @@ mark("MT_LUA_SCRIPT_LOADED")
 function OnServerInit()
     assert(tes3mp.GetAttributeCount() == 8)
     assert(tes3mp.GetSkillCount() == 27)
-    local expectedProtocol = 55
+    local expectedProtocol = 56
     local actualProtocol = tonumber(tes3mp.GetProtocolVersion())
     assert(actualProtocol == expectedProtocol,
         "Protocol mismatch: expected " .. expectedProtocol .. ", got " .. tostring(actualProtocol))

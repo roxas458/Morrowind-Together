@@ -3,6 +3,8 @@
 #include <components/openmw-mp/GameplayCompatibility.hpp>
 #include <components/esm3/loadbook.hpp>
 #include <components/esm3/loadcont.hpp>
+#include <components/esm3/loadlevlist.hpp>
+#include <set>
 #include "../mwbase/environment.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/containerstore.hpp"
@@ -24,7 +26,7 @@ namespace mwmp
         const auto& esm = *MWBase::Environment::get().getESMStore();
         return id.is<ESM::StringRefId>() && simpleContainerItemType(esm.findStatic(id))
             && (!item.getClass().isGold(item) || id == MWWorld::ContainerStore::sGoldId)
-            && item.getClass().getScript(item).empty() && item.getClass().getEnchantment(item).empty()
+            && item.getClass().getScript(item).empty()
             && ref.getSoul().empty() && ref.getOwner().empty() && ref.getFaction().empty()
             && ref.getGlobalVariable().empty() && ref.getCharge() == -1 && ref.getChargeIntRemainder() == 0.f
             && ref.getEnchantmentCharge() == -1.f && !item.getRefData().getCustomData()
@@ -39,6 +41,31 @@ namespace mwmp
         return simpleContainerItem(item.getPtr());
     }
 
+    // Validate every possible result, including nested leveled lists, before
+    // allowing a randomly populated store into the ID/count-only protocol.
+    inline bool eligibleLootRecord(const ESM::RefId& id, std::set<ESM::RefId>& ancestors, unsigned& budget)
+    {
+        if (!budget) return false;
+        --budget;
+        const auto& esm = *MWBase::Environment::get().getESMStore();
+        if (esm.findStatic(id) != ESM::REC_LEVI) return simpleContainerRecord(id);
+        if (ancestors.size() >= 16 || !ancestors.insert(id).second) return false;
+        const auto* list = esm.get<ESM::ItemLevList>().search(id);
+        bool valid = list != nullptr;
+        if (list) for (const auto& entry : list->mList)
+            if (!eligibleLootRecord(entry.mId, ancestors, budget)) { valid = false; break; }
+        ancestors.erase(id);
+        return valid;
+    }
+
+    inline bool hasLeveledLoot(const MWWorld::Ptr& ptr)
+    {
+        const auto& esm = *MWBase::Environment::get().getESMStore();
+        for (const auto& entry : ptr.get<ESM::Container>()->mBase->mInventory.mList)
+            if (esm.findStatic(entry.mItem) == ESM::REC_LEVI) return true;
+        return false;
+    }
+
     inline bool eligibleNativeContainer(const MWWorld::Ptr& ptr)
     {
         if (ptr.isEmpty() || ptr.getType() != ESM::REC_CONT || !ptr.isInCell()
@@ -48,8 +75,10 @@ namespace mwmp
         const auto* base = ptr.get<ESM::Container>()->mBase;
         if (base->mFlags & (ESM::Container::Organic | ESM::Container::Respawn)) return false;
         if (canonicalInventoryId(ptr.getCellRef().getRefId().toString()) == "stolen_goods") return false;
+        std::set<ESM::RefId> ancestors;
+        unsigned budget = 2048;
         for (const auto& entry : base->mInventory.mList)
-            if (entry.mCount <= 0 || !simpleContainerRecord(entry.mItem)) return false;
+            if (entry.mCount <= 0 || !eligibleLootRecord(entry.mItem, ancestors, budget)) return false;
         return true;
     }
 
@@ -81,6 +110,7 @@ namespace mwmp
     // advance the world RNG when observing a previously untouched container.
     inline ContainerSnapshot initialContainerContents(const MWWorld::Ptr& ptr)
     {
+        if (hasLeveledLoot(ptr)) return {}; // publish only the owner's resolved roll
         ContainerSnapshot result{true, {}};
         for (const auto& entry : ptr.get<ESM::Container>()->mBase->mInventory.mList)
         {

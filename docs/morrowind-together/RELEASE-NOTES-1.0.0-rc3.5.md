@@ -1,0 +1,5 @@
+# Morrowind Together 1.0.0 RC3.5 — Advanced Item Placement & Full Container Synchronization (development checkpoint)
+
+Implemented persistent server-confirmed placement and pickup for supported inventory stacks. Host and guest may place items through inventory/HUD; only the server creates archive IDs. Native replicas follow the shared archive and are excluded from character saves. Drops survive cell changes and publisher loss; 16 concurrent shared drops per cell plus 128 native references. Old receipt semantics are retained for container and static pickups. Supported unowned, unlocked, non-respawning leveled containers are seeded by the owner after authority acquisition. Default-state items with base enchantments can participate. Loot generation timing changes; full item-instance metadata, traps, ownership/crime, respawning/scripted stores and legacy generated objects remain incomplete.
+
+Requires protocol 56 client/server. World archive v5 reads v1–4; older servers cannot read v5. Back up both character saves and world storage including .bak. Regression and two-peer probe source added, not run. No build, CI or release dispatched. Test before distribution.

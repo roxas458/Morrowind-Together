@@ -49,6 +49,7 @@ namespace mwmp
         if (!progress.archive) return true;
         for (const auto& previous : progress.archive->objects)
         {
+            if (previous.contentFile == sharedDropFile) continue;
             const bool ground = previous.kind == ObjectKind::GroundItem;
             const bool container = previous.kind == ObjectKind::Container && previous.container.present;
             if (!ground && !container) continue;
@@ -78,9 +79,12 @@ namespace mwmp
         for (const auto& value : candidate.objects)
             if (value.contentFile >= 0) observed.emplace(objectKey(value), &value);
         const auto& archive = *progress.archive;
-        if (archive.complete && observed.size() != archive.objects.size()) return false;
+        const auto staticCount = std::count_if(archive.objects.begin(), archive.objects.end(),
+            [](const auto& value) { return value.contentFile >= 0; });
+        if (archive.complete && observed.size() != static_cast<std::size_t>(staticCount)) return false;
         for (const auto& previous : archive.objects)
         {
+            if (previous.contentFile == sharedDropFile) continue;
             const auto it = observed.find(objectKey(previous));
             if (it == observed.end() || !sameObjectState(previous, *it->second)) return false;
         }

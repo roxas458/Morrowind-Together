@@ -2,6 +2,7 @@
 #include <algorithm>
 #include "NativeObjectTransform.hpp"
 #include <components/openmw-mp/GroundItemSync.hpp>
+#include <components/openmw-mp/ContainerTransfer.hpp>
 #include <components/openmw-mp/ObjectLifecycle.hpp>
 #include "../mwbase/world.hpp"
 #include "../mwworld/worldmodel.hpp"
@@ -36,6 +37,8 @@ namespace mwmp
             const MWWorld::LiveCellRefBase* identity;
         };
         std::map<GeneratedObjectKey, Replica> mReplicas;
+        std::map<std::pair<PlayerCell, std::uint32_t>, Replica> mSharedDrops;
+        std::set<PlayerCell> mPreviouslyLoaded;
 
         MWWorld::Ptr resolve(const Replica& replica) const
         {
@@ -57,6 +60,7 @@ namespace mwmp
         bool isReplica(const MWWorld::Ptr& ptr) const
         {
             if (ptr.isEmpty() || ptr.getCellRef().hasContentFile()) return false;
+            if (ptr.getRefData().isMtObjectReplica()) return true;
             for (const auto& [key, replica] : mReplicas)
                 if (replica.identity == ptr.mRef && replica.local == ptr.getCellRef().getRefNum()) return true;
             return false;
@@ -66,6 +70,86 @@ namespace mwmp
         {
             for (const auto& [key, replica] : mReplicas) remove(world, replica);
             mReplicas.clear();
+            for (const auto& [key, replica] : mSharedDrops) remove(world, replica);
+            mSharedDrops.clear();
+            mPreviouslyLoaded.clear();
+        }
+
+        // A server-owned drop uses a cell-scoped ID, not a local refnum.
+        std::optional<ObjectKey> sharedDropKey(const MWWorld::Ptr& ptr) const
+        {
+            if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getRefData().isMtObjectReplica()) return std::nullopt;
+            const auto cell = captureCell(*ptr.getCell()->getCell());
+            for (const auto& [key, replica] : mSharedDrops)
+                if (key.first == cell && ptr == resolve(replica)) return ObjectKey{sharedDropFile, key.second};
+            return std::nullopt;
+        }
+
+        template<class Loaded>
+        void updateSharedDrops(MWBase::World& world, const Loaded& loaded, const CellProgressMap& progress)
+        {
+            // Only archive records can create or remove a persistent shared drop.
+            for (auto it = mSharedDrops.begin(); it != mSharedDrops.end();)
+            {
+                const auto saved = progress.find(it->first.first);
+                const bool present = loaded.contains(it->first.first) && saved != progress.end() && saved->second.archive
+                    && findGroundStack(*saved->second.archive, {sharedDropFile, it->first.second}, it->second.base);
+                if (!present || resolve(it->second).isEmpty())
+                {
+                    remove(world, it->second);
+                    it = mSharedDrops.erase(it);
+                }
+                else ++it;
+            }
+            // A cell may have been unloaded before its old local reference could
+            // be resolved for deletion. Clean untracked runtime copies on reentry.
+            std::set<PlayerCell> currentLoaded;
+            for (const auto& [cell, store] : loaded)
+            {
+                currentLoaded.insert(cell);
+                if (!mPreviouslyLoaded.contains(cell))
+                {
+                    std::set<const MWWorld::LiveCellRefBase*> tracked;
+                    for (const auto& [key, replica] : mReplicas) tracked.insert(replica.identity);
+                    for (const auto& [key, replica] : mSharedDrops) tracked.insert(replica.identity);
+                    std::vector<MWWorld::Ptr> orphaned;
+                    store->forEach([&](const MWWorld::Ptr& ptr) {
+                        if (ptr.getRefData().isMtObjectReplica() && !ptr.getCellRef().hasContentFile()
+                            && ptr.getCellRef().getCount() > 0 && !tracked.contains(ptr.mRef)) orphaned.push_back(ptr);
+                        return true;
+                    });
+                    for (const auto& ptr : orphaned) world.deleteObject(ptr);
+                }
+                const auto saved = progress.find(cell);
+                if (saved == progress.end() || !saved->second.archive) continue;
+                for (const auto& value : saved->second.archive->objects)
+                {
+                    if (value.contentFile != sharedDropFile || !value.count || !validObjectState(cell, value)) continue;
+                    const auto key = std::make_pair(cell, value.reference);
+                    auto it = mSharedDrops.find(key);
+                    if (it == mSharedDrops.end())
+                    {
+                        if (mSharedDrops.size() >= 9 * maxObjectStates) continue;
+                        const auto id = ESM::RefId::stringRefId(value.baseId);
+                        if (!simpleContainerRecord(id)) continue;
+                        MWWorld::ManualRef source(world.getStore(), id, static_cast<int>(value.count));
+                        ESM::Position pos{};
+                        for (unsigned i = 0; i < 3; ++i) pos.pos[i] = value.position[i];
+                        const auto ptr = world.placeObject(source.getPtr(), store, pos);
+                        if (ptr.isEmpty()) continue;
+                        ptr.getRefData().setMtObjectReplica(true);
+                        MWBase::Environment::get().getWorldModel()->registerPtr(ptr);
+                        if (ptr.getCellRef().hasContentFile() || !ptr.isInCell() || captureCell(*ptr.getCell()->getCell()) != cell)
+                        { world.deleteObject(ptr); continue; }
+                        it = mSharedDrops.emplace(key, Replica{ptr.getCellRef().getRefNum(), value.baseId,
+                            value.kind, cell, ptr.mRef}).first;
+                    }
+                    const auto ptr = resolve(it->second);
+                    if (!ptr.isEmpty() && ptr.getCellRef().getCount() != static_cast<int>(value.count))
+                        ptr.getCellRef().setCount(static_cast<int>(value.count));
+                }
+            }
+            mPreviouslyLoaded = std::move(currentLoaded);
         }
 
         template<class Keep>
@@ -147,6 +231,7 @@ namespace mwmp
                     for (unsigned i = 0; i < 3; ++i) { pos.pos[i] = value.position[i]; pos.rot[i] = value.rotation[i]; }
                     const auto ptr = world.placeObject(source.getPtr(), store, pos);
                     if (ptr.isEmpty() || ptr.getCellRef().hasContentFile()) continue;
+                    ptr.getRefData().setMtObjectReplica(true);
                     MWBase::Environment::get().getWorldModel()->registerPtr(ptr);
                     if (!ptr.isInCell() || captureCell(*ptr.getCell()->getCell()) != batch.cell)
                     { world.deleteObject(ptr); continue; }
@@ -163,6 +248,6 @@ namespace mwmp
             }
             return result;
         }
-        std::size_t count() const { return mReplicas.size(); }
+        std::size_t count() const { return mReplicas.size() + mSharedDrops.size(); }
     };
 }

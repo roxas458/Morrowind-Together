@@ -42,6 +42,7 @@ namespace MWWorld
         mDeletedByContentFile = refData.mDeletedByContentFile;
         mFlags = refData.mFlags;
         mMtRemotePlayer = refData.mMtRemotePlayer;
+        mMtObjectReplica = refData.mMtObjectReplica;
         mPhysicsPostponed = refData.mPhysicsPostponed;
 
         mAnimationState = refData.mAnimationState;

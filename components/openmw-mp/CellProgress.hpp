@@ -24,7 +24,7 @@ namespace mwmp
         const auto& batch = *v.archive;
         if (batch.sequence != 1 || batch.cell != v.cell || !validObjectBatch(batch)) return false;
         return std::all_of(batch.objects.begin(), batch.objects.end(), [](const auto& object) {
-            return object.contentFile >= 0 && !object.activationRevision;
+            return (object.contentFile >= 0 || object.contentFile == sharedDropFile) && !object.activationRevision;
         });
     }
 
@@ -71,6 +71,12 @@ namespace mwmp
                 // records for missing static IDs, including explicit count-zero tombstones.
                 for (const auto& value : old->second.archive->objects)
                 {
+                    if (value.contentFile == sharedDropFile)
+                    {
+                        // Server-owned drops are not part of an owner observation.
+                        observed.emplace(objectKey(value), value);
+                        continue;
+                    }
                     const auto it = observed.find(objectKey(value));
                     if (it != observed.end() && (canonicalCellId(it->second.baseId) != canonicalCellId(value.baseId)
                         || it->second.kind != value.kind)) return nullptr;
@@ -92,7 +98,7 @@ namespace mwmp
                     }
                 }
             }
-            if (observed.size() > maxObjectStates || (!batch.complete && observed.empty())) return nullptr;
+            if (observed.size() > maxArchiveObjectStates || (!batch.complete && observed.empty())) return nullptr;
             ObjectBatch archive{1, batch.cell, {}, complete};
             for (auto& [key, object] : observed) archive.objects.push_back(std::move(object));
             if (!validObjectBatch(archive)) return nullptr;
