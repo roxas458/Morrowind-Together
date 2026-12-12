@@ -1,0 +1,28 @@
+# Morrowind Together — development checkpoint
+
+Branch: main. Candidate: 1.0.0-rc3.1, protocol 54. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
+
+## Post-Codex source review
+
+Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 commits, 70 changed files at the start of this pass). Reviewed the principal newly added native bridges, network request/receipt paths, quest and dialogue gates, pose and migration changes, save format, regression probes and workflow entry points. This is a targeted static review, not a complete engine audit or certification of every changed line.
+
+- Keep native container transfers, quest following, dialogue gating, grounded pose, Lua registration and recovery probes. Their presence does not establish in-game correctness.
+- Unknown receipts stay pending and can be queried again. Failed native settlement stays quarantined for the same character, with no automatic retry or save; abandoning a character never credits the replacement.
+- Keep shared-world restrictions during disconnect with a pending transfer.
+- Stage archive and live container changes atomically at the value level. Add regression cases for missing bindings and invalid payloads.
+- Reject stale inventory rows across server refreshes and container changes. Network probe waits for a definitive receipt, not Unknown.
+- Expired/out-of-scope dialogue owners cannot keep a different player locked out of the same reference.
+- Multiplayer workflows are manual only on main. Inherited openmw tag release workflow remains; do not create release tags.
+
+## Outstanding release blockers
+
+1. Durable client-side transfer escrow across process termination and backup rollback; atomic native settlement and a recovery UX. Current quarantine is deliberately conservative, not recovery. Unsupported inventories, scripted/restocking containers, corpses and ground transactions still need real synchronization.
+2. Native NPC targeting of ordinary guest avatars, concurrent combat ownership, player damage/death, magic and generated actors. Existing idle-cell handoff and validation-only remote actor fixture are not full co-op AI.
+3. Grounded pose and scale require real visual testing on stairs, uneven terrain, bridges, jumps and varied races. No measured improvement asserted.
+4. Quest following is opt-in and limited to a validated single journal step; rewards, quest scripts, branching decisions, globals and world effects are not fully synchronized. Dialogue lease serializes openings, not arbitrary scripts or trade.
+5. Exact same content/load order is required. Validate Tamriel Rebuilt / Project Tamriel and saves separately; do not promise arbitrary mod or MWSE compatibility.
+6. Verify all modified C++ code on Windows/Linux, protocol preflight, transfer/pose/quest unit tests, two-peer and restart probes, and real gameplay before release.
+
+## Validation
+
+No build, CI dispatch, release, or gameplay test was performed during this pass (requested manual-only workflow). Tests added but not executed. Keep backups before testing MTWORLD1 v3. Do not label this candidate stable until the release blockers are resolved and actual tests pass.

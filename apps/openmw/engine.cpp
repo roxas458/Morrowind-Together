@@ -1077,7 +1077,9 @@ void OMW::Engine::go()
             if (!saving && (!mMtSession->isConnected()
                 || mStateManager->getState() != MWBase::StateManager::State_Running)) return false;
             const auto* transfer = mMtSession->pendingTransfer();
-            mWindowManager->messageBox(transfer->status == mwmp::TransferStatus::Unknown
+            mWindowManager->messageBox(transfer->settlementFailed
+                ? "[MT] Inventory settlement failed. Preserve the server save and logs; manual recovery required."
+                : transfer->status == mwmp::TransferStatus::Unknown
                 ? "[MT] Server cannot confirm transfer. Preserve your saves and logs; do not retry the transfer."
                 : mMtSession->isConnected()
                     ? "[MT] Wait for the container transfer and try again."
@@ -1408,21 +1410,44 @@ void OMW::Engine::go()
                 for (const auto& [key, batch] : mMtSession->objectSnapshots())
                     if (mMtSession->isLocalPlayer(key.first) && mMtSession->hasLocalObjectAuthority(batch.cell))
                         ownedContainerCells.insert(batch.cell);
-                mWorld->setMtContainerAuthority(mMtSession->isConnected(), std::move(ownedContainerCells));
-                if (const auto* transfer = mMtSession->pendingTransfer();
-                    haveLocal && mMtSession->isConnected() && transfer && mwmp::transferSettled(transfer->status))
+                const auto* transfer = mMtSession->pendingTransfer();
+                const bool sameTransferGame = mtTransferGame == mStateManager->gameGeneration();
+                // Do not unlock the shared world for ordinary local mutations on
+                // disconnect while the current character has an unsettled debit.
+                mWorld->setMtContainerAuthority(mMtSession->isConnected() || (transfer && sameTransferGame),
+                    std::move(ownedContainerCells));
+                if (haveLocal && mMtSession->isConnected() && transfer && mwmp::transferSettled(transfer->status)
+                    && (!transfer->settlementFailed || !sameTransferGame))
                 {
-                    if (mtTransferGame != mStateManager->gameGeneration()
-                        || !mwmp::applyTransferReceipt(mWorld->getPlayerPtr(), *transfer))
+                    bool applied = false;
+                    if (sameTransferGame)
+                    {
+                        try
+                        {
+                            applied = mwmp::applyTransferReceipt(mWorld->getPlayerPtr(), *transfer);
+                        }
+                        catch (const std::exception& e)
+                        {
+                            Log(Debug::Error) << "MT_CONTAINER_SETTLEMENT_FAILED " << e.what();
+                        }
+                    }
+                    if (!applied)
                     {
                         Log(Debug::Error) << "MT_CONTAINER_TRANSFER_REVIEW origin=" << transfer->request.origin
                             << " sequence=" << transfer->request.sequence;
                         mWindowManager->messageBox("Morrowind Together: inventory conflict. Check the server save before continuing.");
+                        if (sameTransferGame)
+                            mMtSession->markTransferSettlementFailed();
+                        else
+                            mMtSession->finishTransfer(); // Abandoned character; never credit the new one.
                     }
-                    else if (transfer->status == mwmp::TransferStatus::Conflict)
-                        mWindowManager->messageBox("Morrowind Together: transfer refused. Review the refreshed contents.");
-                    mMtSession->finishTransfer();
-                    mtNextInventory = mtNextObjectBinding = now;
+                    else
+                    {
+                        if (transfer->status == mwmp::TransferStatus::Conflict)
+                            mWindowManager->messageBox("Morrowind Together: transfer refused. Review the refreshed contents.");
+                        mMtSession->finishTransfer();
+                        mtNextInventory = mtNextObjectBinding = now;
+                    }
                 }
                 const auto doorRequests = mMtSession->takeDoorRequests();
                 if (haveLocal && mMtSession->isConnected() && !doorRequests.empty())

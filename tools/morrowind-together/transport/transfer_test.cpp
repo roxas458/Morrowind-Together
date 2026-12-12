@@ -32,6 +32,20 @@ int main()
     check(plan && plan->inventory.items.at("a") == 5 && plan->contents.items.at("a") == 6);
     check(planTransfer(other, progress, live, bag).has_value());
     const auto stale = live;
+    // A missing second binding previously modified the first archive even
+    // though staging returned false.
+    const auto originalRevision = progress.revision;
+    const auto originalArchive = *progress.archive;
+    auto missing = live;
+    missing.objects.clear();
+    check(!stageTransfer(take, *plan, progress, missing));
+    check(progress.revision == originalRevision && progress.archive->objects == originalArchive.objects);
+    check(missing.objects.empty() && live.objects == stale.objects);
+    auto invalidPlan = *plan;
+    invalidPlan.contents.items["a"] = maxContainerItemCount + 1;
+    check(!stageTransfer(take, invalidPlan, progress, live));
+    check(progress.revision == originalRevision && progress.archive->objects == originalArchive.objects
+        && live.objects == stale.objects);
     check(stageTransfer(take, *plan, progress, live));
     check(!planTransfer(other, progress, live, bag));
     check(!planTransfer(take, progress, live, bag));

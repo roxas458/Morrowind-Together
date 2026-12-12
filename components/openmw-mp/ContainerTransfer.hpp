@@ -172,8 +172,15 @@ namespace mwmp
                 }
             return false;
         };
-        if (!replace(*progress.archive) || !replace(live)) return false;
-        ++progress.revision;
-        return validCellProgress(progress);
+        // Validate both candidates before publishing either. A failed
+        // second replacement must not leave the first archive changed.
+        auto stagedProgress = progress;
+        auto stagedLive = live;
+        if (!replace(*stagedProgress.archive) || !replace(stagedLive)) return false;
+        ++stagedProgress.revision;
+        if (!validCellProgress(stagedProgress)) return false;
+        progress = std::move(stagedProgress);
+        live = std::move(stagedLive);
+        return true;
     }
 }

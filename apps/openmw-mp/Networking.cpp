@@ -510,7 +510,8 @@ void Networking::processDialogueSession(RakNet::Packet* packet)
         for (const auto& [guid, entry] : previewDialogues)
         {
             if (guid == packet->guid || !sameDialogueReference(entry.value.values, value.values)
-                || !dialogueFresh(entry.received, now) || !authorityParticipant(guid, now)) continue;
+                || !dialogueFresh(entry.received, now) || !authorityParticipant(guid, now)
+                || !npcCellInScope(previewPlayers.at(guid).value.cell, entry.value.values.cell)) continue;
             value.values = {};
             LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_DIALOGUE_BUSY");
             break;

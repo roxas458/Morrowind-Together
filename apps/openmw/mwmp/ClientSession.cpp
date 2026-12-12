@@ -1034,6 +1034,12 @@ const mwmp::ClientSession::PendingTransfer* mwmp::ClientSession::pendingTransfer
     return mImpl->transfer ? &*mImpl->transfer : nullptr;
 }
 
+void mwmp::ClientSession::markTransferSettlementFailed()
+{
+    if (mImpl->transfer && transferSettled(mImpl->transfer->status))
+        mImpl->transfer->settlementFailed = true;
+}
+
 void mwmp::ClientSession::finishTransfer()
 {
     if (!mImpl->transfer || !transferSettled(mImpl->transfer->status)) return;

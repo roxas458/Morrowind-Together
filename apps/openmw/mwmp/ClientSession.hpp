@@ -141,8 +141,11 @@ namespace mwmp
             ContainerPlan plan;
             InventoryItems before;
             TransferStatus status = TransferStatus::Request;
+            // Do not retry a native mutation that may have partially succeeded.
+            bool settlementFailed = false;
         };
         const PendingTransfer* pendingTransfer() const;
+        void markTransferSettlementFailed();
         void finishTransfer();
         bool publishInventory(const InventoryItems& items);
         const PlayerInventory& acknowledgedInventory() const;

@@ -74,6 +74,10 @@ namespace MWGui
             return;
         }
 
+        // A server inventory update can invalidate the displayed row before
+        // the next GUI refresh. Do not select or transfer a stale stack.
+        if (!mSortModel || mUpdateNextFrame || index < 0
+            || static_cast<std::size_t>(index) >= mSortModel->getItemCount()) return;
         const ItemStack& item = mSortModel->getItem(index);
 
         // We can't take a conjured item from a container (some NPC we're pickpocketing, a box, etc)
@@ -164,6 +168,8 @@ namespace MWGui
         bool lootAnyway = mTreatNextOpenAsLoot;
         mTreatNextOpenAsLoot = false;
         mPtr = container;
+        mSelectedItem = -1;
+        mUpdateNextFrame = false;
 
         bool loot = mPtr.getClass().isActor() && mPtr.getClass().getCreatureStats(mPtr).isDead();
 
@@ -203,6 +209,8 @@ namespace MWGui
         mItemView->setModel(nullptr);
         mModel = nullptr;
         mSortModel = nullptr;
+        mSelectedItem = -1;
+        mUpdateNextFrame = false;
     }
 
     void ContainerWindow::onOpen()

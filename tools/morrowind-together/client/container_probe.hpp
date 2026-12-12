@@ -123,7 +123,7 @@ namespace mwmp
                 op == ContainerOp::TakeAll ? "" : "mt-a", count, peer.acknowledgedInventory().items);
         };
         const auto done = [](ClientSession& peer) {
-            return peer.pendingTransfer() && peer.pendingTransfer()->status != TransferStatus::Request;
+            return peer.pendingTransfer() && transferSettled(peer.pendingTransfer()->status);
         };
         const auto accepted = [](ClientSession& peer) {
             return peer.pendingTransfer() && peer.pendingTransfer()->status == TransferStatus::Accepted;
