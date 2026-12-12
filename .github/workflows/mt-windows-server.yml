@@ -1,11 +1,7 @@
 name: Morrowind Together - 1.0.0-rc3.1 Windows multiplayer validation
 on:
   workflow_dispatch:
-  # The candidate is never published as a release.
-  push:
-    branches: [main, validation-1.0.0-rc3]
-    paths:
-      - '.github/workflows/mt-windows-server.yml'
+  # Private candidate validation is manual only; never publish a release.
 permissions:
   contents: read
 concurrency:

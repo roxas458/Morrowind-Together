@@ -7,6 +7,19 @@ namespace mwmp
     enum class ContainerOp : std::uint8_t { Take, Put, TakeAll };
     enum class TransferStatus : std::uint8_t { Request, Query, Accepted, Conflict, Unknown };
 
+    // An unknown receipt is not a rejection: the server may already have
+    // committed the operation. Only a definitive outcome can settle it.
+    inline constexpr bool transferSettled(TransferStatus status)
+    {
+        return status == TransferStatus::Accepted || status == TransferStatus::Conflict;
+    }
+
+    static_assert(transferSettled(TransferStatus::Accepted));
+    static_assert(transferSettled(TransferStatus::Conflict));
+    static_assert(!transferSettled(TransferStatus::Request));
+    static_assert(!transferSettled(TransferStatus::Query));
+    static_assert(!transferSettled(TransferStatus::Unknown));
+
     // The pair (original transport GUID, monotonically increasing sequence) survives
     // a reconnect. Only queries may refer to a different transport connection.
     struct ContainerTransfer

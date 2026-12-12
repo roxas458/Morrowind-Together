@@ -1076,9 +1076,12 @@ void OMW::Engine::go()
             // receipt must never be applied to the newly loaded character.
             if (!saving && (!mMtSession->isConnected()
                 || mStateManager->getState() != MWBase::StateManager::State_Running)) return false;
-            mWindowManager->messageBox(mMtSession->isConnected()
-                ? "[MT] Wait for the container transfer and try again."
-                : "[MT] Reconnect to resolve the container transfer before saving.", MWGui::ShowInDialogueMode_Never);
+            const auto* transfer = mMtSession->pendingTransfer();
+            mWindowManager->messageBox(transfer->status == mwmp::TransferStatus::Unknown
+                ? "[MT] Server cannot confirm transfer. Preserve your saves and logs; do not retry the transfer."
+                : mMtSession->isConnected()
+                    ? "[MT] Wait for the container transfer and try again."
+                    : "[MT] Reconnect to resolve the container transfer before saving.", MWGui::ShowInDialogueMode_Never);
             return true;
         });
         mWorld->setMtContainerHandler([this, &mtTransferGame](const MWWorld::Ptr& ptr, MWBase::MtContainerAction action,
@@ -1407,7 +1410,7 @@ void OMW::Engine::go()
                         ownedContainerCells.insert(batch.cell);
                 mWorld->setMtContainerAuthority(mMtSession->isConnected(), std::move(ownedContainerCells));
                 if (const auto* transfer = mMtSession->pendingTransfer();
-                    haveLocal && mMtSession->isConnected() && transfer && transfer->status != mwmp::TransferStatus::Request)
+                    haveLocal && mMtSession->isConnected() && transfer && mwmp::transferSettled(transfer->status))
                 {
                     if (mtTransferGame != mStateManager->gameGeneration()
                         || !mwmp::applyTransferReceipt(mWorld->getPlayerPtr(), *transfer))

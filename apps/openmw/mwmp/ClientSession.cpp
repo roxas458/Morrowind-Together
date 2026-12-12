@@ -255,6 +255,13 @@ void mwmp::ClientSession::disconnect()
 int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& manifest, const std::string& name,
     const std::string& address)
 {
+    // Never discard an unresolved reservation by switching endpoints or profiles.
+    if (mImpl->transfer && (manifest != mLastManifest || name != mLastName
+        || port != mLastPort || address != mLastAddress))
+    {
+        std::cerr << "MT_CONTAINER_TRANSFER_UNRESOLVED different session refused" << std::endl;
+        return 1;
+    }
     disconnect();
     try
     {
@@ -272,12 +279,6 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
         {
             disconnect();
             return result;
-        }
-        if (mImpl->transfer && (manifest != mLastManifest || name != mLastName
-            || port != mLastPort || address != mLastAddress))
-        {
-            std::cerr << "MT_CONTAINER_TRANSFER_UNRESOLVED different session" << std::endl;
-            mImpl->transfer.reset();
         }
         mLastManifest = manifest;
         mLastName = name;
@@ -1035,7 +1036,7 @@ const mwmp::ClientSession::PendingTransfer* mwmp::ClientSession::pendingTransfer
 
 void mwmp::ClientSession::finishTransfer()
 {
-    if (!mImpl->transfer || mImpl->transfer->status == TransferStatus::Request) return;
+    if (!mImpl->transfer || !transferSettled(mImpl->transfer->status)) return;
     if (mImpl->transfer->status == TransferStatus::Accepted && mImpl->transfer->request.origin == localPlayerId())
         mImpl->sentInventory = mImpl->acceptedInventory = mImpl->transfer->plan.inventory;
     mImpl->transfer.reset();
@@ -1130,10 +1131,16 @@ bool mwmp::ClientSession::poll()
         {
             ContainerTransfer request;
             TransferStatus result{};
-            if (guid == packet->guid && mImpl->transfer && mImpl->transfer->status == TransferStatus::Request
-                && readTransfer(input, result, request) && result >= TransferStatus::Accepted
+            if (guid == packet->guid && mImpl->transfer && !transferSettled(mImpl->transfer->status)
+                && readTransfer(input, result, request)
+                && (transferSettled(result) || result == TransferStatus::Unknown)
                 && mImpl->transfer->request == request)
+            {
+                if (result == TransferStatus::Unknown && mImpl->transfer->status != TransferStatus::Unknown)
+                    std::cerr << "MT_CONTAINER_TRANSFER_REVIEW unknown receipt origin=" << request.origin
+                              << " sequence=" << request.sequence << std::endl;
                 mImpl->transfer->status = result;
+            }
             continue;
         }
         if (type == ID_MT_WORLD_REPLAY)
@@ -1502,7 +1509,7 @@ bool mwmp::ClientSession::poll()
         }
     }
     const auto now = std::chrono::steady_clock::now();
-    if (mImpl->transfer && mImpl->transfer->status == TransferStatus::Request && worldReplayReady()
+    if (mImpl->transfer && !transferSettled(mImpl->transfer->status) && worldReplayReady()
         && now - mImpl->lastTransferQuery >= std::chrono::seconds(2))
     {
         RakNet::BitStream query;
