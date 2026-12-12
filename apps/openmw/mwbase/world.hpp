@@ -101,6 +101,8 @@ namespace MWWorld
 
 namespace MWBase
 {
+    enum class MtContainerAction { Inspect, Take, Put, TakeAll };
+
     /// \brief Interface for the World (implemented in MWWorld)
     class World
     {
@@ -379,6 +381,9 @@ namespace MWBase
 
         /// open or close a non-teleport door (depending on current state)
         virtual bool mtContainerAccessAllowed(const MWWorld::Ptr&) const { return true; }
+        // A handled action (including a rejected request) must not also move items locally.
+        virtual bool mtContainerAction(const MWWorld::Ptr&, MtContainerAction, const MWWorld::Ptr&, int) const
+        { return false; }
         virtual bool mtGroundItemAccessAllowed(const MWWorld::Ptr&) const { return true; }
         virtual bool mtGroundDropAllowed() const { return true; }
         virtual bool mtDoorAccessAllowed(const MWWorld::Ptr&) const { return true; }

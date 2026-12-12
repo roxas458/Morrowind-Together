@@ -1,0 +1,112 @@
+#include <components/openmw-mp/Packets/Object/ContainerTransfer.hpp>
+#include <components/openmw-mp/WorldStorage.hpp>
+#include <components/openmw-mp/WorldRecovery.hpp>
+#include <iostream>
+#include <stdexcept>
+#include <source_location>
+
+namespace
+{
+    void check(bool valid, const std::source_location at = std::source_location::current())
+    {
+        if (!valid) throw std::runtime_error("container regression line " + std::to_string(at.line()));
+    }
+}
+
+int main()
+{
+    using namespace mwmp;
+    const auto cell = PlayerCell::interior("mod interior");
+    ObjectState chest{37, 921, "mod_crate", ObjectKind::Container};
+    chest.container = {true, {{"a", 9}, {"b", 7}}};
+    ObjectBatch live{3, cell, {chest}, true};
+    CellProgressRegistry registry;
+    check(registry.observe(live) != nullptr);
+    auto& progress = registry.cells.at(cell);
+    PlayerInventory bag{1, {{"a", 2}}};
+    ContainerTransfer take{44, 1, cell, objectKey(chest), chest.baseId, progress.revision, bag.revision,
+        ContainerOp::Take, "a", 3};
+    auto other = take;
+    other.origin = 45;
+    const auto plan = planTransfer(take, progress, live, bag);
+    check(plan && plan->inventory.items.at("a") == 5 && plan->contents.items.at("a") == 6);
+    check(planTransfer(other, progress, live, bag).has_value());
+    const auto stale = live;
+    check(stageTransfer(take, *plan, progress, live));
+    check(!planTransfer(other, progress, live, bag));
+    check(!planTransfer(take, progress, live, bag));
+    check(!stageTransfer(take, *plan, progress, live));
+    const TransferReceipt receipt{take, TransferStatus::Accepted, {}};
+    check(lookupTransfer(receipt, take) == TransferStatus::Accepted);
+    ++take.count;
+    check(lookupTransfer(receipt, take) == TransferStatus::Unknown);
+    auto late = stale;
+    check(!liveCellAcquisitionCompatible(progress, late));
+    check(reconcileContainerPayloads(late, progress) && late.objects == live.objects);
+    check(!reconcileContainerPayloads(late, progress));
+    check(liveCellAcquisitionCompatible(progress, late) && recoveredCellCompatible(progress, late));
+    bag = plan->inventory;
+    auto put = take;
+    put.op = ContainerOp::Put;
+    put.sequence++;
+    put.cellRevision = progress.revision;
+    put.inventoryRevision = bag.revision;
+    put.count = 6;
+    check(!planTransfer(put, progress, live, bag));
+    put.count = 2;
+    check(!planTransfer(put, progress, stale, bag));
+    auto invalid = put;
+    invalid.key.first++;
+    check(!planTransfer(invalid, progress, live, bag));
+    invalid = put;
+    invalid.inventoryRevision--;
+    check(!planTransfer(invalid, progress, live, bag));
+    const auto deposit = planTransfer(put, progress, live, bag);
+    check(deposit && deposit->inventory.items.at("a") == 3 && deposit->contents.items.at("a") == 8);
+    check(stageTransfer(put, *deposit, progress, live));
+    bag = deposit->inventory;
+    ContainerTransfer all{44, 3, cell, objectKey(chest), chest.baseId, progress.revision, bag.revision,
+        ContainerOp::TakeAll, {}, 0};
+    auto full = bag;
+    full.items["b"] = maxInventoryCount;
+    check(!planTransfer(all, progress, live, full));
+    check(live.objects.front().container.items.at("a") == 8);
+    auto emptied = planTransfer(all, progress, live, bag);
+    check(emptied && emptied->contents.items.empty() && emptied->inventory.items == InventoryItems{{"a", 11}, {"b", 7}});
+    check(stageTransfer(all, *emptied, progress, live));
+    const RakNet::RakNetGUID guid(44);
+    RakNet::BitStream out;
+    check(writeTransfer(out, guid, TransferStatus::Request, all));
+    for (unsigned len = 0; len <= out.GetNumberOfBytesUsed(); ++len)
+    {
+        RakNet::BitStream packet(out.GetData(), len, false);
+        unsigned char id{};
+        RakNet::RakNetGUID origin;
+        ContainerTransfer decoded;
+        TransferStatus status{};
+        const bool ok = packet.Read(id) && id == ID_MT_CONTAINER_TRANSFER && packet.Read(origin)
+            && origin == guid && readTransfer(packet, status, decoded);
+        check(ok == (len == out.GetNumberOfBytesUsed()));
+        if (ok) check(decoded == all && status == TransferStatus::Request);
+        else check(!decoded.sequence);
+    }
+    out.Write(static_cast<unsigned char>(0));
+    unsigned char id{};
+    RakNet::RakNetGUID source;
+    ContainerTransfer decoded;
+    TransferStatus status{};
+    check(out.Read(id) && out.Read(source) && !readTransfer(out, status, decoded));
+    invalid = all;
+    invalid.item = "unexpected";
+    check(!validTransfer(invalid));
+    PersistentWorld world, loaded;
+    world.cells = registry.cells;
+    WorldStorageBytes bytes;
+    check(encodePersistentWorld(world, "transfer-test", bytes));
+    check(decodePersistentWorld(bytes, "transfer-test", loaded) == WorldStorageStatus::Valid);
+    check(recoveredCellCompatible(loaded.cells.at(cell), live));
+    check(!recoveredCellCompatible(loaded.cells.at(cell), stale));
+    bytes.back() ^= 1;
+    check(decodePersistentWorld(bytes, "transfer-test", loaded) != WorldStorageStatus::Valid);
+    std::cout << "MT_TRANSFER_REGRESSION_OK\n";
+}

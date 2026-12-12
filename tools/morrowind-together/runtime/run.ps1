@@ -132,6 +132,13 @@ try {
                 if ($sessionLog -notmatch 'MT_PLAYER_TRAFFIC_SESSION_OK') { throw 'Missing snapshot suppression reconnect validation' }
                 Write-Host $sessionLog
             } finally { if (-not $c.HasExited) { Stop-Process -Id $c.Id -Force } }
+            $boxClient = Get-ChildItem $BuildDir -Filter mt-client-check.exe -Recurse | Select-Object -First 1
+            if (-not $boxClient) { throw 'Container validation client missing' }
+            $boxLog = & $boxClient.FullName --mt-container-probe
+            if ($LASTEXITCODE -ne 0 -or ($boxLog -join ' ') -notmatch 'MT_CONTAINER_CONFLICT_AND_RECOVERY_OK') {
+                throw "Concurrent container transaction probe failed: $LASTEXITCODE"
+            }
+            Write-Host $boxLog
         }
     }
     if (-not $p.WaitForExit(65000)) { throw 'Server failed to stop via Lua timer' }
@@ -153,7 +160,12 @@ try {
     if ([regex]::Matches($output,'has disconnected').Count -lt 2) { throw 'Missing server-side disconnects' }
     # A/B each join once; C opens three fresh sessions and rejects one invalid manifest.
     $sessionRounds = if ($PlayerSync) { 3 } else { 0 }
-    $expectedParticipants = 2 + $sessionRounds
+    $chatParticipants = 2 + $sessionRounds
+    # The container probe adds two peers and one reconnect, without extra chat.
+    $expectedParticipants = $chatParticipants + $(if ($PlayerSync) { 3 } else { 0 })
+    if ($PlayerSync -and [regex]::Matches($output, 'MT_CONTAINER_TRANSFER_COMMITTED').Count -ne 4) {
+        throw 'A conflicting request or reconnect changed the number of transfers'
+    }
     $expectedHandshakes = if ($PlayerSync) { 1 + $expectedParticipants } else { 1 }
     if ($PlayerSync -and [regex]::Matches($output, 'MT_WORLD_REPLAY_ACK_OK').Count -ne $expectedParticipants) { throw 'World replay acknowledgement count mismatch' }
     $expectedRejections = if ($PlayerSync) { 2 } else { 1 }
@@ -161,10 +173,10 @@ try {
     if ($ClientIntegration -and $actualHandshakes -ne $expectedHandshakes) { throw "Unexpected accepted application handshake count: $actualHandshakes, expected $expectedHandshakes" }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_JOIN').Count -ne $expectedParticipants -or [regex]::Matches($output, 'MT_PLAYER_SNAPSHOT_LEAVE').Count -ne $expectedParticipants)) { throw 'Server snapshot lifecycle mismatch' }
     if ($ClientIntegration -and [regex]::Matches($output, 'Client was not allowed to connect due to incompatible data files').Count -ne $expectedRejections) { throw 'Unexpected server-side checksum rejection count' }
-    if ($PlayerSync -and ([regex]::Matches($output, 'MT_INVENTORY_ACCEPTED revision=').Count -lt (6 + $sessionRounds))) { throw 'Missing accepted inventory revisions' }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_INVENTORY_ACCEPTED revision=').Count -lt (8 + $sessionRounds))) { throw 'Missing accepted inventory revisions' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_STATISTICS_ACCEPTED revision=').Count -lt (6 + $sessionRounds))) { throw 'Missing accepted statistics revisions' }
     if ($PlayerSync -and ([regex]::Matches($output, 'MT_PLAYER_CELL_CHANGE').Count -lt 4)) { throw 'Missing server-side cell changes' }
-    if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne $expectedParticipants)) { throw 'Unexpected accepted chat count' }
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_CHAT_ACCEPTED').Count -ne $chatParticipants)) { throw 'Unexpected accepted chat count' }
     if ($PlayerSync -and [regex]::Matches($output, 'MT_OBJECT_SNAPSHOT_ACCEPTED').Count -lt 2) { throw 'Missing accepted object snapshots' }
     if ($PlayerSync -and ($output -notmatch 'MT_OBJECT_AUTHORITY_CONFLICT' -or $output -notmatch 'MT_OBJECT_AUTHORITY_RELEASED' -or [regex]::Matches($output, 'MT_OBJECT_AUTHORITY_ACQUIRED').Count -lt 2)) { throw 'Missing object authority server evidence' }
     if ($PlayerSync -and $output -notmatch 'MT_WORLD_AUTHORITY_DENIED live-cell-items') { throw 'Missing server-side stale object acquisition rejection' }

@@ -36,7 +36,7 @@ namespace mwmp
             writeAppearanceId(out, actor.baseId);
             for (float f : actor.position) out.Write(f);
             for (float f : actor.rotation) out.Write(f);
-            out.Write(static_cast<std::uint8_t>(actor.motion));
+            out.Write(static_cast<std::uint8_t>(static_cast<unsigned>(actor.motion) | (actor.grounded ? groundedMotionBit : 0)));
             out.Write(actor.motionSpeed);
             writeNpcStatistics(out, actor.statistics);
             writeNpcCombat(out, actor.combat);
@@ -60,7 +60,8 @@ namespace mwmp
             for (float& f : actor.rotation) if (!in.Read(f)) return false;
             if (!in.Read(motion) || !in.Read(actor.motionSpeed) || !readNpcStatistics(in, actor.statistics)
                 || !readNpcCombat(in, actor.combat) || !in.Read(actor.targetPlayer)) return false;
-            actor.motion = static_cast<MotionGroup>(motion);
+            actor.grounded = (motion & groundedMotionBit) != 0;
+            actor.motion = static_cast<MotionGroup>(motion & ~groundedMotionBit);
             value.actors.push_back(std::move(actor));
         }
         if (in.GetNumberOfUnreadBits() != 0 || !validNpcBatch(value)) return false;

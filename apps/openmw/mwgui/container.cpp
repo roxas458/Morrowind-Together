@@ -111,10 +111,11 @@ namespace MWGui
 
     void ContainerWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
-        if (mModel == nullptr)
+        if (!mModel || mSelectedItem < 0 || static_cast<std::size_t>(mSelectedItem) >= mModel->getItemCount())
             return;
 
         const ItemStack item = mModel->getItem(mSelectedItem);
+        if (!count || count > item.mCount) return;
 
         if (!mModel->onTakeItem(item.mBase, static_cast<int>(count)))
             return;
@@ -124,10 +125,11 @@ namespace MWGui
 
     void ContainerWindow::transferItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
-        if (mModel == nullptr)
+        if (!mModel || mSelectedItem < 0 || static_cast<std::size_t>(mSelectedItem) >= mModel->getItemCount())
             return;
 
         const ItemStack item = mModel->getItem(mSelectedItem);
+        if (!count || count > item.mCount) return;
 
         if (!mModel->onTakeItem(item.mBase, static_cast<int>(count)))
             return;
@@ -144,6 +146,9 @@ namespace MWGui
 
         if (success)
             mDragAndDrop->drop(mModel, mItemView);
+        else if (MWBase::Environment::get().getWorld()->mtContainerAction(
+                     mPtr, MWBase::MtContainerAction::Inspect, {}, 0))
+            mDragAndDrop->finish();
     }
 
     void ContainerWindow::onBackgroundSelected()
@@ -235,6 +240,10 @@ namespace MWGui
             return;
 
         MWBase::Environment::get().getWindowManager()->setKeyFocusWidget(mCloseButton);
+
+        if (MWBase::Environment::get().getWorld()->mtContainerAction(
+                mPtr, MWBase::MtContainerAction::TakeAll, {}, 0))
+            return;
 
         // transfer everything into the player's inventory
         ItemModel* playerModel = MWBase::Environment::get().getWindowManager()->getInventoryWindow()->getModel();
@@ -418,6 +427,10 @@ namespace MWGui
     void ContainerWindow::onInventoryUpdate(const MWWorld::Ptr& ptr)
     {
         if (ptr == mPtr)
+        {
+            // A live update can reorder stacks while the count dialog is open.
+            mSelectedItem = -1;
             mUpdateNextFrame = true;
+        }
     }
 }

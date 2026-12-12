@@ -1,12 +1,12 @@
 # Morrowind Together
 
-Experimental cooperative fork of OpenMW/TES3MP, currently **0.9.9.1 — Multiplayer Launcher** (Windows x64, protocol 49). Numeric IPv4 connections are enabled for trusted LAN/VPN tests; this is a test candidate, not a public 1.0 release.
+Experimental co-op for OpenMW 0.51.0. The development branch is **main**. Candidate **1.0.0-rc3.1** uses protocol **54**. Use both clients and the server from the same build. The launcher checks the build and gameplay manifest. Use a trusted LAN or VPN and disposable profiles with legally installed game data.
 
-- [Installation and local testing](docs/morrowind-together/RELEASE-PREPARATION-0.9.9.1.md)
-- [Release notes and remaining gates](docs/morrowind-together/RELEASE-NOTES-0.9.9.1.md)
-- [Passed 0.9.8.1 LAN validation #53](https://github.com/roxas458/Morrowind-Together/actions/runs/48221275292)
+- [Installation and two-player checks](docs/morrowind-together/RELEASE-PREPARATION-1.0.0-rc3.1.md)
+- [Changes, limitations and remaining release gates](docs/morrowind-together/RELEASE-NOTES-1.0.0-rc3.1.md)
+- [Windows builds and diagnostics](https://github.com/roxas458/Morrowind-Together/actions/workflows/mt-windows-server.yml)
 
-Requires legally obtained original game data. The upstream OpenMW README below describes **single-player OpenMW**, not certified multiplayer compatibility.
+The upstream project description below applies to single-player OpenMW. Multiplayer quest, combat and mod compatibility remain under test.
 
 ---
 

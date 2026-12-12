@@ -19,7 +19,7 @@
 #include "mwmp/NativeRemoteActorProbe.hpp"
 #include "mwmp/NativeNpcCells.hpp"
 #include "mwmp/NativeDoorSync.hpp"
-#include "mwmp/NativeContainerSync.hpp"
+#include "mwmp/NativeContainerTransfer.hpp"
 #include "mwmp/NativeGroundItems.hpp"
 #include "mwmp/NativeObjectActivation.hpp"
 #include "mwmp/PlayerInteractionConsole.hpp"
@@ -1061,6 +1061,11 @@ void OMW::Engine::go()
             throw std::runtime_error("Morrowind Together connection failed (" + std::to_string(result) + "): "
                 + std::string(mwmp::connectionErrorText(result)));
         }
+        mWorld->setMtContainerHandler([this](const MWWorld::Ptr& ptr, MWBase::MtContainerAction action,
+            const MWWorld::Ptr& item, int count) {
+            return mMtSession && !mMtRemoteValidation && mwmp::handleContainerAction(
+                *mMtSession, mWorld->getPlayerPtr(), ptr, action, item, count);
+        });
         mWorld->setMtDoorRequestHandler([this](const MWWorld::Ptr& ptr) {
             if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected()
                 || ptr.isEmpty() || !ptr.isInCell()) return false;
@@ -1348,6 +1353,8 @@ void OMW::Engine::go()
                         appearance = mwmp::captureAppearance(player, animation);
                         motion = mwmp::captureMotion(animation);
                         motion.combat = mwmp::captureNpcCombat(player, animation);
+                        motion.grounded = mwmp::groundMotion(motion.group) && mWorld->isOnGround(player)
+                            && !mWorld->isSwimming(player) && !mWorld->isFlying(player);
                         ++mtRuntimeWindow.appearanceCaptures;
                     }
                 }
@@ -1370,6 +1377,20 @@ void OMW::Engine::go()
                     if (mMtSession->isLocalPlayer(key.first) && mMtSession->hasLocalObjectAuthority(batch.cell))
                         ownedContainerCells.insert(batch.cell);
                 mWorld->setMtContainerAuthority(mMtSession->isConnected(), std::move(ownedContainerCells));
+                if (const auto* transfer = mMtSession->pendingTransfer();
+                    haveLocal && mMtSession->isConnected() && transfer && transfer->status != mwmp::TransferStatus::Request)
+                {
+                    if (transfer->status == mwmp::TransferStatus::Conflict)
+                        mWindowManager->messageBox("Morrowind Together: transfer refused. Review the refreshed contents.");
+                    else if (!mwmp::applyTransferReceipt(mWorld->getPlayerPtr(), *transfer))
+                    {
+                        Log(Debug::Error) << "MT_CONTAINER_TRANSFER_REVIEW origin=" << transfer->request.origin
+                            << " sequence=" << transfer->request.sequence;
+                        mWindowManager->messageBox("Morrowind Together: inventory conflict. Check the server save before continuing.");
+                    }
+                    mMtSession->finishTransfer();
+                    mtNextInventory = mtNextObjectBinding = now;
+                }
                 const auto doorRequests = mMtSession->takeDoorRequests();
                 if (haveLocal && mMtSession->isConnected() && !doorRequests.empty())
                 {
@@ -1424,16 +1445,33 @@ void OMW::Engine::go()
                     for (const auto& [key, batch] : mMtSession->objectSnapshots())
                     {
                         const auto store = cells.find(batch.cell);
-                        if (store == cells.end() || mMtSession->isLocalPlayer(key.first)
-                            || !mMtSession->isObjectSnapshotFresh(key)) continue;
+                        if (store == cells.end() || !mMtSession->isObjectSnapshotFresh(key)) continue;
+                        if (mMtSession->isLocalPlayer(key.first))
+                        {
+                            // A guest can commit a transfer even while the owner is looking at this chest.
+                            mwmp::bindNativeObjects(store->second, batch, claims,
+                                [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
+                                    if (remote.container.present && mwmp::ordinarySharedContainer(ptr)
+                                        && mwmp::applyNativeContainer(ptr, batch.cell, remote))
+                                    {
+                                        ++containersChanged;
+                                        MWBase::Environment::get().getWindowManager()->inventoryUpdated(ptr);
+                                    }
+                                    return false;
+                                });
+                            continue;
+                        }
                         const auto lifecycle = mtGroundItems.update(*mWorld, store->second, key.first, batch, generatedClaims, objectElapsed);
                         spawned += lifecycle.spawned; despawned += lifecycle.despawned;
                         transformsChanged += lifecycle.transforms; conflicts += lifecycle.conflicts;
                         summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
                                 if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, objectElapsed)) ++doorsChanged;
-                                if (!mWindowManager->containsMode(MWGui::GM_Container)
-                                    && mwmp::applyNativeContainer(ptr, batch.cell, remote)) ++containersChanged;
+                                if (mwmp::applyNativeContainer(ptr, batch.cell, remote))
+                                {
+                                    ++containersChanged;
+                                    MWBase::Environment::get().getWindowManager()->inventoryUpdated(ptr);
+                                }
                                 mwmp::applyStaticGroundItem(*mWorld, ptr, batch.cell, remote);
                                 if (remote.kind == mwmp::ObjectKind::Activator)
                                 {
@@ -1626,7 +1664,7 @@ void OMW::Engine::go()
                 }
                 if (!mMtRemoteValidation)
                     mMtSession->publishDialogue(haveLocal ? mwmp::captureDialogue(mWindowManager->mtDialogueActor(), cell, mWindowManager->mtDialogueTopic(), mWindowManager->mtDialogueChoices()) : mwmp::DialogueValues{});
-                if (haveLocal && !mMtRemoteValidation && now >= mtNextInventory)
+                if (haveLocal && !mMtRemoteValidation && !mMtSession->pendingTransfer() && now >= mtNextInventory)
                 {
                     const auto inventory = mwmp::captureInventory(mWorld->getPlayerPtr());
                     const bool ok = inventory && mMtSession->publishInventory(*inventory);
@@ -1714,6 +1752,23 @@ void OMW::Engine::go()
                     for (const auto& [objectCell, store] : mwmp::activeNpcCells(player, mWorld->getWorldScene()))
                     {
                         if (mMtSession->hasRemoteObjectAuthority(objectCell)) continue;
+                        const auto archive = mMtSession->cellProgress().find(objectCell);
+                        if (!mMtSession->hasLocalObjectAuthority(objectCell)
+                            && archive != mMtSession->cellProgress().end() && archive->second.archive)
+                        {
+                            // Reconcile only identity-matched static references before requesting a lease.
+                            // Missing references and unsupported stores remain subject to the server fence.
+                            mwmp::ObjectCellClaims claims;
+                            claims.add(*archive->second.archive);
+                            mwmp::bindNativeObjects(store, *archive->second.archive, claims,
+                                [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& saved) {
+                                    if (saved.container.present && mwmp::ordinarySharedContainer(ptr)
+                                        && mwmp::applyNativeContainer(ptr, objectCell, saved))
+                                        MWBase::Environment::get().getWindowManager()->inventoryUpdated(ptr);
+                                    mwmp::applyStaticGroundItem(*mWorld, ptr, objectCell, saved);
+                                    return false;
+                                });
+                        }
                         bool complete = false;
                         const auto objects = mwmp::captureObjects(store, complete,
                             [&](const MWWorld::Ptr& ptr) { return mtGroundItems.isReplica(ptr); });
@@ -1889,6 +1944,7 @@ void OMW::Engine::go()
     if (mMtSession)
     {
         mWindowManager->setInteractiveConsoleHandler({});
+        mWorld->setMtContainerHandler({});
         mWorld->setMtDoorRequestHandler({});
         mMechanicsManager->setMtCombatClaimHandler({});
     }

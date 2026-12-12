@@ -1,0 +1,143 @@
+#pragma once
+#include <components/openmw-mp/CellProgress.hpp>
+#include <limits>
+
+namespace mwmp
+{
+    enum class ContainerOp : std::uint8_t { Take, Put, TakeAll };
+    enum class TransferStatus : std::uint8_t { Request, Query, Accepted, Conflict, Unknown };
+
+    // The pair (original transport GUID, monotonically increasing sequence) survives
+    // a reconnect. Only queries may refer to a different transport connection.
+    struct ContainerTransfer
+    {
+        RemotePlayerId origin = 0;
+        std::uint32_t sequence = 0;
+        PlayerCell cell;
+        ObjectKey key{};
+        std::string base;
+        std::uint64_t cellRevision = 0;
+        std::uint32_t inventoryRevision = 0;
+        ContainerOp op = ContainerOp::Take;
+        std::string item;
+        std::uint32_t count = 0;
+        bool operator==(const ContainerTransfer&) const = default;
+    };
+
+    struct TransferReceipt
+    {
+        ContainerTransfer request;
+        TransferStatus status = TransferStatus::Conflict;
+        std::chrono::steady_clock::time_point received;
+    };
+
+    inline TransferStatus lookupTransfer(const TransferReceipt& last, const ContainerTransfer& t)
+    {
+        return last.request == t ? last.status : TransferStatus::Unknown;
+    }
+
+    inline bool validTransfer(const ContainerTransfer& t)
+    {
+        if (!t.origin || !t.sequence || !validCell(t.cell) || t.cell.kind == CellKind::Unavailable
+            || t.key.first < 0 || t.key.first >= 1000 || !t.key.second || t.base.empty()
+            || t.base.size() > 128 || t.base.find('\0') != std::string::npos
+            || !t.cellRevision || !t.inventoryRevision) return false;
+        if (t.op == ContainerOp::TakeAll) return t.item.empty() && !t.count;
+        return (t.op == ContainerOp::Take || t.op == ContainerOp::Put)
+            && !t.item.empty() && t.item.size() <= 128 && t.item.find('\0') == std::string::npos
+            && t.item == canonicalInventoryId(t.item) && t.count && t.count <= maxContainerItemCount;
+    }
+
+    inline const ObjectState* findContainer(const ObjectBatch& batch, ObjectKey key, std::string_view base)
+    {
+        for (const auto& object : batch.objects)
+            if (objectKey(object) == key && object.kind == ObjectKind::Container && object.enabled
+                && object.count && object.container.present && canonicalCellId(object.baseId) == canonicalCellId(base))
+                return &object;
+        return nullptr;
+    }
+
+    // Once the server has a deterministic inventory, a delayed owner capture
+    // must not undo an accepted transfer. No other object fields are imported.
+    inline bool reconcileContainerPayloads(ObjectBatch& batch, const CellProgress& progress,
+        const std::set<ObjectKey>* protectedKeys = nullptr)
+    {
+        if (batch.cell != progress.cell || !progress.archive) return false;
+        bool changed = false;
+        for (auto& object : batch.objects)
+        {
+            if (object.kind != ObjectKind::Container || !object.enabled || !object.count) continue;
+            if (protectedKeys && !protectedKeys->contains(objectKey(object))) continue;
+            const auto* known = findContainer(*progress.archive, objectKey(object), object.baseId);
+            if (!known || known->container == object.container) continue;
+            object.container = known->container;
+            changed = true;
+        }
+        return changed;
+    }
+
+    struct ContainerPlan
+    {
+        ContainerSnapshot contents;
+        PlayerInventory inventory;
+        ContainerDelta playerDelta;
+    };
+
+    // Pure compare-and-swap. Both peers compute the same result from the two
+    // acknowledged revisions. A rejected operation cannot publish a partial stack.
+    inline std::optional<ContainerPlan> planTransfer(const ContainerTransfer& t, const CellProgress& progress,
+        const ObjectBatch& live, const PlayerInventory& inventory)
+    {
+        if (!validTransfer(t) || !validCellProgress(progress) || !progress.archive || !validInventory(inventory)
+            || !validObjectBatch(live) || progress.cell != t.cell || live.cell != t.cell
+            || t.cellRevision != progress.revision || t.inventoryRevision != inventory.revision
+            || inventory.revision == std::numeric_limits<std::uint32_t>::max()
+            || progress.revision == std::numeric_limits<std::uint64_t>::max()) return std::nullopt;
+        const auto* box = findContainer(live, t.key, t.base);
+        const auto* saved = findContainer(*progress.archive, t.key, t.base);
+        if (!box || !saved || saved->container != box->container) return std::nullopt;
+        ContainerPlan plan{box->container, inventory, {}};
+        auto move = [&](const std::string& id, std::uint32_t count, bool take) {
+            auto& source = take ? plan.contents.items : plan.inventory.items;
+            auto& destination = take ? plan.inventory.items : plan.contents.items;
+            const auto it = source.find(id);
+            if (it == source.end() || it->second < count) return false;
+            if ((it->second -= count) == 0) source.erase(it);
+            destination[id] += count; // bounded by validated source and destination maxima
+            plan.playerDelta.emplace_back(id, take ? static_cast<int>(count) : -static_cast<int>(count));
+            return true;
+        };
+        if (t.op == ContainerOp::TakeAll)
+        {
+            for (const auto& [id, count] : box->container.items)
+                if (!move(id, count, true)) return std::nullopt;
+        }
+        else if (!move(t.item, t.count, t.op == ContainerOp::Take)) return std::nullopt;
+        ++plan.inventory.revision;
+        if (plan.playerDelta.empty() || !validContainerSnapshot(plan.contents) || !validInventory(plan.inventory))
+            return std::nullopt;
+        return plan;
+    }
+
+    // Stage both views before the caller persists the new cell and publishes a receipt.
+    inline bool stageTransfer(const ContainerTransfer& t, const ContainerPlan& plan,
+        CellProgress& progress, ObjectBatch& live)
+    {
+        if (!progress.archive || t.cellRevision != progress.revision || progress.cell != t.cell
+            || live.cell != t.cell || progress.revision == std::numeric_limits<std::uint64_t>::max()) return false;
+        auto replace = [&](ObjectBatch& batch) {
+            for (auto& object : batch.objects)
+                if (objectKey(object) == t.key && object.kind == ObjectKind::Container
+                    && canonicalCellId(object.baseId) == canonicalCellId(t.base))
+                {
+                    object.container = plan.contents;
+                    RakNet::BitStream encoded;
+                    return writeObjectBatch(encoded, RakNet::RakNetGUID{}, batch);
+                }
+            return false;
+        };
+        if (!replace(*progress.archive) || !replace(live)) return false;
+        ++progress.revision;
+        return validCellProgress(progress);
+    }
+}

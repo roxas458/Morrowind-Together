@@ -250,7 +250,8 @@ namespace MWGui
             return false;
         }
 
-        return true;
+        return mTrading || !MWBase::Environment::get().getWorld()->mtContainerAction(
+            target, MWBase::MtContainerAction::Put, item, count);
     }
 
     bool ContainerItemModel::onTakeItem(const MWWorld::Ptr& item, int count)
@@ -260,6 +261,10 @@ namespace MWGui
 
         MWWorld::Ptr target = mItemSources[0].first;
         if (!MWBase::Environment::get().getWorld()->mtContainerAccessAllowed(target)) return false;
+
+        if (!mTrading && MWBase::Environment::get().getWorld()->mtContainerAction(
+                target, MWBase::MtContainerAction::Take, item, count))
+            return false;
 
         // Looting a dead corpse is considered OK
         if (target.getClass().isActor() && target.getClass().getCreatureStats(target).isDead())

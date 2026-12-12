@@ -21,12 +21,14 @@ namespace mwmp
         NpcStatistics statistics;
         NpcCombat combat;
         RemotePlayerId targetPlayer = 0; // Observed native target; never an AI command.
+        bool grounded = false;
         bool operator==(const NpcState&) const = default;
     };
     inline bool validNpcState(const NpcState& actor)
     {
         if (actor.contentFile < -1 || actor.contentFile >= 1000 || !actor.reference
             || actor.baseId.empty() || actor.baseId.size() > 128 || actor.baseId.find('\0') != std::string::npos
+            || (actor.grounded && !groundMotion(actor.motion))
             || static_cast<unsigned>(actor.motion) >= motionNames.size()
             || !std::isfinite(actor.motionSpeed) || actor.motionSpeed < 0.1f || actor.motionSpeed > 4.f) return false;
         for (float f : actor.position) if (!std::isfinite(f) || std::abs(f) > 1e8f) return false;

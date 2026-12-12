@@ -41,3 +41,11 @@ endif()
 add_executable(morrowind-together-esm-test esm_test.cpp)
 target_link_libraries(morrowind-together-esm-test PRIVATE morrowind-together-transport)
 add_test(NAME morrowind-together-esm-test COMMAND morrowind-together-esm-test)
+
+add_executable(mt-transfer-test transfer_test.cpp)
+target_link_libraries(mt-transfer-test PRIVATE morrowind-together-transport)
+add_test(NAME mt-transfer-test COMMAND mt-transfer-test)
+
+add_executable(mt-pose-test pose_test.cpp)
+target_link_libraries(mt-pose-test PRIVATE morrowind-together-transport)
+add_test(NAME mt-pose-test COMMAND mt-pose-test)

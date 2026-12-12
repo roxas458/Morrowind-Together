@@ -21,7 +21,7 @@ namespace mwmp
         const auto validId = [](const std::string& id) {
             return id.size() <= 128 && id.find('\0') == std::string::npos;
         };
-        if (!validId(value.race) || !validId(value.head) || !validId(value.hair)) return false;
+        if (!std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f || !validId(value.race) || !validId(value.head) || !validId(value.hair)) return false;
         for (const auto& id : value.equipment) if (!validId(id)) return false;
         return true;
     }
@@ -49,7 +49,7 @@ namespace mwmp
 
     inline bool validMotion(const PlayerMotion& value)
     {
-        if (static_cast<unsigned>(value.group) >= motionNames.size()
+        if ((value.grounded && !groundMotion(value.group)) || static_cast<unsigned>(value.group) >= motionNames.size()
             || !std::isfinite(value.speed) || value.speed < 0.1f || value.speed > 4.f)
             return false;
         for (float angle : {value.headYaw, value.headPitch, value.upperBodyYaw, value.legsYaw, value.bodyPitch})
@@ -106,13 +106,14 @@ namespace mwmp
         for (float f : value.rotation) out.Write(f);
         const auto& appearance = value.appearance;
         out.Write(static_cast<std::uint8_t>(appearance.male ? 1 : 0));
+        out.Write(appearance.scale);
         writeAppearanceId(out, appearance.race);
         writeAppearanceId(out, appearance.head);
         writeAppearanceId(out, appearance.hair);
         for (const auto& id : appearance.equipment) writeAppearanceId(out, id);
         out.Write(static_cast<std::uint8_t>((appearance.rightHandShown ? 1 : 0) | (appearance.leftHandShown ? 2 : 0)));
         const auto& motion = value.motion;
-        out.Write(static_cast<std::uint8_t>(motion.group));
+        out.Write(static_cast<std::uint8_t>(static_cast<unsigned>(motion.group) | (motion.grounded ? groundedMotionBit : 0)));
         out.Write(motion.speed);
         out.Write(motion.headYaw); out.Write(motion.headPitch);
         out.Write(motion.upperBodyYaw); out.Write(motion.legsYaw); out.Write(motion.bodyPitch);
@@ -128,7 +129,7 @@ namespace mwmp
         for (float& f : value.rotation) if (!in.Read(f)) return false;
         std::uint8_t male{};
         auto& appearance = value.appearance;
-        if (!in.Read(male) || male > 1 || !readAppearanceId(in, appearance.race)
+        if (!in.Read(male) || male > 1 || !in.Read(appearance.scale) || !readAppearanceId(in, appearance.race)
             || !readAppearanceId(in, appearance.head) || !readAppearanceId(in, appearance.hair)) return false;
         appearance.male = male != 0;
         for (auto& id : appearance.equipment) if (!readAppearanceId(in, id)) return false;
@@ -140,7 +141,8 @@ namespace mwmp
         std::uint8_t group{};
         if (!in.Read(group) || !in.Read(motion.speed) || !in.Read(motion.headYaw) || !in.Read(motion.headPitch)
             || !in.Read(motion.upperBodyYaw) || !in.Read(motion.legsYaw) || !in.Read(motion.bodyPitch)) return false;
-        motion.group = static_cast<MotionGroup>(group);
+        motion.grounded = (group & groundedMotionBit) != 0;
+        motion.group = static_cast<MotionGroup>(group & ~groundedMotionBit);
         if (!readNpcCombat(in, motion.combat) || in.GetNumberOfUnreadBits() != 0 || !validSnapshot(value)) return false;
         result = std::move(value);
         return true;

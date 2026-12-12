@@ -12,7 +12,7 @@
 #include <components/openmw-mp/WorldSync.hpp>
 #include <components/openmw-mp/RegionalWeather.hpp>
 #include <components/openmw-mp/GlobalSync.hpp>
-#include <components/openmw-mp/CellProgress.hpp>
+#include <components/openmw-mp/ContainerTransfer.hpp>
 #include <components/openmw-mp/DialogueSession.hpp>
 #include <components/openmw-mp/PlayerStatistics.hpp>
 #include <components/openmw-mp/PlayerInteraction.hpp>
@@ -128,6 +128,18 @@ namespace mwmp
         const std::map<RemotePlayerId, PlayerJournal>& remoteJournals() const;
         const QuestAuthoritySnapshot& questAuthority() const;
         bool authorizesQuestStage(RemotePlayerId owner, const PlayerJournal& journal, const JournalRecord& next, bool finished) const;
+        const ObjectState* sharedContainer(const PlayerCell& cell, ObjectKey key, std::string_view base) const;
+        bool requestContainerTransfer(const PlayerCell& cell, const ObjectState& box, ContainerOp op,
+            const std::string& item, std::uint32_t count, const InventoryItems& current);
+        struct PendingTransfer
+        {
+            ContainerTransfer request;
+            ContainerPlan plan;
+            InventoryItems before;
+            TransferStatus status = TransferStatus::Request;
+        };
+        const PendingTransfer* pendingTransfer() const;
+        void finishTransfer();
         bool publishInventory(const InventoryItems& items);
         const PlayerInventory& acknowledgedInventory() const;
         const std::map<RemotePlayerId, PlayerInventory>& remoteInventories() const;

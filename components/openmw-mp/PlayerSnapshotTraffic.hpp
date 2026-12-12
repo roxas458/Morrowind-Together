@@ -11,7 +11,7 @@ namespace mwmp
         const auto& x = a.motion;
         const auto& y = b.motion;
         return a.cell == b.cell && a.position == b.position && a.rotation == b.rotation
-            && a.appearance == b.appearance && x.group == y.group && x.speed == y.speed
+            && a.appearance == b.appearance && x.group == y.group && x.grounded == y.grounded && x.speed == y.speed
             && x.headYaw == y.headYaw && x.headPitch == y.headPitch && x.upperBodyYaw == y.upperBodyYaw
             && x.legsYaw == y.legsYaw && x.bodyPitch == y.bodyPitch && x.combat == y.combat;
     }
@@ -42,6 +42,8 @@ namespace mwmp
         changed = next; changed.appearance.equipment[0] = "fixture"; if (!due(changed)) return false;
         changed = next; changed.appearance.rightHandShown = true; if (!due(changed)) return false;
         changed = next; changed.motion.group = MotionGroup::WalkForward; if (!due(changed)) return false;
+        changed = next; changed.motion.grounded = true; if (!due(changed)) return false;
+        changed = next; changed.appearance.scale = 1.2f; if (!due(changed)) return false;
         changed = next; changed.motion.headYaw = 0.01f; if (!due(changed)) return false;
         changed = next; changed.motion.speed = 1.1f; if (!due(changed)) return false;
         changed = next; changed.motion.bodyPitch = 0.01f; if (!due(changed)) return false;

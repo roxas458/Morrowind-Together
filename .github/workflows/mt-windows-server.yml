@@ -1,9 +1,9 @@
-name: Morrowind Together - 1.0.0-rc3 Final Multiplayer Validation (build 8)
+name: Morrowind Together - 1.0.0-rc3.1 Windows multiplayer validation
 on:
   workflow_dispatch:
-  # Build only the RC3 candidate when this workflow itself is updated.
+  # The candidate is never published as a release.
   push:
-    branches: [validation-1.0.0-rc3]
+    branches: [main, validation-1.0.0-rc3]
     paths:
       - '.github/workflows/mt-windows-server.yml'
 permissions:
@@ -25,12 +25,19 @@ jobs:
       run: |
         $header = Get-Content components/openmw-mp/Version.hpp -Raw
         $lua = Get-Content tools/morrowind-together/runtime/runtime.lua -Raw
+        $package = Get-Content tools/morrowind-together/release/package.ps1 -Raw
+        $browser = Get-Content tools/morrowind-together/runtime/verify_browser.py -Raw
         $version = [regex]::Match($header, '#define TES3MP_PROTO_VERSION\s+(\d+)')
         $expected = [regex]::Match($lua, 'local expectedProtocol\s*=\s*(\d+)')
         if (-not $version.Success -or -not $expected.Success -or $version.Groups[1].Value -ne $expected.Groups[1].Value) {
           throw 'Runtime Lua test protocol differs from Version.hpp'
         }
-        Write-Host "Runtime test protocol verified: $($version.Groups[1].Value)"
+        $protocol = $version.Groups[1].Value
+        if (!$package.Contains("protocol=$protocol;") -or !$package.Contains("Protocol $protocol'")
+            -or [regex]::Matches($browser, ('b"' + $protocol + '"')).Count -ne 2) {
+          throw 'Package or server browser protocol differs from Version.hpp'
+        }
+        Write-Host "Runtime, package and browser protocol verified: $protocol"
 
 
     - shell: bash
@@ -104,6 +111,16 @@ jobs:
         cmake --build build-crabnet --parallel 2
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         cmake --install build-crabnet
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    - name: Validate transport, container transactions and pose interpolation
+      shell: pwsh
+      run: |
+        cmake -S tools/morrowind-together/transport -B build-transport -G Ninja -DCMAKE_BUILD_TYPE=Release "-DRakNet_ROOT=$pwd/deps/crabnet"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build-transport --parallel 2
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        ctest --test-dir build-transport --output-on-failure
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     - name: Configure full migrated server
@@ -288,8 +305,8 @@ jobs:
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-1.0.0-rc3-Windows-x64
-        path: release-output/Morrowind-Together-1.0.0-rc3-Windows-x64/
+        name: Morrowind-Together-1.0.0-rc3.1-Windows-x64
+        path: release-output/Morrowind-Together-1.0.0-rc3.1-Windows-x64/
         if-no-files-found: error
         include-hidden-files: true
 

@@ -69,12 +69,37 @@ namespace mwmp
         return validContainerSnapshot(result) ? result : ContainerSnapshot{};
     }
 
+    inline bool ordinarySharedContainer(const MWWorld::Ptr& ptr)
+    {
+        if (!eligibleNativeContainer(ptr)) return false;
+        const auto& ref = ptr.getCellRef();
+        return !ref.isLocked() && ref.getOwner().empty() && ref.getFaction().empty()
+            && ref.getGlobalVariable().empty() && !ptr.getRefData().isDeletedByContentFile();
+    }
+
+    // Only read deterministic, unowned lists. Do not initialize the store or
+    // advance the world RNG when observing a previously untouched container.
+    inline ContainerSnapshot initialContainerContents(const MWWorld::Ptr& ptr)
+    {
+        ContainerSnapshot result{true, {}};
+        for (const auto& entry : ptr.get<ESM::Container>()->mBase->mInventory.mList)
+        {
+            if (entry.mCount <= 0 || !entry.mItem.is<ESM::StringRefId>()) return {};
+            auto& total = result.items[canonicalInventoryId(entry.mItem.toString())];
+            if (static_cast<std::uint64_t>(total) + entry.mCount > maxContainerItemCount) return {};
+            total += entry.mCount;
+        }
+        return validContainerSnapshot(result) ? result : ContainerSnapshot{};
+    }
+
     inline ContainerSnapshot captureNativeContainer(const MWWorld::Ptr& ptr)
     {
-        // Do not initialize untouched containers or resolve random loot for a snapshot.
-        if (!ptr.getRefData().getCustomData() || !eligibleNativeContainer(ptr)) return {};
+        if (!ptr.getRefData().getCustomData())
+            return ordinarySharedContainer(ptr) ? initialContainerContents(ptr) : ContainerSnapshot{};
+        if (!eligibleNativeContainer(ptr)) return {};
         const auto& store = ptr.getClass().getContainerStore(ptr);
-        if (!store.isResolved()) return {};
+        if (!store.isResolved())
+            return ordinarySharedContainer(ptr) ? initialContainerContents(ptr) : ContainerSnapshot{};
         return captureContainerStore(store);
     }
 }

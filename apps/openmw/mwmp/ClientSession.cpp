@@ -1,4 +1,5 @@
 #include "ClientSession.hpp"
+#include <components/openmw-mp/Packets/Object/ContainerTransfer.hpp>
 #include <components/openmw-mp/GameplayCompatibility.hpp>
 #include <components/openmw-mp/RuntimeSelection.hpp>
 #include <components/openmw-mp/RuntimeBudget.hpp>
@@ -170,6 +171,9 @@ struct mwmp::ClientSession::Impl
     PlayerJournal sentJournal, acceptedJournal;
     std::chrono::steady_clock::time_point lastJournalSend{};
     PlayerInventory sentInventory, acceptedInventory;
+    std::uint32_t transferSequence = 0;
+    std::optional<PendingTransfer> transfer;
+    std::chrono::steady_clock::time_point lastTransferQuery{};
     std::map<RemotePlayerId, PlayerStatistics> statistics;
     PlayerStatistics sentStatistics, acceptedStatistics;
     std::map<RemotePlayerId, PlayerIdentity> roster;
@@ -268,6 +272,12 @@ int mwmp::ClientSession::connect(unsigned short port, const ClientManifest& mani
         {
             disconnect();
             return result;
+        }
+        if (mImpl->transfer && (manifest != mLastManifest || name != mLastName
+            || port != mLastPort || address != mLastAddress))
+        {
+            std::cerr << "MT_CONTAINER_TRANSFER_UNRESOLVED different session" << std::endl;
+            mImpl->transfer.reset();
         }
         mLastManifest = manifest;
         mLastName = name;
@@ -953,8 +963,67 @@ bool mwmp::ClientSession::authorizesQuestStage(RemotePlayerId owner, const Playe
     return found != mImpl->questAuthority.entries.end() && authorityMatches(found->second, owner, journal, next, finished);
 }
 
+const mwmp::ObjectState* mwmp::ClientSession::sharedContainer(const PlayerCell& cell,
+    ObjectKey key, std::string_view base) const
+{
+    if (!worldReplayReady() || cell != mImpl->publishedCell) return nullptr;
+    const auto progress = mImpl->progress.find(cell);
+    if (progress == mImpl->progress.end() || !progress->second.archive) return nullptr;
+    const auto* saved = findContainer(*progress->second.archive, key, base);
+    if (!saved) return nullptr;
+    for (const auto& [owner, batch] : mImpl->objects)
+    {
+        if (owner.second != cell || !isObjectSnapshotFresh(owner)) continue;
+        const auto* live = findContainer(batch, key, base);
+        if (live && live->container == saved->container) return live;
+    }
+    return nullptr;
+}
+
+bool mwmp::ClientSession::requestContainerTransfer(const PlayerCell& cell, const ObjectState& box,
+    ContainerOp op, const std::string& item, std::uint32_t count, const InventoryItems& current)
+{
+    if (!isConnected() || !mImpl->peer || mImpl->transfer
+        || mImpl->transferSequence == std::numeric_limits<std::uint32_t>::max()) return false;
+    const auto* live = sharedContainer(cell, objectKey(box), box.baseId);
+    if (!live || live->container != box.container) return false;
+    const auto& inv = mImpl->acceptedInventory;
+    if (!inv.revision || inv.items != current || mImpl->sentInventory.revision != inv.revision)
+    {
+        publishInventory(current);
+        return false;
+    }
+    const auto& progress = mImpl->progress.at(cell);
+    ContainerTransfer request{localPlayerId(), mImpl->transferSequence + 1, cell, objectKey(box),
+        box.baseId, progress.revision, inv.revision, op, item, count};
+    auto plan = planTransfer(request, progress, ObjectBatch{1, cell, {*live}, false}, inv);
+    if (!plan) return false;
+    RakNet::BitStream out;
+    if (!writeTransfer(out, mImpl->peer->GetMyGUID(), TransferStatus::Request, request)
+        || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
+        return false;
+    ++mImpl->transferSequence;
+    mImpl->transfer.emplace(PendingTransfer{std::move(request), std::move(*plan), current});
+    mImpl->lastTransferQuery = std::chrono::steady_clock::now();
+    return true;
+}
+
+const mwmp::ClientSession::PendingTransfer* mwmp::ClientSession::pendingTransfer() const
+{
+    return mImpl->transfer ? &*mImpl->transfer : nullptr;
+}
+
+void mwmp::ClientSession::finishTransfer()
+{
+    if (!mImpl->transfer || mImpl->transfer->status == TransferStatus::Request) return;
+    if (mImpl->transfer->status == TransferStatus::Accepted && mImpl->transfer->request.origin == localPlayerId())
+        mImpl->sentInventory = mImpl->acceptedInventory = mImpl->transfer->plan.inventory;
+    mImpl->transfer.reset();
+}
+
 bool mwmp::ClientSession::publishInventory(const InventoryItems& items)
 {
+    if (mImpl->transfer) return false;
     if (!mImpl->connected || !mImpl->peer || !mImpl->sequence) return false;
     const auto now = std::chrono::steady_clock::now();
     if (mImpl->sentInventory.revision && items == mImpl->sentInventory.items
@@ -1014,7 +1083,8 @@ bool mwmp::ClientSession::poll()
             return false;
         }
         const auto id = packet->data[0];
-        const unsigned cap = id == ID_MT_NPC_COMBAT ? maxNpcCombatClaimBytes : id == ID_MT_DOOR_REQUEST ? 1024u : id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
+        const unsigned cap = id == ID_MT_CONTAINER_TRANSFER ? maxTransferPacketBytes
+            : id == ID_MT_NPC_COMBAT ? maxNpcCombatClaimBytes : id == ID_MT_DOOR_REQUEST ? 1024u : id == ID_MT_OBJECT_SNAPSHOT ? maxObjectPacketBytes
             : id == ID_MT_NPC_SNAPSHOT ? maxNpcPacketBytes
             : id == ID_MT_DIALOGUE_SESSION ? maxDialoguePacketBytes
             : id == ID_MT_WORLD_REPLAY ? maxWorldReplayPacketBytes
@@ -1030,11 +1100,22 @@ bool mwmp::ClientSession::poll()
         if (packet->length > cap) continue;
         if (id != ID_MT_PLAYER_SNAPSHOT && id != ID_MT_PLAYER_LEAVE && id != ID_MT_PLAYER_INVENTORY
             && id != ID_MT_PLAYER_STATISTICS && id != ID_MT_PLAYER_PRESENCE && id != ID_MT_PLAYER_CHAT
+            && id != ID_MT_CONTAINER_TRANSFER
             && id != ID_MT_NPC_COMBAT && id != ID_MT_DOOR_REQUEST && id != ID_MT_NPC_SNAPSHOT && id != ID_MT_OBJECT_SNAPSHOT && id != ID_MT_OBJECT_RELEASE && id != ID_MT_PLAYER_JOURNAL && id != ID_MT_DIALOGUE_SESSION && id != ID_MT_QUEST_AUTHORITY && id != ID_MT_WORLD_STATE && id != ID_MT_REGION_WEATHER_STATE && id != ID_MT_GLOBAL_STATE && id != ID_MT_CELL_PROGRESS && id != ID_MT_WORLD_REPLAY) continue;
         RakNet::BitStream input(packet->data, packet->length, false);
         unsigned char type{};
         RakNet::RakNetGUID guid;
         if (!input.Read(type) || !input.Read(guid)) continue;
+        if (type == ID_MT_CONTAINER_TRANSFER)
+        {
+            ContainerTransfer request;
+            TransferStatus result{};
+            if (guid == packet->guid && mImpl->transfer && mImpl->transfer->status == TransferStatus::Request
+                && readTransfer(input, result, request) && result >= TransferStatus::Accepted
+                && mImpl->transfer->request == request)
+                mImpl->transfer->status = result;
+            continue;
+        }
         if (type == ID_MT_WORLD_REPLAY)
         {
             WorldReplay value;
@@ -1062,6 +1143,8 @@ bool mwmp::ClientSession::poll()
                     || (old != mImpl->progress.end() && value.revision > old->second.revision))
                 {
                     const auto cell = value.cell;
+                    for (auto& [owner, batch] : mImpl->objects)
+                        if (batch.cell == cell) reconcileContainerPayloads(batch, value);
                     mImpl->progress.insert_or_assign(cell, std::move(value));
                 }
             }
@@ -1390,6 +1473,14 @@ bool mwmp::ClientSession::poll()
         }
     }
     const auto now = std::chrono::steady_clock::now();
+    if (mImpl->transfer && mImpl->transfer->status == TransferStatus::Request && worldReplayReady()
+        && now - mImpl->lastTransferQuery >= std::chrono::seconds(2))
+    {
+        RakNet::BitStream query;
+        if (writeTransfer(query, mImpl->peer->GetMyGUID(), TransferStatus::Query, mImpl->transfer->request))
+            mImpl->peer->Send(&query, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false);
+        mImpl->lastTransferQuery = now;
+    }
     mImpl->npcExpired += expireNpcCache(mImpl->npcs, mImpl->npcReceived, now);
     if (mImpl->pendingCombatClaim && now - mImpl->lastCombatClaim >= npcAuthorityTimeout)
     {

@@ -42,6 +42,7 @@ namespace mwmp
     struct NetworkPose
     {
         std::array<float, 3> position{}, rotation{};
+        bool grounded = false;
     };
 
     inline float poseDistanceSquared(const NetworkPose& a, const NetworkPose& b)
@@ -60,6 +61,7 @@ namespace mwmp
         if (alpha >= 1.f) return to;
         if (alpha <= 0.f) return from;
         NetworkPose result;
+        result.grounded = from.grounded && to.grounded;
         for (unsigned i = 0; i < 3; ++i)
         {
             result.position[i] = std::lerp(from.position[i], to.position[i], alpha);
@@ -112,7 +114,7 @@ namespace mwmp
         void reset(const PlayerSnapshot& state)
         {
             mSnapped = true;
-            mFrom = mTarget = mVisible = {state.position, state.rotation};
+            mFrom = mTarget = mVisible = {state.position, state.rotation, state.motion.grounded};
             mCell = state.cell;
             mSequence = state.sequence;
             mElapsed = mSincePacket = 0.f;
@@ -132,7 +134,7 @@ namespace mwmp
             mSincePacket = std::min(1.f, mSincePacket + elapsed);
             if (state.sequence > mSequence)
             {
-                const NetworkPose next{state.position, state.rotation};
+                const NetworkPose next{state.position, state.rotation, state.motion.grounded};
                 if (!sameCoordinateSpace(mCell, state.cell)
                     || poseDistanceSquared(mVisible, next) > interpolationTeleportDistance * interpolationTeleportDistance)
                 {
@@ -147,7 +149,7 @@ namespace mwmp
                 mSincePacket = 0.f;
                 mSequence = state.sequence;
                 mCell = state.cell;
-                if (next.position != mTarget.position || next.rotation != mTarget.rotation)
+                if (next.position != mTarget.position || next.rotation != mTarget.rotation || next.grounded != mTarget.grounded)
                 {
                     mFrom = mVisible;
                     mTarget = next;

@@ -115,7 +115,7 @@ enum GameMessages
     ID_WORLD_DESTINATION_OVERRIDE,
     ID_ACTOR_SPELLS_ACTIVE,
     ID_PLAYER_COOLDOWNS,
-    ID_PLACEHOLDER,
+    ID_MT_CONTAINER_TRANSFER, // Reuse the reserved slot. Keep all existing packet numbers.
     ID_MT_PLAYER_SNAPSHOT,
     ID_MT_PLAYER_LEAVE,
     ID_MT_PLAYER_INVENTORY,

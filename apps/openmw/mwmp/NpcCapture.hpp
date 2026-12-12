@@ -41,6 +41,8 @@ namespace mwmp
             NpcState actor{ref.mContentFile, ref.mIndex, std::string(base),
                 {pos.pos[0], pos.pos[1], pos.pos[2]}, {pos.rot[0], pos.rot[1], pos.rot[2]},
                 motion.group, motion.speed, captureNpcStatistics(ptr), captureNpcCombat(ptr, animation)};
+            actor.grounded = groundMotion(actor.motion) && !actor.statistics.dead && world.isOnGround(ptr)
+                && !world.isSwimming(ptr) && !world.isFlying(ptr);
             // Only observe the current native AI package. Never infer a
             // target from proximity or execute an AI action from a snapshot.
             if (actor.combat.engaged && actor.statistics.present && !actor.statistics.dead)

@@ -2381,7 +2381,15 @@ namespace MWWorld
     {
         if (!mMtContainerAuthorityActive || ptr.isEmpty() || ptr.getType() != ESM::REC_CONT
             || !ptr.getCellRef().hasContentFile()) return true;
-        return ptr.isInCell() && mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()));
+        return ptr.isInCell() && (mMtOwnedContainerCells.contains(mwmp::captureCell(*ptr.getCell()->getCell()))
+            || mtContainerAction(ptr, MWBase::MtContainerAction::Inspect, {}, 0));
+    }
+
+    bool World::mtContainerAction(const Ptr& ptr, MWBase::MtContainerAction action, const Ptr& item, int count) const
+    {
+        return mMtContainerAuthorityActive && mMtContainerHandler && !ptr.isEmpty() && ptr.isInCell()
+            && ptr.getType() == ESM::REC_CONT && ptr.getCellRef().hasContentFile()
+            && mMtContainerHandler(ptr, action, item, count);
     }
 
     bool World::mtGroundItemAccessAllowed(const Ptr& ptr) const

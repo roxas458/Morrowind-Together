@@ -1,0 +1,12 @@
+# Private two-player validation
+
+1. Extract the Windows x64 artifact once into a separate directory. Keep an offline copy of the previous profile, local saves, server .mtw and .bak files. Use fresh test characters and a new server profile. Read docs/MT-RELEASE-NOTES.md in the package.
+2. Launch openmw-launcher.exe, configure your legally installed data using the wizard, and select the same gameplay files in the same order. Check the build, protocol 54 and the browser comparison. Start a private server on a trusted LAN or VPN. Join with the second copy.
+3. Pick an unlocked, unscripted, unowned, non-respawning chest containing ordinary ingredients or miscellaneous items. Record each player count and the chest count. Open the same container on both clients. For every step verify the sum of the three counts is unchanged. Check that the open views refresh without closing.
+4. Have the guest take one item, take a partial stack and deposit part of it. Have both players take the last stack together. Confirm one success, one refresh and no duplicate. Use Take All. Repeat after changing cell owner. Try insufficient capacity and an equipped or enchanted item. Confirm unsupported transfers cannot silently change shared quantities.
+5. On a disposable world, interrupt the guest connection after a transfer request and reconnect in the same client. Preserve client and server logs. Check for one MT_CONTAINER_TRANSFER_COMMITTED and no MT_CONTAINER_TRANSFER_REVIEW. Restart normally and verify the saved chest, ground pickups and local inventory independently.
+6. Reverse roles. Compare feet on stairs, slopes and bridges while walking, jumping, swimming and landing. Use different races, sexes and character scales. Test actor cell changes, targeting, simultaneous combat, death and reconnect.
+7. Follow one quest with a branch and reward. Try simultaneous dialogue with the same actor. Compare journals, world changes, inventory and rewards before and after reload. Avoid forcing conflicting outcomes with diagnostic commands.
+8. Repeat on a separate profile with matching Tamriel Rebuilt or Project Tamriel data. Also try one deliberate mismatch and expect rejection. Keep the mod list and checksums with the results.
+
+Record commit, host/guest roles, cell and reference IDs, reproduction steps, latency, FPS, frame time, peak memory, server statistics and logs. A failed gate blocks a stable release.

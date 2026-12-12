@@ -12,6 +12,7 @@ namespace mwmp
         const auto localObject = captureObjectState(ptr, cell);
         if (!localObject || objectKey(*localObject) != objectKey(target)
             || canonicalCellId(localObject->baseId) != canonicalCellId(target.baseId)) return false;
+        if (localObject->container == target.container) return false;
         // Preflight every incoming base record before touching the container.
         for (const auto& [id, count] : target.container.items)
             if (!simpleContainerRecord(ESM::RefId::stringRefId(id))) return false;

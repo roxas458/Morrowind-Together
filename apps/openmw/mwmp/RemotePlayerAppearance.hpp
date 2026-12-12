@@ -38,6 +38,7 @@ namespace mwmp
         result.head = base.mHead.toString();
         result.hair = base.mHair.toString();
         result.male = base.isMale();
+        result.scale = player.getCellRef().getScale();
         if (animation)
         {
             result.rightHandShown = animation->getWeaponsShown();
@@ -151,7 +152,6 @@ namespace mwmp
             const MWWorld::Ptr ptr(&mRef, nullptr);
             MWClass::Npc::initializeAppearancePreview(ptr);
             auto& inv = ptr.getClass().getInventoryStore(ptr);
-            const auto& store = *MWBase::Environment::get().getESMStore();
             populateEquipment(inv, appearance);
             mAnimation = new MWRender::NpcAnimation(ptr, &node, &resources, true);
             if (!mAnimation->getObjectRoot() || mAnimation->getObjectRoot()->getNumChildren() == 0)
@@ -164,10 +164,9 @@ namespace mwmp
             // Resetting Z to zero can sink the body below the foot origin.
             mAnimation->setAccumulation(osg::Vec3f(1.f, 1.f, 0.f));
             mAnimation->runAnimation(0.f);
-            const auto& race = store.get<ESM::Race>().find(mBase.mRace)->mData;
-            const float height = appearance.male ? race.mMaleHeight : race.mFemaleHeight;
-            const float weight = appearance.male ? race.mMaleWeight : race.mFemaleWeight;
-            node.setScale(osg::Vec3d(weight, weight, height));
+            osg::Vec3f scale(appearance.scale, appearance.scale, appearance.scale);
+            ptr.getClass().adjustScale(ptr, scale, true);
+            node.setScale(scale);
         }
 
         bool matchesIdentity(const PlayerAppearance& appearance) const

@@ -3,6 +3,7 @@
 #include <components/openmw-mp/NetworkInterpolation.hpp>
 #include "../mwrender/vismask.hpp"
 #include "RemotePlayerAppearance.hpp"
+#include "NativeGroundPose.hpp"
 
 #include <osg/Geode>
 #include <osg/Group>
@@ -83,11 +84,14 @@ namespace mwmp
                 auto& entry = it->second;
                 const auto before = entry.node->getPosition();
                 const bool newSnapshot = spawned || state.sequence != entry.sequence;
-                const auto& pose = entry.interpolation.update(state, dt);
+                auto pose = entry.interpolation.update(state, dt);
                 const bool snapped = spawned || entry.interpolation.snapped();
+                const bool isDead = dead && dead(id);
+                if (!snapped && !isDead && state.motion.grounded)
+                    supportBufferedPose(*MWBase::Environment::get().getWorld(), pose, state.position,
+                        static_cast<float>(before.z()));
                 entry.node->setPosition(osg::Vec3d(pose.position[0], pose.position[1], pose.position[2]));
                 entry.node->setAttitude(osg::Quat(pose.rotation[2], osg::Vec3d(0, 0, -1)));
-                const bool isDead = dead && dead(id);
                 entry.visualMotion = (snapped || isDead)
                     ? state.motion : alignedPlayerMotion(entry.visualMotion, state.motion,
                         entry.interpolation.remainingHorizontalSquared());

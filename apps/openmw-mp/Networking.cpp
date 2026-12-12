@@ -1026,6 +1026,13 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
     const auto old = previewObjects.find(key);
     const bool acquiring = old == previewObjects.end();
     if (!acquiring && now - old->second.received < std::chrono::milliseconds(400)) return;
+    if (!acquiring)
+    {
+        const auto pinned = transferredContainers.find(value.cell);
+        const auto progress = cellProgress.cells.find(value.cell);
+        if (pinned != transferredContainers.end() && progress != cellProgress.cells.end())
+            reconcileContainerPayloads(value, progress->second, &pinned->second);
+    }
     if (acquiring && recoveredCells.contains(value.cell))
     {
         const auto progress = cellProgress.cells.find(value.cell);
@@ -1056,6 +1063,89 @@ void Networking::processObjectSnapshot(RakNet::Packet* packet)
         peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     if (acquiring) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_AUTHORITY_ACQUIRED");
     if (changed) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_OBJECT_SNAPSHOT_ACCEPTED");
+}
+
+bool Networking::commitContainerTransfer(const ContainerTransfer& request, RakNet::RakNetGUID sender,
+    std::chrono::steady_clock::time_point now)
+{
+    const auto participant = previewPlayers.find(sender);
+    const auto inventory = previewInventories.find(sender);
+    const auto cell = cellProgress.cells.find(request.cell);
+    if (participant == previewPlayers.end() || participant->second.value.cell != request.cell
+        || inventory == previewInventories.end() || cell == cellProgress.cells.end()) return false;
+    expireObjectAuthority(now);
+    const auto owner = std::find_if(previewObjects.begin(), previewObjects.end(),
+        [&](const auto& entry) { return entry.first.second == request.cell; });
+    if (owner == previewObjects.end()) return false;
+    auto plan = planTransfer(request, cell->second, owner->second.value, inventory->second.value);
+    if (!plan) return false;
+    auto staged = cell->second;
+    auto live = owner->second.value;
+    RakNet::BitStream progressPacket, inventoryPacket;
+    if (!stageTransfer(request, *plan, staged, live)
+        || !writeCellProgress(progressPacket, peer->GetMyGUID(), staged)
+        || !writeInventory(inventoryPacket, sender, plan->inventory)) return false;
+
+    // Networking runs on one thread. Never acknowledge a change until the configured
+    // world save has been replaced successfully. Leave lease times and owner sequences alone.
+    const bool dirty = worldStorageDirty;
+    std::swap(cell->second, staged);
+    worldStorageDirty = true;
+    if (!flushWorldStorage())
+    {
+        std::swap(cell->second, staged);
+        worldStorageDirty = dirty;
+        return false;
+    }
+    transferredContainers[request.cell].insert(request.key);
+    owner->second.value = std::move(live);
+    inventory->second = InventoryEntry{std::move(plan->inventory), now};
+    for (const auto& [guid, entry] : previewPlayers)
+    {
+        peer->Send(&progressPacket, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+        peer->Send(&inventoryPacket, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
+    }
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_CONTAINER_TRANSFER_COMMITTED sequence=%u", request.sequence);
+    return true;
+}
+
+void Networking::processContainerTransfer(RakNet::Packet* packet)
+{
+    const auto now = std::chrono::steady_clock::now();
+    auto* player = Players::getPlayer(packet->guid);
+    if (!player || !player->isHandshaked() || packet->length > maxTransferPacketBytes
+        || !authorityParticipant(packet->guid, now)) return;
+    RakNet::BitStream input(packet->data, packet->length, false);
+    unsigned char type{};
+    RakNet::RakNetGUID claimed;
+    ContainerTransfer request;
+    TransferStatus mode{};
+    if (!input.Read(type) || type != ID_MT_CONTAINER_TRANSFER || !input.Read(claimed)
+        || claimed != packet->guid || !readTransfer(input, mode, request)
+        || (mode != TransferStatus::Request && mode != TransferStatus::Query)
+        || (mode == TransferStatus::Request && request.origin != claimed.g)) return;
+
+    // Only one outstanding operation per client. Keep its last receipt across
+    // disconnects. A reconnect may check the outcome, never submit the old debit again.
+    std::erase_if(transferReceipts, [&](const auto& entry) {
+        return now - entry.second.received > std::chrono::minutes(10)
+            && !previewPlayers.contains(RakNet::RakNetGUID(entry.first));
+    });
+    const auto old = transferReceipts.find(request.origin);
+    TransferStatus result = TransferStatus::Unknown;
+    if (mode == TransferStatus::Query || (old != transferReceipts.end()
+        && request.sequence <= old->second.request.sequence))
+    {
+        if (old != transferReceipts.end()) result = lookupTransfer(old->second, request);
+    }
+    else if (old != transferReceipts.end() || transferReceipts.size() < 4096)
+    {
+        result = commitContainerTransfer(request, claimed, now) ? TransferStatus::Accepted : TransferStatus::Conflict;
+        transferReceipts.insert_or_assign(request.origin, TransferReceipt{request, result, now});
+    }
+    RakNet::BitStream out;
+    if (writeTransfer(out, peer->GetMyGUID(), result, request))
+        peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, claimed, false);
 }
 
 void Networking::processDoorRequest(RakNet::Packet* packet)
@@ -1180,6 +1270,8 @@ void Networking::update(RakNet::Packet *packet, RakNet::BitStream &bsIn)
     }
     else if (packet->data[0] == ID_MT_OBJECT_SNAPSHOT)
         processObjectSnapshot(packet);
+    else if (packet->data[0] == ID_MT_CONTAINER_TRANSFER)
+        processContainerTransfer(packet);
     else if (packet->data[0] == ID_MT_DOOR_REQUEST)
         processDoorRequest(packet);
     else if (packet->data[0] == ID_MT_PLAYER_LEAVE || packet->data[0] == ID_MT_PLAYER_PRESENCE

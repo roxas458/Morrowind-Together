@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeNpcBinding.hpp"
+#include "NativeGroundPose.hpp"
 #include <components/openmw-mp/NpcTransform.hpp>
 #include <components/openmw-mp/NpcPoseTimeline.hpp>
 
@@ -19,7 +20,9 @@ namespace mwmp
             || !validNpcState(target)) return false;
         for (float angle : current.rotation)
             if (!std::isfinite(angle) || std::abs(angle) > 1000.f) return false;
-        const auto pose = tracks.sample(owner, batch, target, current, elapsed, visual);
+        auto pose = tracks.sample(owner, batch, target, current, elapsed, visual);
+        if (target.grounded && !target.statistics.dead)
+            supportBufferedPose(world, pose, target.position, current.position[2]);
         if (!npcPositionInCell(batch.cell, pose.position)) return false;
         auto moved = ptr;
         // Ignore negligible physics/float noise rather than dirtying the scene

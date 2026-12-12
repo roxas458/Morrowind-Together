@@ -68,7 +68,7 @@ namespace mwmp
                 mFrom = mTarget = mVisible = target;
                 mElapsed = mDuration;
             }
-            else if (target.position != mTarget.position || target.rotation != mTarget.rotation)
+            else if (target.position != mTarget.position || target.rotation != mTarget.rotation || target.grounded != mTarget.grounded)
             {
                 if (mSincePacket >= 0.04f && mSincePacket <= 0.30f)
                     mArrival = std::lerp(mArrival, mSincePacket, 0.25f);
@@ -102,7 +102,7 @@ namespace mwmp
             const auto base = canonicalCellId(actor.baseId);
             if (entry.base != base) entry = Entry{base, {}, false, {}};
             entry.seen = true;
-            const auto pose = entry.track.update(local, {actor.position, actor.rotation}, batch.sequence, elapsed);
+            const auto pose = entry.track.update(local, {actor.position, actor.rotation, actor.grounded}, batch.sequence, elapsed);
             entry.visual = npcVisualMotion(entry.visual, actor, entry.track.remainingHorizontalSquared());
             if (visual) *visual = entry.visual;
             return pose;
