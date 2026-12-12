@@ -24,6 +24,8 @@ Other players can inspect topics and choices through the existing console comman
 
 ## Actors and world
 
+An idle cell stays under its existing NPC publisher during a guest combat request. After the guest checks native bindings, the server rechecks player presence, range, the static roster and combat state. Only then can ownership move. The new owner gets the newest position and statistics, with a new sequence, before consuming the retained local hit. An existing fight, a generated actor or an incomplete snapshot prevents transfer. No client sends damage values.
+
 Grounded motion uses a flag within the existing motion byte. Player models use native race scaling and the reference scale. Buffered motion can check walkable geometry within the engine step range. Check visually with real game data. Native guest AI targeting, concurrent combat authority, quest decisions and reward execution remain incomplete. The diagnostic remote actor fixture is separate from normal gameplay.
 
 Before acquisition, the client can reconcile supported container payloads and decreasing static ground counts against the server archive using native reference matching. Missing, ambiguous and incompatible references remain protected. Generated references are excluded from this restore path.

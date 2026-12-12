@@ -613,11 +613,12 @@ bool mwmp::ClientSession::confirmNpcCombatGrant(const CombatGrant& grant)
 {
     if (grant.confirmed || mImpl->awaitingCombatConfirmation || !isConnected() || !worldReplayReady()
         || mImpl->publishedCell != grant.claim.cell || mImpl->sentStatistics.values.dead
-        || !isNpcHandoffPending(grant.claim.cell)) return false;
-    const NpcOwnerCell key{mImpl->peer->GetMyGUID().g, grant.claim.cell};
+        || std::chrono::steady_clock::now() - mImpl->lastCombatClaim >= npcAuthorityTimeout) return false;
+    const NpcOwnerCell key{grant.claim.previousOwner, grant.claim.cell};
     const auto batch = mImpl->npcs.find(key);
     if (batch == mImpl->npcs.end() || !isNpcSnapshotFresh(key)
-        || batch->second.sequence != grant.seed.sequence) return false;
+        || batch->second.sequence < grant.seed.sequence || !sameHandoffRoster(grant.seed, batch->second)
+        || !eligibleCombatHandoff(batch->second, grant.claim, mImpl->lastPlayerSnapshot)) return false;
     RakNet::BitStream out;
     if (!writeNpcCombatClaim(out, mImpl->peer->GetMyGUID(), grant.claim, grant.seed.sequence, true)
         || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
@@ -654,6 +655,7 @@ bool mwmp::ClientSession::publishNpcs(const PlayerCell& cell, const std::vector<
     if (!isConnected() || !mImpl->sequence || !npcCellInScope(mImpl->publishedCell, cell)
         || mImpl->npcSequence == std::numeric_limits<std::uint32_t>::max()) return false;
     if (!worldReplayReady() || isNpcHandoffPending(cell)
+        || (mImpl->awaitingCombatConfirmation && mImpl->awaitingCombatConfirmation->claim.cell == cell)
         || (mImpl->pendingCombatClaim && mImpl->pendingCombatClaim->cell == cell
             && std::chrono::steady_clock::now() - mImpl->lastCombatClaim < npcAuthorityTimeout)) return false;
     NpcBatch value{mImpl->npcSequence + 1, cell, actors, complete};
@@ -1273,14 +1275,18 @@ bool mwmp::ClientSession::poll()
             if (guid != packet->guid || !readNpcCombatClaim(input, claim, seed) || !seed
                 || !mImpl->awaitingCombatConfirmation) continue;
             const auto& pending = *mImpl->awaitingCombatConfirmation;
-            if (pending.claim != claim || pending.seed.sequence != seed) continue;
+            if (pending.claim != claim) continue;
             const NpcOwnerCell key{localPlayerId(), claim.cell};
             const auto batch = mImpl->npcs.find(key);
             if (claim.cell == mImpl->publishedCell && !mImpl->sentStatistics.values.dead
                 && isNpcHandoffPending(claim.cell) && batch != mImpl->npcs.end()
-                && batch->second.sequence == seed && isNpcSnapshotFresh(key))
+                && batch->second.sequence == seed && isNpcSnapshotFresh(key)
+                && std::chrono::steady_clock::now() - mImpl->lastCombatClaim < npcAuthorityTimeout
+                && sameHandoffRoster(pending.seed, batch->second)
+                && eligibleCombatHandoff(batch->second, claim, mImpl->lastPlayerSnapshot))
             {
                 mImpl->combatGrant = pending;
+                mImpl->combatGrant->seed = batch->second;
                 mImpl->combatGrant->confirmed = true;
             }
             mImpl->awaitingCombatConfirmation.reset();
@@ -1294,15 +1300,13 @@ bool mwmp::ClientSession::poll()
                 || claim.cell != mImpl->publishedCell
                 || std::chrono::steady_clock::now() - mImpl->lastCombatClaim >= std::chrono::seconds(2))
                 continue;
-            const NpcOwnerCell key{mImpl->peer->GetMyGUID().g, claim.cell};
+            // The grant references the old owner's ordered snapshot. Do not
+            // pause its simulation or create a local lease before confirmation.
+            const NpcOwnerCell key{claim.previousOwner, claim.cell};
             const auto batch = mImpl->npcs.find(key);
             if (batch != mImpl->npcs.end() && batch->second.sequence == seed
                 && isNpcSnapshotFresh(key) && eligibleCombatHandoff(batch->second, claim, mImpl->lastPlayerSnapshot))
-            {
-                mImpl->provisionalNpcSeeds.insert_or_assign(claim.cell, seed);
-                mImpl->npcSent.erase(claim.cell);
                 mImpl->combatGrant = CombatGrant{claim, batch->second, mImpl->pendingCombatHit};
-            }
             mImpl->pendingCombatClaim.reset();
             mImpl->pendingCombatHit = {};
             continue;
@@ -1329,7 +1333,9 @@ bool mwmp::ClientSession::poll()
                     else ++it;
                 }
                 if (isLocalPlayer(guid.g) && provisionalNpcSeed(value.sequence, mImpl->npcSequence,
-                    mImpl->pendingCombatClaim && mImpl->pendingCombatClaim->cell == value.cell))
+                    (mImpl->pendingCombatClaim && mImpl->pendingCombatClaim->cell == value.cell)
+                        || (mImpl->awaitingCombatConfirmation
+                            && mImpl->awaitingCombatConfirmation->claim.cell == value.cell)))
                 {
                     // The server seed may be older than a send in another cell.
                     mImpl->npcSequence = std::max(mImpl->npcSequence, value.sequence);
@@ -1512,7 +1518,8 @@ bool mwmp::ClientSession::poll()
         return batch == mImpl->npcs.end() || batch->second.sequence != entry.second;
     });
     if (mImpl->awaitingCombatConfirmation
-        && !isNpcHandoffPending(mImpl->awaitingCombatConfirmation->claim.cell))
+        && (now - mImpl->lastCombatClaim >= npcAuthorityTimeout
+            || mImpl->publishedCell != mImpl->awaitingCombatConfirmation->claim.cell))
         mImpl->awaitingCombatConfirmation.reset();
     std::erase_if(mImpl->objectSentAt, [&](const auto& entry) { return !objectLocalGrantFresh(entry.second.second, now); });
     std::erase_if(mImpl->objectGrantedAt, [&](const auto& entry) { return !objectLocalGrantFresh(entry.second, now); });

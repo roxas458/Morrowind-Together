@@ -1520,7 +1520,9 @@ void OMW::Engine::go()
                     {
                     const auto player = mWorld->getPlayerPtr();
                     if (haveLocal && mMtSession->isConnected() && grant->claim.cell == cell
-                        && !player.isEmpty() && player.isInCell() && mMtSession->isNpcHandoffPending(cell)
+                        && !player.isEmpty() && player.isInCell()
+                        && (grant->confirmed ? mMtSession->isNpcHandoffPending(cell)
+                                             : mMtSession->hasRemoteNpcAuthority(cell))
                         && !player.getClass().getCreatureStats(player).isDead())
                     {
                         // Preflight every native static identity before applying the canonical seed.

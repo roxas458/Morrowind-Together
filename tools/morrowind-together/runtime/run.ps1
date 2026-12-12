@@ -135,7 +135,7 @@ try {
             $boxClient = Get-ChildItem $BuildDir -Filter mt-client-check.exe -Recurse | Select-Object -First 1
             if (-not $boxClient) { throw 'Container validation client missing' }
             $boxLog = & $boxClient.FullName --mt-container-probe
-            if ($LASTEXITCODE -ne 0 -or ($boxLog -join ' ') -notmatch 'MT_CONTAINER_CONFLICT_AND_RECOVERY_OK' -or ($boxLog -join ' ') -notmatch 'MT_DIALOGUE_CONTENTION_OK') {
+            if ($LASTEXITCODE -ne 0 -or ($boxLog -join ' ') -notmatch 'MT_CONTAINER_CONFLICT_AND_RECOVERY_OK' -or ($boxLog -join ' ') -notmatch 'MT_DIALOGUE_CONTENTION_OK' -or ($boxLog -join ' ') -notmatch 'MT_NPC_TWO_PHASE_HANDOFF_OK') {
                 throw "Concurrent container transaction probe failed: $LASTEXITCODE"
             }
             Write-Host $boxLog
@@ -163,6 +163,9 @@ try {
     $chatParticipants = 2 + $sessionRounds
     # The container probe adds two peers and one reconnect, without extra chat.
     $expectedParticipants = $chatParticipants + $(if ($PlayerSync) { 3 } else { 0 })
+    if ($PlayerSync -and ([regex]::Matches($output, 'MT_NPC_COMBAT_HANDOFF_OFFERED').Count -ne 2 -or [regex]::Matches($output, 'MT_NPC_COMBAT_HANDOFF_CONFIRMED').Count -ne 1)) {
+        throw 'NPC handoff changed ownership before acknowledgement or replayed a confirmation'
+    }
     if ($PlayerSync -and [regex]::Matches($output, 'MT_CONTAINER_TRANSFER_COMMITTED').Count -ne 4) {
         throw 'A conflicting request or reconnect changed the number of transfers'
     }

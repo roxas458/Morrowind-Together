@@ -69,6 +69,53 @@ namespace mwmp
             || !wait([&] { return waiting.publishDialogue({}) && !waiting.acknowledgedDialogue().values.active; }))
             return 113;
         std::cout << "MT_DIALOGUE_CONTENTION_OK" << std::endl;
+        // An offer must leave the old publisher active. Start a fight before
+        // acknowledgement, then return to idle and complete a fresh handoff.
+        NpcState actor{2, 713, "mt-speaker"};
+        actor.statistics.present = true;
+        actor.statistics.dynamics[0].current = 10.f;
+        const auto hostState = [&] {
+            const auto it = guest.npcSnapshots().find({host.localPlayerId(), cell});
+            return host.hasLocalNpcAuthority(cell) && guest.hasRemoteNpcAuthority(cell)
+                && it != guest.npcSnapshots().end() && it->second.actors == std::vector<NpcState>{actor};
+        };
+        if (!guest.publishStatistics({}) || !host.publishNpcs(cell, {actor}, true)
+            || !wait([&] { return hostState() && guest.acknowledgedStatistics().revision; })) return 114;
+        const auto offer = [&] {
+            std::optional<ClientSession::CombatGrant> grant;
+            if (!guest.requestNpcCombat(cell, 2, 713, actor.baseId)
+                || !wait([&] { grant = guest.takeNpcCombatGrant(); return grant.has_value(); })
+                || grant->confirmed || !hostState()) return std::optional<ClientSession::CombatGrant>{};
+            return grant;
+        };
+        const auto interrupted = offer();
+        if (!interrupted) return 115;
+        const auto publishChange = [&] {
+            std::this_thread::sleep_for(125ms);
+            return host.publishNpcs(cell, {actor}, true) && wait(hostState);
+        };
+        actor.combat.engaged = true;
+        if (!publishChange() || guest.confirmNpcCombatGrant(*interrupted)
+            || guest.requestNpcCombat(cell, 2, 713, actor.baseId)) return 116;
+        actor.combat.engaged = false;
+        if (!publishChange()) return 117;
+        std::this_thread::sleep_for(550ms);
+        const auto pending = offer();
+        if (!pending) return 118;
+        actor.position[0] = 17.f;
+        if (!publishChange() || !guest.confirmNpcCombatGrant(*pending)
+            || guest.confirmNpcCombatGrant(*pending)) return 119;
+        std::optional<ClientSession::CombatGrant> committed;
+        if (!wait([&] {
+                if (!committed) committed = guest.takeNpcCombatGrant();
+                return committed && host.hasRemoteNpcAuthority(cell);
+            }) || !committed->confirmed || committed->claim != pending->claim
+            || committed->seed.actors != std::vector<NpcState>{actor}
+            || guest.hasLocalNpcAuthority(cell) || !guest.isNpcHandoffPending(cell)) return 120;
+        guest.finishNpcCombatGrant(*committed);
+        if (!guest.hasLocalNpcAuthority(cell) || guest.takeNpcCombatGrant()
+            || guest.confirmNpcCombatGrant(*committed)) return 121;
+        std::cout << "MT_NPC_TWO_PHASE_HANDOFF_OK" << std::endl;
         publishing = true;
         if (!wait([&] { return synced(box.container.items); })) return 103;
         const auto send = [&](ClientSession& peer, ContainerOp op, unsigned count) {

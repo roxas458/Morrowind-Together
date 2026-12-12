@@ -69,6 +69,18 @@ namespace mwmp
         // Coarse same-cell guard, not a replacement for native hit detection.
         return distanceSquared <= 512.f * 512.f;
     }
+    // A publisher may move actors during the offer. Changing a static binding
+    // or reviving/killing a member invalidates the receiver's native preflight.
+    inline bool sameHandoffRoster(const NpcBatch& offered, const NpcBatch& current)
+    {
+        if (offered.cell != current.cell || !offered.complete || !current.complete
+            || offered.actors.empty() || offered.actors.size() != current.actors.size()) return false;
+        return std::is_permutation(offered.actors.begin(), offered.actors.end(), current.actors.begin(),
+            [](const NpcState& a, const NpcState& b) {
+                return a.contentFile == b.contentFile && a.reference == b.reference && a.baseId == b.baseId
+                    && a.statistics.dead == b.statistics.dead;
+            });
+    }
     inline bool npcCombatClaimSelfTest()
     {
         NpcCombatClaim claim{1, 2, PlayerCell::interior("test"), 0, 7, "fixture"};

@@ -160,7 +160,7 @@ namespace  mwmp
         {
             RakNet::RakNetGUID owner;
             NpcCombatClaim claim;
-            std::uint32_t seed;
+            NpcBatch offered;
             std::chrono::steady_clock::time_point received;
             bool confirmed = false;
         };

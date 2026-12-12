@@ -841,12 +841,13 @@ void Networking::expireNpcAuthority(std::chrono::steady_clock::time_point now)
 {
     std::erase_if(npcCombatHandoffs, [&](const auto& entry) {
         const auto& transfer = entry.second;
-        // Pending transfers expire with their canonical seed, not one second later.
-        const auto canonical = previewNpcs.find(std::make_pair(transfer.owner, entry.first));
-        if (!transfer.confirmed && (canonical == previewNpcs.end()
-            || !npcLeaseFresh(canonical->second.received, now)
-            || !authorityParticipant(transfer.owner, now))) return true;
-        return now - transfer.received >= std::chrono::seconds(3);
+        if (transfer.confirmed) return now - transfer.received >= std::chrono::seconds(3);
+        const auto publisher = RakNet::RakNetGUID(transfer.claim.previousOwner);
+        const auto canonical = previewNpcs.find(std::make_pair(publisher, entry.first));
+        return now - transfer.received >= npcAuthorityTimeout || canonical == previewNpcs.end()
+            || !npcLeaseFresh(canonical->second.received, now) || !authorityParticipant(publisher, now)
+            || !authorityParticipant(transfer.owner, now)
+            || previewPlayers.at(transfer.owner).value.cell != entry.first;
     });
     for (auto it = previewNpcs.begin(); it != previewNpcs.end();)
     {
@@ -888,8 +889,6 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
             }
             return;
         }
-    const auto transfer = npcCombatHandoffs.find(value.cell);
-    if (transfer != npcCombatHandoffs.end() && !transfer->second.confirmed) return;
     const auto watermark = previewNpcSequences.find(packet->guid);
     if (watermark != previewNpcSequences.end() && value.sequence <= watermark->second) return;
     const auto key = std::make_pair(packet->guid, value.cell);
@@ -907,6 +906,11 @@ void Networking::processNpcSnapshot(RakNet::Packet* packet)
     const bool acquired = old == previewNpcs.end();
     RakNet::BitStream out;
     if (!writeNpcBatch(out, packet->guid, value)) return;
+    const auto offer = npcCombatHandoffs.find(value.cell);
+    if (offer != npcCombatHandoffs.end() && !offer->second.confirmed
+        && (!sameHandoffRoster(offer->second.offered, value)
+            || !eligibleCombatHandoff(value, offer->second.claim, previewPlayers.at(offer->second.owner).value)))
+        npcCombatHandoffs.erase(offer);
     previewNpcSequences.insert_or_assign(packet->guid, value.sequence);
     previewNpcs.insert_or_assign(key, NpcEntry{std::move(value), now});
     if (acquired) LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_ACQUIRED");
@@ -941,26 +945,14 @@ void Networking::processNpcCombatRequest(RakNet::Packet* packet)
     if (stats == previewStatistics.end() || stats->second.value.values.dead) return;
     if (old == previewNpcs.end() || !eligibleCombatHandoff(old->second.value, claim, participant->second.value))
         return;
-    // The last canonical batch is the seed. Never trust a guest's claimed HP
-    // or transform; allocate a fresh sequence in the new owner's namespace.
-    const auto watermark = previewNpcSequences.find(packet->guid);
-    const std::uint32_t last = watermark == previewNpcSequences.end() ? 0 : watermark->second;
-    if (last == std::numeric_limits<std::uint32_t>::max()) return;
-    NpcBatch seed = old->second.value;
-    seed.sequence = last + 1;
-    RakNet::BitStream snapshot, grant;
-    if (!writeNpcBatch(snapshot, packet->guid, seed)
-        || !writeNpcCombatClaim(grant, peer->GetMyGUID(), claim, seed.sequence)) return;
-    previewNpcs.erase(old);
-    previewNpcs.insert_or_assign(std::make_pair(packet->guid, claim.cell), NpcEntry{seed, now});
-    previewNpcSequences.insert_or_assign(packet->guid, seed.sequence);
-    npcCombatHandoffs.insert_or_assign(claim.cell, CombatHandoff{packet->guid, claim, seed.sequence, now, false});
-    // Every peer sees the same ownership update on the ordered NPC stream,
-    // followed by a grant to the requesting peer only.
-    for (const auto& [guid, entry] : previewPlayers)
-        peer->Send(&snapshot, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
-    peer->Send(&grant, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false);
-    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_COMBAT_HANDOFF_GRANTED");
+    // Phase one is private. The old publisher continues sending, even if
+    // the requester disconnects or cannot bind all native actors.
+    const auto& offered = old->second.value;
+    RakNet::BitStream grant;
+    if (!writeNpcCombatClaim(grant, peer->GetMyGUID(), claim, offered.sequence)
+        || !peer->Send(&grant, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false)) return;
+    npcCombatHandoffs.insert_or_assign(claim.cell, CombatHandoff{packet->guid, claim, offered, now, false});
+    LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_COMBAT_HANDOFF_OFFERED");
 }
 
 void Networking::processNpcCombatAck(RakNet::Packet* packet)
@@ -973,20 +965,38 @@ void Networking::processNpcCombatAck(RakNet::Packet* packet)
     if (!input.Read(type) || type != ID_MT_NPC_COMBAT || !input.Read(claimed)
         || claimed != packet->guid || !readCombatMessage(input, mode) || mode != CombatMessage::Ack
         || !readNpcCombatClaim(input, claim, seed) || !seed) return;
+    expireNpcAuthority(now);
     const auto transfer = npcCombatHandoffs.find(claim.cell);
     if (transfer == npcCombatHandoffs.end() || transfer->second.confirmed
         || transfer->second.owner != packet->guid || transfer->second.claim != claim
-        || transfer->second.seed != seed || now - transfer->second.received >= npcAuthorityTimeout) return;
-    const auto canonical = previewNpcs.find(std::make_pair(packet->guid, claim.cell));
-    if (canonical == previewNpcs.end() || canonical->second.value.sequence != seed
-        || !npcLeaseFresh(canonical->second.received, now)
-        || previewPlayers.at(packet->guid).value.cell != claim.cell) return;
+        || transfer->second.offered.sequence != seed) return;
+    const auto canonical = previewNpcs.find({RakNet::RakNetGUID(claim.previousOwner), claim.cell});
     const auto stats = previewStatistics.find(packet->guid);
-    if (stats == previewStatistics.end() || stats->second.value.values.dead) return;
-    RakNet::BitStream confirmation;
-    if (!writeNpcCombatClaim(confirmation, peer->GetMyGUID(), claim, seed, true)) return;
-    if (!peer->Send(&confirmation, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false)) return;
+    if (canonical == previewNpcs.end() || canonical->second.value.sequence < seed
+        || !sameHandoffRoster(transfer->second.offered, canonical->second.value)
+        || !eligibleCombatHandoff(canonical->second.value, claim, previewPlayers.at(packet->guid).value)
+        || stats == previewStatistics.end() || stats->second.value.values.dead) return;
+
+    // Phase two uses the newest canonical state, never the older offer or a
+    // transform provided by the claimant. Use the claimant's sequence space.
+    const auto watermark = previewNpcSequences.find(packet->guid);
+    const auto last = watermark == previewNpcSequences.end() ? 0u : watermark->second;
+    if (last == std::numeric_limits<std::uint32_t>::max()) return;
+    NpcBatch current = canonical->second.value;
+    current.sequence = last + 1;
+    RakNet::BitStream snapshot, confirmation;
+    if (!writeNpcBatch(snapshot, packet->guid, current)
+        || !writeNpcCombatClaim(confirmation, peer->GetMyGUID(), claim, current.sequence, true)) return;
+    if (!peer->Send(&snapshot, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false)
+        || !peer->Send(&confirmation, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, packet->guid, false)) return;
+    previewNpcs.erase(canonical);
+    previewNpcSequences.insert_or_assign(packet->guid, current.sequence);
+    previewNpcs.insert_or_assign(std::make_pair(packet->guid, claim.cell), NpcEntry{std::move(current), now});
     transfer->second.confirmed = true;
+    transfer->second.received = now;
+    for (const auto& [guid, entry] : previewPlayers)
+        if (guid != packet->guid)
+            peer->Send(&snapshot, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, guid, false);
     LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_COMBAT_HANDOFF_CONFIRMED");
 }
 
@@ -1219,7 +1229,9 @@ void Networking::removePreviewSnapshot(RakNet::RakNetGUID guid)
     authorityConflictAt.erase(guid);
     previewNpcSequences.erase(guid);
     npcCombatRequests.erase(guid);
-    std::erase_if(npcCombatHandoffs, [&](const auto& entry) { return entry.second.owner == guid; });
+    std::erase_if(npcCombatHandoffs, [&](const auto& entry) {
+        return entry.second.owner == guid || (!entry.second.confirmed && entry.second.claim.previousOwner == guid.g);
+    });
     npcConflictAt.erase(guid);
     objectConflictAt.erase(guid);
     std::erase_if(previewObjects, [&](const auto& entry) {
