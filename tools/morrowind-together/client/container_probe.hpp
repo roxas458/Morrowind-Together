@@ -52,6 +52,23 @@ namespace mwmp
                 && host.cellProgress().contains(cell) && guest.cellProgress().contains(cell)
                 && host.cellProgress().at(cell).visits == 2 && guest.cellProgress().at(cell).visits == 2; }))
             return 102;
+        // Both openings leave before either client polls. A stale local roster
+        // or a different displayed name must not let two players own one NPC.
+        const DialogueValues talk{true, cell, 2, 713, "mt-speaker"};
+        auto alias = talk;
+        alias.baseId = "mt-other-name";
+        if (!host.publishDialogue(talk, true) || !guest.publishDialogue(alias, true)
+            || !wait([&] { return host.acknowledgedDialogue().revision && guest.acknowledgedDialogue().revision; })
+            || host.hasDialogueGrant(talk) == guest.hasDialogueGrant(alias)) return 112;
+        auto& winner = host.hasDialogueGrant(talk) ? host : guest;
+        auto& waiting = host.hasDialogueGrant(talk) ? guest : host;
+        if (waiting.acknowledgedDialogue().values.active
+            || !wait([&] { return winner.publishDialogue({}) && !winner.acknowledgedDialogue().values.active
+                    && !waiting.isDialogueFresh(winner.localPlayerId()); })
+            || !wait([&] { return waiting.publishDialogue(talk) && waiting.hasDialogueGrant(talk); })
+            || !wait([&] { return waiting.publishDialogue({}) && !waiting.acknowledgedDialogue().values.active; }))
+            return 113;
+        std::cout << "MT_DIALOGUE_CONTENTION_OK" << std::endl;
         publishing = true;
         if (!wait([&] { return synced(box.container.items); })) return 103;
         const auto send = [&](ClientSession& peer, ContainerOp op, unsigned count) {

@@ -135,7 +135,7 @@ try {
             $boxClient = Get-ChildItem $BuildDir -Filter mt-client-check.exe -Recurse | Select-Object -First 1
             if (-not $boxClient) { throw 'Container validation client missing' }
             $boxLog = & $boxClient.FullName --mt-container-probe
-            if ($LASTEXITCODE -ne 0 -or ($boxLog -join ' ') -notmatch 'MT_CONTAINER_CONFLICT_AND_RECOVERY_OK') {
+            if ($LASTEXITCODE -ne 0 -or ($boxLog -join ' ') -notmatch 'MT_CONTAINER_CONFLICT_AND_RECOVERY_OK' -or ($boxLog -join ' ') -notmatch 'MT_DIALOGUE_CONTENTION_OK') {
                 throw "Concurrent container transaction probe failed: $LASTEXITCODE"
             }
             Write-Host $boxLog

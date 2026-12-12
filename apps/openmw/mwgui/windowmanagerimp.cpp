@@ -1387,6 +1387,7 @@ namespace MWGui
 
     void WindowManager::pushGuiMode(GuiMode mode, const MWWorld::Ptr& arg)
     {
+        if (mode == GM_Dialogue && mMtDialogueHandler && mMtDialogueHandler(arg)) return;
         pushGuiMode(mode, arg, false);
     }
 

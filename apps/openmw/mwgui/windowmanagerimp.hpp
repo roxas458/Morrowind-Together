@@ -161,6 +161,11 @@ namespace MWGui
 
         GuiMode getMode() const override;
         bool containsMode(GuiMode mode) const override;
+        void setMtDialogueHandler(std::function<bool(const MWWorld::Ptr&)> handler)
+        {
+            mMtDialogueHandler = std::move(handler);
+        }
+        void openMtDialogue(const MWWorld::Ptr& actor) { pushGuiMode(GM_Dialogue, actor, false); }
         MWWorld::Ptr mtDialogueActor() const;
         std::string mtDialogueTopic() const;
         mwmp::DialogueChoiceState mtDialogueChoices() const;
@@ -614,6 +619,7 @@ namespace MWGui
 
         void handleScheduledMessageBoxes();
 
+        std::function<bool(const MWWorld::Ptr&)> mMtDialogueHandler;
         void pushGuiMode(GuiMode mode, const MWWorld::Ptr& arg, bool force);
 
         void setCullMask(uint32_t mask) override;

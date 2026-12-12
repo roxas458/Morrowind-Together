@@ -34,6 +34,16 @@ namespace mwmp
         DialogueChoiceState choices;
         bool operator==(const DialogueValues&) const = default;
     };
+    // A placed reference keeps its identity across cell moves. Record names and
+    // actor positions supplied by peers cannot create a second writer.
+    inline bool sameDialogueReference(const DialogueValues& a, const DialogueValues& b)
+    {
+        return a.active && b.active && a.contentFile == b.contentFile && a.reference == b.reference;
+    }
+    inline bool sameDialogueActor(const DialogueValues& a, const DialogueValues& b)
+    {
+        return sameDialogueReference(a, b) && a.cell == b.cell && a.baseId == b.baseId;
+    }
     struct DialogueSession
     {
         std::uint32_t revision = 0;

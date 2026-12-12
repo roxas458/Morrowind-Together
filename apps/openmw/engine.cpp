@@ -11,7 +11,7 @@
 #include "mwmp/WorldCapture.hpp"
 #include "mwmp/GlobalCapture.hpp"
 #include <components/openmw-mp/WorldTimeSync.hpp>
-#include "mwmp/DialogueCapture.hpp"
+#include "mwmp/NativeDialogueGate.hpp"
 #include "mwmp/PlayerStatisticsCapture.hpp"
 #include "mwmp/PlayerCellCapture.hpp"
 #include "mwmp/NpcCapture.hpp"
@@ -1044,6 +1044,7 @@ void OMW::Engine::go()
 
     prepareEngine();
 #ifdef MT_CLIENT_INTEGRATION
+    mwmp::NativeDialogueGate mtDialogue;
     if (mMtPort != 0)
     {
         Log(Debug::Info) << "MT_ENGINE_RESOURCES_READY";
@@ -1061,6 +1062,10 @@ void OMW::Engine::go()
             throw std::runtime_error("Morrowind Together connection failed (" + std::to_string(result) + "): "
                 + std::string(mwmp::connectionErrorText(result)));
         }
+        mWindowManager->setMtDialogueHandler([this, &mtDialogue](const MWWorld::Ptr& actor) {
+            return mMtSession && !mMtRemoteValidation
+                && mtDialogue.intercept(*mMtSession, *mWorld, *mWindowManager, actor);
+        });
         mWorld->setMtContainerHandler([this](const MWWorld::Ptr& ptr, MWBase::MtContainerAction action,
             const MWWorld::Ptr& item, int count) {
             return mMtSession && !mMtRemoteValidation && mwmp::handleContainerAction(
@@ -1262,6 +1267,7 @@ void OMW::Engine::go()
             const auto generation = mMtSession->sessionGeneration();
             if (connected != mtWasConnected || generation != mtSessionGeneration)
             {
+                mtDialogue.reset(*mWindowManager);
                 mtNativeActorProbe.clear(*mWorld);
                 mtGroundItems.clear(*mWorld);
                 mtNpcLifecycle.clear(*mWorld);
@@ -1362,6 +1368,7 @@ void OMW::Engine::go()
             const auto& cell = visibility.local;
             if (!mMtRemoteValidation)
             {
+                mtDialogue.update(*mMtSession, *mWorld, *mWindowManager, cell);
                 if (!haveLocal || !mMtSession->isConnected())
                     mtGroundItems.clear(*mWorld);
                 else if (mtGroundItems.count() != 0)
@@ -1662,7 +1669,7 @@ void OMW::Engine::go()
                     mtPublishedLocation = true;
                     mtLastPublishedCell = cell;
                 }
-                if (!mMtRemoteValidation)
+                if (!mMtRemoteValidation && !mtDialogue.pending())
                     mMtSession->publishDialogue(haveLocal ? mwmp::captureDialogue(mWindowManager->mtDialogueActor(), cell, mWindowManager->mtDialogueTopic(), mWindowManager->mtDialogueChoices()) : mwmp::DialogueValues{});
                 if (haveLocal && !mMtRemoteValidation && !mMtSession->pendingTransfer() && now >= mtNextInventory)
                 {
@@ -1943,6 +1950,7 @@ void OMW::Engine::go()
     mtReportRuntime();
     if (mMtSession)
     {
+        mWindowManager->setMtDialogueHandler({});
         mWindowManager->setInteractiveConsoleHandler({});
         mWorld->setMtContainerHandler({});
         mWorld->setMtDoorRequestHandler({});

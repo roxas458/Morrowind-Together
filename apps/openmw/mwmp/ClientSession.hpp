@@ -110,7 +110,9 @@ namespace mwmp
         bool publishStatistics(const StatisticsValues& values);
         const PlayerStatistics& acknowledgedStatistics() const;
         const std::map<RemotePlayerId, PlayerStatistics>& remoteStatistics() const;
-        bool publishDialogue(const DialogueValues& values);
+        bool publishDialogue(const DialogueValues& values, bool newOpening = false);
+        std::uint32_t lastDialogueRevision() const;
+        bool hasDialogueGrant(const DialogueValues& actor) const;
         const DialogueSession& acknowledgedDialogue() const;
         const std::map<RemotePlayerId, DialogueSession>& remoteDialogues() const;
         bool isDialogueFresh(RemotePlayerId owner) const;

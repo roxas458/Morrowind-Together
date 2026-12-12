@@ -167,7 +167,7 @@ struct mwmp::ClientSession::Impl
     std::map<RemotePlayerId, DialogueSession> dialogues;
     std::map<RemotePlayerId, std::chrono::steady_clock::time_point> dialogueReceived;
     DialogueSession sentDialogue, acceptedDialogue;
-    std::chrono::steady_clock::time_point lastDialogueSend{};
+    std::chrono::steady_clock::time_point lastDialogueSend{}, dialogueGrantedAt{};
     PlayerJournal sentJournal, acceptedJournal;
     std::chrono::steady_clock::time_point lastJournalSend{};
     PlayerInventory sentInventory, acceptedInventory;
@@ -240,7 +240,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->weather.clear(); mImpl->sentWeather = {}; mImpl->lastWeatherSend = {};
     mImpl->journalReceived.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
-    mImpl->dialogues.clear(); mImpl->dialogueReceived.clear(); mImpl->sentDialogue = {}; mImpl->acceptedDialogue = {}; mImpl->lastDialogueSend = {};
+    mImpl->dialogues.clear(); mImpl->dialogueReceived.clear(); mImpl->sentDialogue = {}; mImpl->acceptedDialogue = {}; mImpl->lastDialogueSend = {}; mImpl->dialogueGrantedAt = {};
     mImpl->sentInventory = {};
     mImpl->acceptedInventory = {};
     mImpl->lastInventorySend = {};
@@ -826,14 +826,22 @@ const std::map<mwmp::RemotePlayerId, mwmp::PlayerStatistics>& mwmp::ClientSessio
     return mImpl->statistics;
 }
 
-bool mwmp::ClientSession::publishDialogue(const DialogueValues& values)
+bool mwmp::ClientSession::publishDialogue(const DialogueValues& values, bool newOpening)
 {
     if (!isConnected() || !mImpl->sequence || (values.active && !npcCellInScope(mImpl->publishedCell, values.cell))) return false;
     if (!worldReplayReady()) return true;
     const auto now = std::chrono::steady_clock::now();
-    if (mImpl->sentDialogue.revision && mImpl->acceptedDialogue.revision == mImpl->sentDialogue.revision
-        && mImpl->acceptedDialogue.values == values
-        && (!values.active || now - mImpl->lastDialogueSend < dialogueHeartbeat)) return true;
+    if (!newOpening && mImpl->sentDialogue.revision)
+    {
+        // Keep a reliable request in flight for a heartbeat. Otherwise a 200 ms
+        // RTT can cause every echo to arrive after its revision was replaced.
+        if (mImpl->sentDialogue.revision != mImpl->acceptedDialogue.revision
+            && now - mImpl->lastDialogueSend < dialogueHeartbeat
+            && values.active == mImpl->sentDialogue.values.active) return true;
+        if (mImpl->acceptedDialogue.revision == mImpl->sentDialogue.revision
+            && mImpl->acceptedDialogue.values == values
+            && (!values.active || now - mImpl->lastDialogueSend < dialogueHeartbeat)) return true;
+    }
     if (now - mImpl->lastDialogueSend < std::chrono::milliseconds(200)) return true;
     if (mImpl->sentDialogue.revision == std::numeric_limits<std::uint32_t>::max()) return false;
     DialogueSession value{mImpl->sentDialogue.revision + 1, values};
@@ -842,6 +850,13 @@ bool mwmp::ClientSession::publishDialogue(const DialogueValues& values)
         || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
     mImpl->sentDialogue = std::move(value); mImpl->lastDialogueSend = now;
     return true;
+}
+std::uint32_t mwmp::ClientSession::lastDialogueRevision() const { return mImpl->sentDialogue.revision; }
+bool mwmp::ClientSession::hasDialogueGrant(const DialogueValues& actor) const
+{
+    return isConnected() && worldReplayReady() && sameDialogueActor(actor, mImpl->acceptedDialogue.values)
+        && sameDialogueActor(actor, mImpl->sentDialogue.values) && npcCellInScope(mImpl->publishedCell, actor.cell)
+        && dialogueFresh(mImpl->dialogueGrantedAt, std::chrono::steady_clock::now());
 }
 const mwmp::DialogueSession& mwmp::ClientSession::acknowledgedDialogue() const { return mImpl->acceptedDialogue; }
 const std::map<mwmp::RemotePlayerId, mwmp::DialogueSession>& mwmp::ClientSession::remoteDialogues() const { return mImpl->dialogues; }
@@ -1371,9 +1386,14 @@ bool mwmp::ClientSession::poll()
             if (!readDialogueSession(input, value)) continue;
             if (isLocalPlayer(guid.g))
             {
-                if (value.revision == mImpl->sentDialogue.revision && value.values == mImpl->sentDialogue.values
+                if (value.revision == mImpl->sentDialogue.revision
+                    && (value.values == mImpl->sentDialogue.values || !value.values.active)
                     && value.revision > mImpl->acceptedDialogue.revision)
+                {
+                    // Start the local deadline at submission, never at receipt.
+                    mImpl->dialogueGrantedAt = mImpl->lastDialogueSend;
                     mImpl->acceptedDialogue = std::move(value);
+                }
             }
             else if (mImpl->remote.contains(guid.g))
             {

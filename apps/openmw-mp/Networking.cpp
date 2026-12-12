@@ -501,6 +501,21 @@ void Networking::processDialogueSession(RakNet::Packet* packet)
     const auto old = previewDialogues.find(packet->guid);
     if (old != previewDialogues.end() && (value.revision <= old->second.value.revision
         || now - old->second.received < std::chrono::milliseconds(100))) return;
+    // This loop runs on the server network thread. The first accepted opening
+    // owns the reference until close, scope loss, disconnection or lease expiry.
+    // Send a canonical inactive echo for a refused revision so the requester
+    // can cancel before dispatching any native greeting or choice script.
+    if (value.values.active)
+    {
+        for (const auto& [guid, entry] : previewDialogues)
+        {
+            if (guid == packet->guid || !sameDialogueReference(entry.value.values, value.values)
+                || !dialogueFresh(entry.received, now) || !authorityParticipant(guid, now)) continue;
+            value.values = {};
+            LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_DIALOGUE_BUSY");
+            break;
+        }
+    }
     const bool changed = old == previewDialogues.end() || old->second.value.values != value.values;
     RakNet::BitStream out;
     if (!writeDialogueSession(out, packet->guid, value)) return;

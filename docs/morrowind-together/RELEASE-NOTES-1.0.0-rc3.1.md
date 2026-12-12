@@ -10,9 +10,15 @@ A transaction uses the original connection ID, a sequence, cell and inventory re
 
 Only deterministic unowned, unlocked, unscripted, non-respawning static ESM3 containers without traps or organic flags are candidates. Limits include 16 distinct simple records per container, 128 aggregate IDs per character and 64 captured objects per cell. Individual ownership, charges, souls, equipment state, enchantments, scripts, random loot and restocking require additional support. The server checks aggregate inventory quantities supplied by trusted clients. It has no independent ESM simulation. Same-character continuity, saving or loading during transfers, server or client process loss, native inventory changes racing confirmation and persistent receipts across restarts remain release blockers. Stop testing and retain logs on MT_CONTAINER_TRANSFER_REVIEW.
 
+## Conversations
+
+Two players can talk to different actors. For the same static ESM3 reference the server grants the first opening and rejects a conflicting one. Retry after the first conversation closes. Ordinary activations and scripted greetings through the native dialogue window wait for confirmation. The client resolves the actor again and checks cell, identity, distance, life state and current GUI mode. Opening times out after two seconds. A granted conversation needs a heartbeat every second and expires after three seconds without renewal.
+
+Other players can inspect topics and choices through the existing console commands. They do not execute the speaker's scripts. Generated actors and unsupported references retain native behavior. A delayed or refused ForceGreeting may affect scripts that expect an immediate response. The lease serializes openings only. It cannot roll back effects already run, serialize all trade windows or deduplicate quest rewards across separate conversations.
+
 ## Actors and world
 
-Grounded motion uses a flag within the existing motion byte. Player models use native race scaling and the reference scale. Buffered motion can check walkable geometry within the engine step range. Check visually with real game data. Native guest AI targeting, concurrent combat authority, quest decisions, reward execution and dialogue script arbitration remain incomplete. The diagnostic remote actor fixture is separate from normal gameplay.
+Grounded motion uses a flag within the existing motion byte. Player models use native race scaling and the reference scale. Buffered motion can check walkable geometry within the engine step range. Check visually with real game data. Native guest AI targeting, concurrent combat authority, quest decisions and reward execution remain incomplete. The diagnostic remote actor fixture is separate from normal gameplay.
 
 Before acquisition, the client can reconcile supported container payloads and decreasing static ground counts against the server archive using native reference matching. Missing, ambiguous and incompatible references remain protected. Generated references are excluded from this restore path.
 

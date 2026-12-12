@@ -3,6 +3,7 @@ Morrowind Together 1.0.0-rc3.1 (development)
 
 * Add revision-checked shared transfers for ordinary static containers, including split stacks, deposits, Take All, owner reconciliation and live window refresh.
 * Carry grounded motion and player reference scale. Check local collision geometry while interpolating across steps.
+* Serialize simultaneous conversations on the same placed actor before the native greeting runs. Release the dialogue on timeout, scope loss or disconnect.
 * Use protocol 54 and reuse the reserved packet slot. Keep world storage format 2.
 * Fix GCC 14 compilation of NPC cell migration and Lua registration. Add transaction, persistence, jitter and two-peer checks.
 
