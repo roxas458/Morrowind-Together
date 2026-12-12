@@ -19,8 +19,8 @@ namespace MWWorld
 
     void ActionTake::executeImp(const Ptr& actor)
     {
-        if (!MWBase::Environment::get().getWorld()->mtGroundItemAccessAllowed(getTarget())) return;
-        // When in GUI mode, we should use drag and drop
+        // When in GUI mode, the inventory window performs its own pickup checks.
+        // Networked ground takes are intercepted before any native mutation.
         if (actor == MWBase::Environment::get().getWorld()->getPlayerPtr())
         {
             MWGui::GuiMode mode = MWBase::Environment::get().getWindowManager()->getMode();
@@ -30,6 +30,10 @@ namespace MWWorld
                 return;
             }
         }
+
+        if (actor == MWBase::Environment::get().getWorld()->getPlayerPtr()
+            && MWBase::Environment::get().getWorld()->mtRequestGroundTake(getTarget())) return;
+        if (!MWBase::Environment::get().getWorld()->mtGroundItemAccessAllowed(getTarget())) return;
 
         int count = getTarget().getCellRef().getCount();
         if (getTarget().getClass().isGold(getTarget()))

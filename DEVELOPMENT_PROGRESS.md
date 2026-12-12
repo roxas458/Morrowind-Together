@@ -1,6 +1,6 @@
 # Morrowind Together — development checkpoint
 
-Branch: main. Development checkpoint: 1.0.0-rc3.3, protocol 54. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
+Branch: main. Development checkpoint: 1.0.0-rc3.4, protocol 55. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
 
 ## Post-Codex source review
 
@@ -27,6 +27,12 @@ Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 comm
 - Ordinary remote avatar poses now drive detached native Bullet actor bodies using a movement-only collision group. Native actor sweep/overlap/step logic treats these as actors; default gameplay rays, projectiles, scripts, cell registration and saves do not include them. Bodies follow the same interpolated and ground-corrected visual pose. Dead, hidden, stale, disconnected and out-of-scope players lose their collision body. The validation-only native actor fixture is not duplicated.
 - Guest dialogue openings no longer replace the reliable request while awaiting confirmation. Track exact submissions for delayed heartbeat echoes, cap request history, retain server serialization per NPC and explicitly acknowledge invalid scope. The opening deadline is four seconds and the dialogue lease five seconds. Added request-history regression cases.
 - Static code review only; no build, CI dispatch or live two-player validation. No new native AI targeting or shared dialogue script execution. Network latency can still cause transient overlap and local collision shape depends on game content. Re-test ordinary NPC greetings for both host and guest, busy NPC, immediate actor switch, high latency, death, interior/exterior transitions and disconnect.
+
+## RC3.4 — Shared world pickups and expanded containers
+
+- Reused the inherited TES3MP Container/ObjectDelete/ObjectPlace separation as design reference; current bounded authoritative transaction protocol remains in use. Static ground pickups (including scaled unowned vases) now use a server-confirmed GroundTake transaction for owner and guest. One accepted world-count change and inventory credit, with persisted receipt, range check, replay and stale-snapshot protection. Ordinary activation and inventory pickup are intercepted before local credit. Committed counts are applied to the cell owner, guests and archived loaded cells even if the publisher omits a tombstone.
+- Increase snapshot bounds from 64 to 128 references and 16 to 32 item IDs per container, with 16 KiB aggregate payload budget and 48 KiB wire cap. Add ordinary unenchanted apparatus, equipment and tools with default condition to supported deterministic records. Ownership, enchantments, explicit condition, souls, random/respawning/quest stores, and generated item pickups by guests remain unsupported. The old owner-only fallback is not a general shared inventory implementation.
+- Protocol 55 required; world file version 4 reads old versions 1–3. Existing save format for local characters is unchanged. Back up world file and .bak before changing versions. No automatic builds or gameplay tests. Regression source checks added for competing pickups, stale owner snapshot, wrong identity, wire codec and receipt persistence.
 
 ## Outstanding release blockers
 

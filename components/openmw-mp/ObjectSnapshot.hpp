@@ -25,7 +25,7 @@ namespace mwmp
         std::uint32_t activationRevision = 0;
         bool operator==(const ObjectState&) const = default;
     };
-    constexpr unsigned maxObjectStates = 64;
+    constexpr unsigned maxObjectStates = 128;
     struct ObjectBatch
     {
         std::uint32_t sequence = 0;
@@ -44,8 +44,7 @@ namespace mwmp
             || value.count > 1000000 || !std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f
             || !npcPositionInCell(cell, value.position)) return false;
         for (auto v : value.rotation) if (!std::isfinite(v) || std::abs(v) > 1000.f) return false;
-        if (value.kind == ObjectKind::GroundItem && (value.count > maxContainerItemCount
-            || std::abs(value.scale - 1.f) > 0.001f)) return false;
+        if (value.kind == ObjectKind::GroundItem && value.count > maxContainerItemCount) return false;
         if (value.activationRevision && value.kind != ObjectKind::Activator) return false;
         return validDoorSnapshot(value.door) && (!value.door.present || value.kind == ObjectKind::Door)
             && validContainerSnapshot(value.container) && (!value.container.present || value.kind == ObjectKind::Container);

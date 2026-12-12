@@ -1,0 +1,7 @@
+# Morrowind Together 1.0.0 RC3.4 — Shared world pickups & containers
+
+Development checkpoint only; no compile or live validation. Requires protocol 55. World archive version 4 reads versions 1–3. Back up world and .bak plus character saves before testing.
+
+Both host and guest use the same confirmed server transaction for eligible static world items. A picked-up stack decreases the canonical world count and credits only the requester after persistence. Stale owner snapshots cannot resurrect it. The server validates identity, count, cell/inventory revisions and pickup distance; the client applies canonical counts on either peer, including after reconnect. Existing container Take, Put and Take All use the same receipt mechanism. More ordinary unenchanted equipment and tools with default condition are eligible; 128 references per cell, 32 distinct IDs per supported container and 16 KiB shared container payload. Truncated snapshots do not imply deletion.
+
+Still excluded: generated drops picked up by guests, ownership/crime, scripted or enchanted objects, explicit condition, souls, random/respawning containers, unsupported quest effects and cells exceeding packet budgets. No authoritative simulation or durable client escrow. Test with clean saves: guest and host pick up separate vases, compete for one vase, open one chest simultaneously, deposit and take all, leave/reenter cell, reconnect and restart. Inspect MT_GROUND_TAKE_COMMITTED and MT_GROUND_TAKE_REGRESSION_OK. No claim that all containers are supported.

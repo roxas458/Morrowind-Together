@@ -1,0 +1,5 @@
+# RC3.4 private test preparation
+
+Use matching protocol 55 client/server and matching game data. Back up both character saves, the server world file and its .bak. World format 4 can read versions 1–3; older servers cannot read the new format. Do not mix builds or use production saves. Run manual Windows multiplayer validation and transport tests before distributing. See RELEASE-NOTES-1.0.0-rc3.4.md and DEVELOPMENT_PROGRESS.md.
+
+Manual test sequence: start the server and two clients with identical content; wait for world replay and object authority; have each player pick up a separate static unowned item, then compete for one item; open one supported chest on both clients and transfer stacks in each direction; leave and reenter the cell; reconnect and restart the server; verify the persisted counts and inventories. Inspect the logs for MT_GROUND_TAKE_COMMITTED and MT_CONTAINER_TRANSFER_REVIEW. Do not release until the build and native tests pass. Generated drops, unsupported stores and quest objects are not certified.

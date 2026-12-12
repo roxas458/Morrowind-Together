@@ -2496,6 +2496,12 @@ namespace MWWorld
             && mMtContainerHandler(ptr, action, item, count);
     }
 
+    bool World::mtRequestGroundTake(const Ptr& ptr)
+    {
+        return mMtContainerAuthorityActive && mMtGroundTakeHandler && !ptr.isEmpty() && ptr.isInCell()
+            && mMtGroundTakeHandler(ptr);
+    }
+
     bool World::mtGroundItemAccessAllowed(const Ptr& ptr) const
     {
         if (!mMtContainerAuthorityActive || ptr.isEmpty() || !ptr.isInCell()) return true;

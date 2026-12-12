@@ -1,4 +1,4 @@
-name: Morrowind Together - 1.0.0-rc3.1 Windows multiplayer validation
+name: Morrowind Together - 1.0.0-rc3.4 Windows multiplayer validation
 on:
   workflow_dispatch:
   # Private candidate validation is manual only; never publish a release.
@@ -301,8 +301,8 @@ jobs:
       if: success()
       uses: actions/upload-artifact@v4
       with:
-        name: Morrowind-Together-1.0.0-rc3.1-Windows-x64
-        path: release-output/Morrowind-Together-1.0.0-rc3.1-Windows-x64/
+        name: Morrowind-Together-1.0.0-rc3.4-Windows-x64
+        path: release-output/Morrowind-Together-1.0.0-rc3.4-Windows-x64/
         if-no-files-found: error
         include-hidden-files: true
 

@@ -4,7 +4,7 @@
 namespace mwmp
 {
     static_assert(ID_MT_OBJECT_SNAPSHOT <= 255 && ID_MT_DOOR_REQUEST <= 255);
-    constexpr unsigned maxObjectPacketBytes = 32768;
+    constexpr unsigned maxObjectPacketBytes = 49152;
     inline bool writeObjectBatch(RakNet::BitStream& out, RakNet::RakNetGUID guid, const ObjectBatch& batch, unsigned packetLimit = maxObjectPacketBytes,
         unsigned char message = ID_MT_OBJECT_SNAPSHOT)
     {

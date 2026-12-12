@@ -4,7 +4,7 @@
 
 namespace mwmp
 {
-    enum class ContainerOp : std::uint8_t { Take, Put, TakeAll };
+    enum class ContainerOp : std::uint8_t { Take, Put, TakeAll, GroundTake };
     enum class TransferStatus : std::uint8_t { Request, Query, Accepted, Conflict, Unknown };
 
     // An unknown receipt is not a rejection: the server may already have
@@ -56,6 +56,8 @@ namespace mwmp
             || t.base.size() > 128 || t.base.find('\0') != std::string::npos
             || !t.cellRevision || !t.inventoryRevision) return false;
         if (t.op == ContainerOp::TakeAll) return t.item.empty() && !t.count;
+        if (t.op == ContainerOp::GroundTake)
+            return t.item == canonicalInventoryId(t.base) && t.count && t.count <= maxContainerItemCount;
         return (t.op == ContainerOp::Take || t.op == ContainerOp::Put)
             && !t.item.empty() && t.item.size() <= 128 && t.item.find('\0') == std::string::npos
             && t.item == canonicalInventoryId(t.item) && t.count && t.count <= maxContainerItemCount;
@@ -68,6 +70,31 @@ namespace mwmp
                 && object.count && object.container.present && canonicalCellId(object.baseId) == canonicalCellId(base))
                 return &object;
         return nullptr;
+    }
+
+    inline const ObjectState* findGroundStack(const ObjectBatch& batch, ObjectKey key, std::string_view base)
+    {
+        for (const auto& object : batch.objects)
+            if (objectKey(object) == key && object.contentFile >= 0 && object.kind == ObjectKind::GroundItem
+                && object.enabled && canonicalCellId(object.baseId) == canonicalCellId(base)) return &object;
+        return nullptr;
+    }
+
+    // Never resurrect a static pickup from a stale owner snapshot. This also
+    // protects count-zero tombstones after a lease transfer or server restart.
+    inline bool reconcileGroundCounts(ObjectBatch& batch, const CellProgress& progress)
+    {
+        if (batch.cell != progress.cell || !progress.archive) return false;
+        bool changed = false;
+        for (auto& object : batch.objects)
+        {
+            if (object.kind != ObjectKind::GroundItem || object.contentFile < 0 || !object.enabled) continue;
+            const auto* known = findGroundStack(*progress.archive, objectKey(object), object.baseId);
+            if (!known || object.count <= known->count) continue;
+            object.count = known->count;
+            changed = true;
+        }
+        return changed;
     }
 
     // Once the server has a deterministic inventory, a delayed owner capture
@@ -94,6 +121,7 @@ namespace mwmp
         ContainerSnapshot contents;
         PlayerInventory inventory;
         ContainerDelta playerDelta;
+        std::optional<std::uint32_t> groundCount;
     };
 
     // A native deposit has already left the selected stack before submission.
@@ -112,8 +140,9 @@ namespace mwmp
             return ContainerDelta{};
         }
         if (status == TransferStatus::Conflict) return ContainerDelta{};
-        if (plan.playerDelta.empty() || (request.op == ContainerOp::Take
-            && plan.playerDelta != ContainerDelta{{request.item, static_cast<int>(request.count)}})) return std::nullopt;
+        if (plan.playerDelta.empty() || ((request.op == ContainerOp::Take || request.op == ContainerOp::GroundTake)
+            && plan.playerDelta != ContainerDelta{{request.item, static_cast<int>(request.count)}})
+            || (request.op == ContainerOp::GroundTake) != plan.groundCount.has_value()) return std::nullopt;
         for (const auto& [id, delta] : plan.playerDelta)
             if (delta <= 0 || static_cast<unsigned>(delta) > maxContainerItemCount) return std::nullopt;
         return plan.playerDelta;
@@ -129,6 +158,18 @@ namespace mwmp
             || t.cellRevision != progress.revision || t.inventoryRevision != inventory.revision
             || inventory.revision == std::numeric_limits<std::uint32_t>::max()
             || progress.revision == std::numeric_limits<std::uint64_t>::max()) return std::nullopt;
+        if (t.op == ContainerOp::GroundTake)
+        {
+            const auto* ground = findGroundStack(live, t.key, t.base);
+            const auto* savedGround = findGroundStack(*progress.archive, t.key, t.base);
+            if (!ground || !savedGround || ground->count != savedGround->count || t.count > ground->count)
+                return std::nullopt;
+            ContainerPlan pickup{{}, inventory, {{t.item, static_cast<int>(t.count)}}, ground->count - t.count};
+            pickup.inventory.items[t.item] += t.count;
+            ++pickup.inventory.revision;
+            if (!validInventory(pickup.inventory)) return std::nullopt;
+            return pickup;
+        }
         const auto* box = findContainer(live, t.key, t.base);
         const auto* saved = findContainer(*progress.archive, t.key, t.base);
         if (!box || !saved || saved->container != box->container) return std::nullopt;
@@ -163,10 +204,20 @@ namespace mwmp
             || live.cell != t.cell || progress.revision == std::numeric_limits<std::uint64_t>::max()) return false;
         auto replace = [&](ObjectBatch& batch) {
             for (auto& object : batch.objects)
-                if (objectKey(object) == t.key && object.kind == ObjectKind::Container
-                    && canonicalCellId(object.baseId) == canonicalCellId(t.base))
+                if (objectKey(object) == t.key && canonicalCellId(object.baseId) == canonicalCellId(t.base)
+                    && object.enabled)
                 {
-                    object.container = plan.contents;
+                    if (t.op == ContainerOp::GroundTake)
+                    {
+                        if (object.kind != ObjectKind::GroundItem || object.contentFile < 0 || !plan.groundCount
+                            || object.count < t.count || *plan.groundCount != object.count - t.count) return false;
+                        object.count = *plan.groundCount;
+                    }
+                    else
+                    {
+                        if (object.kind != ObjectKind::Container || !object.count || plan.groundCount) return false;
+                        object.container = plan.contents;
+                    }
                     RakNet::BitStream encoded;
                     return writeObjectBatch(encoded, RakNet::RakNetGUID{}, batch);
                 }

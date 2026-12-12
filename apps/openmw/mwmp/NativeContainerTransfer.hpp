@@ -71,6 +71,32 @@ namespace mwmp
         return true;
     }
 
+    // Both host and guest request the same server transaction. Never perform
+    // a local inventory addition before the canonical world count is committed.
+    inline bool handleGroundTake(ClientSession& session, const MWWorld::Ptr& player, const MWWorld::Ptr& ptr)
+    {
+        if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getCellRef().hasContentFile()
+            || !simpleContainerItem(ptr) || !ptr.getRefData().isEnabled()) return false;
+        const auto cell = captureCell(*ptr.getCell()->getCell());
+        const auto object = captureObjectState(ptr, cell);
+        if (!object || object->kind != ObjectKind::GroundItem) return false;
+        const auto refuse = [](const char* reason) {
+            MWBase::Environment::get().getWindowManager()->messageBox(reason);
+            return true;
+        };
+        if (player.isEmpty() || !player.isInCell() || !session.isConnected() || session.pendingTransfer()
+            || captureCell(*player.getCell()->getCell()) != cell)
+            return refuse("Morrowind Together: wait for the pending pickup or world synchronization.");
+        const auto* live = session.sharedGroundStack(cell, objectKey(*object), object->baseId);
+        const auto inventory = captureInventory(player);
+        if (!object->count || !live || live->count != object->count || !inventory)
+            return refuse("Morrowind Together: item unavailable or waiting for the shared world state.");
+        if (!session.requestContainerTransfer(cell, *object, ContainerOp::GroundTake,
+                canonicalInventoryId(object->baseId), object->count, *inventory))
+            return refuse("Morrowind Together: pickup waiting for inventory synchronization. Try again.");
+        return true;
+    }
+
     inline bool applyTransferReceipt(const MWWorld::Ptr& player, const ClientSession::PendingTransfer& transfer)
     {
         if (player.isEmpty()) return false;

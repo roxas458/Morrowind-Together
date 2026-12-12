@@ -1093,6 +1093,11 @@ void OMW::Engine::go()
                 mtTransferGame = mStateManager->gameGeneration();
             return mwmp::handleContainerAction(*mMtSession, mWorld->getPlayerPtr(), ptr, action, item, count);
         });
+        mWorld->setMtGroundTakeHandler([this, &mtTransferGame](const MWWorld::Ptr& ptr) {
+            if (!mMtSession || mMtRemoteValidation) return false;
+            if (!mMtSession->pendingTransfer()) mtTransferGame = mStateManager->gameGeneration();
+            return mwmp::handleGroundTake(*mMtSession, mWorld->getPlayerPtr(), ptr);
+        });
         mWorld->setMtDoorRequestHandler([this](const MWWorld::Ptr& ptr) {
             if (!mMtSession || mMtRemoteValidation || !mMtSession->isConnected()
                 || ptr.isEmpty() || !ptr.isInCell()) return false;
@@ -1470,7 +1475,8 @@ void OMW::Engine::go()
             }
             if (!mMtRemoteValidation)
             {
-                if (!haveLocal || !mMtSession->isConnected() || mMtSession->objectSnapshots().empty())
+                if (!haveLocal || !mMtSession->isConnected()
+                    || (mMtSession->objectSnapshots().empty() && mMtSession->cellProgress().empty()))
                 {
                     mtActivations.clear();
                     mMtSession->setObjectBindingSummary({});
@@ -1511,6 +1517,7 @@ void OMW::Engine::go()
                             // A guest can commit a transfer even while the owner is looking at this chest.
                             mwmp::bindNativeObjects(store->second, batch, claims,
                                 [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
+                                    mwmp::applyStaticGroundItem(*mWorld, ptr, batch.cell, remote);
                                     if (remote.container.present && mwmp::ordinarySharedContainer(ptr)
                                         && mwmp::applyNativeContainer(ptr, batch.cell, remote))
                                     {
@@ -1553,6 +1560,20 @@ void OMW::Engine::go()
                                 const auto local = mwmp::captureObjectState(ptr, batch.cell);
                                 return !local || !mwmp::sameObjectState(*local, remote);
                             }));
+                    }
+                    // Reapply persisted static pickup counts to loaded cells even
+                    // when the live publisher omitted a tombstone or left the cell.
+                    for (const auto& [archiveCell, store] : cells)
+                    {
+                        const auto saved = mMtSession->cellProgress().find(archiveCell);
+                        if (saved == mMtSession->cellProgress().end() || !saved->second.archive) continue;
+                        const auto& archive = *saved->second.archive;
+                        mwmp::ObjectCellClaims archiveClaims;
+                        archiveClaims.add(archive);
+                        mwmp::bindNativeObjects(store, archive, archiveClaims,
+                            [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& state) {
+                                return mwmp::applyStaticGroundItem(*mWorld, ptr, archiveCell, state);
+                            });
                     }
                     mMtSession->setObjectBindingSummary(summary);
                     mMtSession->setDoorsChanged(doorsChanged);
@@ -2052,6 +2073,7 @@ void OMW::Engine::go()
         mWindowManager->setMtDialogueHandler({});
         mWindowManager->setInteractiveConsoleHandler({});
         mWorld->setMtContainerHandler({});
+        mWorld->setMtGroundTakeHandler({});
         mWorld->setMtDoorRequestHandler({});
         mMechanicsManager->setMtCombatClaimHandler({});
     }

@@ -1005,14 +1005,32 @@ const mwmp::ObjectState* mwmp::ClientSession::sharedContainer(const PlayerCell& 
     return nullptr;
 }
 
+const mwmp::ObjectState* mwmp::ClientSession::sharedGroundStack(const PlayerCell& cell,
+    ObjectKey key, std::string_view base) const
+{
+    if (!worldReplayReady() || cell != mImpl->publishedCell) return nullptr;
+    const auto progress = mImpl->progress.find(cell);
+    if (progress == mImpl->progress.end() || !progress->second.archive) return nullptr;
+    const auto* saved = findGroundStack(*progress->second.archive, key, base);
+    if (!saved || !saved->count) return nullptr;
+    for (const auto& [owner, batch] : mImpl->objects)
+    {
+        if (owner.second != cell || !isObjectSnapshotFresh(owner)) continue;
+        const auto* live = findGroundStack(batch, key, base);
+        if (live && live->count == saved->count) return live;
+    }
+    return nullptr;
+}
+
 bool mwmp::ClientSession::requestContainerTransfer(const PlayerCell& cell, const ObjectState& box,
     ContainerOp op, const std::string& item, std::uint32_t count, const InventoryItems& current,
     const std::function<bool()>& reserveDeposit)
 {
     if (!isConnected() || !mImpl->peer || mImpl->transfer
         || mImpl->transferSequence == std::numeric_limits<std::uint32_t>::max()) return false;
-    const auto* live = sharedContainer(cell, objectKey(box), box.baseId);
-    if (!live || live->container != box.container) return false;
+    const auto* live = op == ContainerOp::GroundTake
+        ? sharedGroundStack(cell, objectKey(box), box.baseId) : sharedContainer(cell, objectKey(box), box.baseId);
+    if (!live || (op == ContainerOp::GroundTake ? live->count != box.count : live->container != box.container)) return false;
     const auto& inv = mImpl->acceptedInventory;
     if (!inv.revision || inv.items != current || mImpl->sentInventory.revision != inv.revision)
     {
@@ -1184,7 +1202,11 @@ bool mwmp::ClientSession::poll()
                 {
                     const auto cell = value.cell;
                     for (auto& [owner, batch] : mImpl->objects)
-                        if (batch.cell == cell) reconcileContainerPayloads(batch, value);
+                        if (batch.cell == cell)
+                        {
+                            reconcileContainerPayloads(batch, value);
+                            reconcileGroundCounts(batch, value);
+                        }
                     mImpl->progress.insert_or_assign(cell, std::move(value));
                 }
             }
@@ -1264,6 +1286,8 @@ bool mwmp::ClientSession::poll()
         {
             ObjectBatch value;
             if (!readObjectBatch(input, value)) continue;
+            if (const auto saved = mImpl->progress.find(value.cell); saved != mImpl->progress.end())
+                reconcileGroundCounts(value, saved->second);
             const auto remote = mImpl->remote.find(guid.g);
             if (guid == mImpl->peer->GetMyGUID() ? !npcCellInScope(mImpl->publishedCell, value.cell)
                 : remote == mImpl->remote.end() || !npcCellInScope(remote->second.cell, value.cell)) continue;

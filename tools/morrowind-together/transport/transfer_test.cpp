@@ -146,5 +146,49 @@ int main()
     check(!recoveredCellCompatible(loaded.cells.at(cell), stale));
     bytes.back() ^= 1;
     check(decodePersistentWorld(bytes, "transfer-test", loaded) != WorldStorageStatus::Valid);
+    // Same physical reference, two different requesters: only the first
+    // accepted pickup can credit a bag. A late host snapshot cannot revive it.
+    ObjectState vase{0, 100, "vase", ObjectKind::GroundItem, true, 2};
+    vase.scale = 1.5f;
+    ObjectBatch groundLive{1, cell, {vase}, true};
+    CellProgressRegistry groundRegistry;
+    check(groundRegistry.observe(groundLive) != nullptr);
+    auto& groundProgress = groundRegistry.cells.at(cell);
+    PlayerInventory groundBag{1, {}};
+    ContainerTransfer pickup{80, 1, cell, objectKey(vase), vase.baseId, groundProgress.revision,
+        groundBag.revision, ContainerOp::GroundTake, "vase", 2};
+    auto racingGuest = pickup; racingGuest.origin = 81;
+    const auto pickupPlan = planTransfer(pickup, groundProgress, groundLive, groundBag);
+    check(pickupPlan && pickupPlan->groundCount == 0 && pickupPlan->inventory.items.at("vase") == 2);
+    check(settlementCredits(pickup, *pickupPlan, TransferStatus::Accepted) == ContainerDelta{{"vase", 2}});
+    check(settlementCredits(pickup, *pickupPlan, TransferStatus::Conflict) == ContainerDelta{});
+    auto wrongItem = pickup; wrongItem.item = "different";
+    check(!validTransfer(wrongItem));
+    auto tooMany = pickup; ++tooMany.count;
+    check(!planTransfer(tooMany, groundProgress, groundLive, groundBag));
+    auto groundStale = groundLive;
+    auto missingGround = groundLive; missingGround.objects.clear();
+    check(!stageTransfer(pickup, *pickupPlan, groundProgress, missingGround));
+    check(groundProgress.archive->objects.front().count == 2);
+    check(stageTransfer(pickup, *pickupPlan, groundProgress, groundLive));
+    check(groundLive.objects.front().count == 0 && groundProgress.archive->objects.front().count == 0);
+    check(!planTransfer(racingGuest, groundProgress, groundLive, groundBag));
+    racingGuest.cellRevision = groundProgress.revision;
+    check(!planTransfer(racingGuest, groundProgress, groundLive, groundBag));
+    check(reconcileGroundCounts(groundStale, groundProgress) && groundStale.objects.front().count == 0);
+    check(!reconcileGroundCounts(groundStale, groundProgress));
+    RakNet::BitStream pickupWire;
+    check(writeTransfer(pickupWire, guid, TransferStatus::Request, pickup));
+    check(pickupWire.Read(id) && pickupWire.Read(source) && readTransfer(pickupWire, status, decoded)
+        && decoded == pickup && status == TransferStatus::Request);
+    PersistentWorld pickupWorld, pickupReloaded;
+    pickupWorld.cells = groundRegistry.cells;
+    pickupWorld.receipts.emplace(pickup.origin, TransferReceipt{pickup, TransferStatus::Accepted, {}});
+    WorldStorageBytes pickupBytes;
+    check(encodePersistentWorld(pickupWorld, "pickup-test", pickupBytes));
+    check(decodePersistentWorld(pickupBytes, "pickup-test", pickupReloaded) == WorldStorageStatus::Valid);
+    check(pickupReloaded.cells.at(cell).archive->objects.front().count == 0);
+    check(lookupTransfer(pickupReloaded.receipts.at(pickup.origin), pickup) == TransferStatus::Accepted);
+    std::cout << "MT_GROUND_TAKE_REGRESSION_OK\n";
     std::cout << "MT_TRANSFER_REGRESSION_OK\n";
 }

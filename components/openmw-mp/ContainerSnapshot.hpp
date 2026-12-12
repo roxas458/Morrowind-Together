@@ -6,8 +6,8 @@
 
 namespace mwmp
 {
-    constexpr unsigned maxContainerEntries = 16;
-    constexpr unsigned maxContainerBatchBytes = 8192;
+    constexpr unsigned maxContainerEntries = 32;
+    constexpr unsigned maxContainerBatchBytes = 16384;
     constexpr std::uint32_t maxContainerItemCount = 100000;
     struct ContainerSnapshot
     {

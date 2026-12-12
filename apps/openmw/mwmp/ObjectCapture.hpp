@@ -24,7 +24,14 @@ namespace mwmp
             case ESM::REC_MISC:
             case ESM::REC_BOOK:
             case ESM::REC_CLOT:
-                if (simpleContainerItem(ptr) && std::abs(ptr.getCellRef().getScale() - 1.f) <= 0.001f
+            case ESM::REC_APPA:
+            case ESM::REC_WEAP:
+            case ESM::REC_ARMO:
+            case ESM::REC_LOCK:
+            case ESM::REC_PROB:
+            case ESM::REC_REPA:
+                if (simpleContainerItem(ptr) && (ptr.getCellRef().hasContentFile()
+                    || std::abs(ptr.getCellRef().getScale() - 1.f) <= 0.001f)
                     && !ptr.getRefData().isDeletedByContentFile()) return ObjectKind::GroundItem;
                 return std::nullopt;
             default: return std::nullopt;
