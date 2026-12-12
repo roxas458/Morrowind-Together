@@ -1000,7 +1000,7 @@ const mwmp::ObjectState* mwmp::ClientSession::sharedContainer(const PlayerCell& 
     {
         if (owner.second != cell || !isObjectSnapshotFresh(owner)) continue;
         const auto* live = findContainer(batch, key, base);
-        if (live && live->container == saved->container) return live;
+        if (live && live->container == saved->container && live->door == saved->door) return live;
     }
     return nullptr;
 }

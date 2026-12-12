@@ -43,9 +43,11 @@ namespace mwmp
         MWWorld::Ptr resolve(const Replica& replica) const
         {
             const auto ptr = MWBase::Environment::get().getWorldModel()->getPtr(replica.local);
+            const auto instance = replica.kind == ObjectKind::GroundItem ? decodeItemInstance(canonicalInventoryId(replica.base)) : std::nullopt;
+            const auto& base = instance ? instance->base : replica.base;
             if (ptr.isEmpty() || ptr.mRef != replica.identity || !ptr.isInCell()
                 || ptr.getCellRef().hasContentFile() || ptr.getCellRef().getCount() <= 0
-                || canonicalCellId(ptr.getCellRef().getRefId().toString()) != canonicalCellId(replica.base))
+                || canonicalCellId(ptr.getCellRef().getRefId().toString()) != canonicalCellId(base))
                 return {};
             return ptr;
         }
@@ -130,9 +132,11 @@ namespace mwmp
                     if (it == mSharedDrops.end())
                     {
                         if (mSharedDrops.size() >= 9 * maxObjectStates) continue;
-                        const auto id = ESM::RefId::stringRefId(value.baseId);
-                        if (!simpleContainerRecord(id)) continue;
+                        const auto instance = decodeItemInstance(value.baseId);
+                        if (!instance || !preflightNativeStack(value.baseId)) continue;
+                        const auto id = ESM::RefId::stringRefId(instance->base);
                         MWWorld::ManualRef source(world.getStore(), id, static_cast<int>(value.count));
+                        if (!configureNativeStack(source.getPtr(), value.baseId)) continue;
                         ESM::Position pos{};
                         for (unsigned i = 0; i < 3; ++i) pos.pos[i] = value.position[i];
                         const auto ptr = world.placeObject(source.getPtr(), store, pos);

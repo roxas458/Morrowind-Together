@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/PlayerSnapshot.hpp>
+#include "NativeContainerState.hpp"
 #include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadrace.hpp>
@@ -29,6 +30,23 @@ namespace mwmp
             || type == ESM::Weapon::sRecordId || type == ESM::Light::sRecordId;
     }
 
+    // Metadata changes do not replace the detached cosmetic inventory or skeleton.
+    inline std::string cosmeticBase(std::string_view key)
+    {
+        if (key.starts_with(itemVariantPrefix))
+        {
+            const auto v = decodeItemInstance(key);
+            return v ? v->base : std::string{};
+        }
+        return canonicalInventoryId(key);
+    }
+    inline bool sameCosmeticEquipment(const PlayerAppearance& a, const PlayerAppearance& b)
+    {
+        for (unsigned i = 0; i < a.equipment.size(); ++i)
+            if (cosmeticBase(a.equipment[i]) != cosmeticBase(b.equipment[i])) return false;
+        return true;
+    }
+
     inline PlayerAppearance captureAppearance(const MWWorld::Ptr& player, const MWRender::Animation* animation = nullptr)
     {
         PlayerAppearance result;
@@ -50,7 +68,10 @@ namespace mwmp
         {
             const auto iter = inv.getSlot(slot);
             if (iter != inv.end() && isCosmeticEquipment(iter->getType()))
-                result.equipment[slot] = iter->getCellRef().getRefId().toString();
+            {
+                const auto key = nativeStackKey(*iter);
+                result.equipment[slot] = key ? *key : iter->getCellRef().getRefId().toString();
+            }
         }
         return result;
     }
@@ -105,7 +126,9 @@ namespace mwmp
                 if (appearance.equipment[slot].empty()) continue;
                 try
                 {
-                    const auto id = ESM::RefId::stringRefId(appearance.equipment[slot]);
+                    const auto base = cosmeticBase(appearance.equipment[slot]);
+                    if (base.empty()) continue;
+                    const auto id = ESM::RefId::stringRefId(base);
                     if (!isCosmeticEquipment(store.find(id))) continue;
                     MWWorld::ManualRef item(store, id);
                     inv.equipAppearancePreview(slot, item.getPtr());

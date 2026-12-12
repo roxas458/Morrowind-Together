@@ -1,5 +1,6 @@
 #pragma once
 #include <components/openmw-mp/PlayerInventory.hpp>
+#include "NativeContainerState.hpp"
 #include <components/esm/refid.hpp>
 #include "../mwworld/class.hpp"
 #include "../mwworld/inventorystore.hpp"
@@ -16,11 +17,11 @@ namespace mwmp
         {
             const auto count = item.getCellRef().getCount();
             if (count <= 0) continue;
-            const auto& ref = item.getCellRef().getRefId();
-            // Generated IDs have no portable meaning in another engine.
-            if (!ref.getIf<ESM::StringRefId>()) return std::nullopt;
-            const auto id = canonicalInventoryId(ref.toString());
-            auto& total = result.items[id];
+            // This ledger is only for transferable stacks. Never advertise
+            // unsupported state as an equivalent default-condition item.
+            const auto key = nativeStackKey(item);
+            if (!key) continue;
+            auto& total = result.items[*key];
             if (static_cast<std::uint64_t>(total) + static_cast<unsigned>(count) > maxInventoryCount)
                 return std::nullopt;
             total += static_cast<unsigned>(count);

@@ -1,4 +1,5 @@
 #pragma once
+#include <components/openmw-mp/PlayerInventory.hpp>
 #include <components/openmw-mp/PlayerSnapshot.hpp>
 #include <components/openmw-mp/NetworkMessages.hpp>
 #include <components/openmw-mp/Packets/Actor/NpcCombat.hpp>
@@ -22,7 +23,8 @@ namespace mwmp
             return id.size() <= 128 && id.find('\0') == std::string::npos;
         };
         if (!std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f || !validId(value.race) || !validId(value.head) || !validId(value.hair)) return false;
-        for (const auto& id : value.equipment) if (!validId(id)) return false;
+        for (const auto& id : value.equipment)
+            if (!validId(id) || (id.starts_with(itemVariantPrefix) && !decodeItemInstance(id))) return false;
         return true;
     }
 

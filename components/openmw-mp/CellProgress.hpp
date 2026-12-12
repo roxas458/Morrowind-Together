@@ -82,7 +82,7 @@ namespace mwmp
                         || it->second.kind != value.kind)) return nullptr;
                     if (it == observed.end() && (!batch.complete
                         || (value.kind == ObjectKind::GroundItem && value.count == 0)
-                        || (value.kind == ObjectKind::Container && value.container.present)))
+                        || (value.kind == ObjectKind::Container && (value.container.present || value.door.present))))
                     {
                         // Retain explicit pickups and known container contents even if
                         // a later capture omits them. Such a merged archive is not complete.
@@ -94,6 +94,12 @@ namespace mwmp
                     {
                         // Missing payload (unresolved store or packet budget) is not an empty inventory.
                         it->second.container = value.container;
+                        complete = false;
+                    }
+                    if (it != observed.end() && value.kind == ObjectKind::Container
+                        && value.door.present && !it->second.door.present)
+                    {
+                        it->second.door = value.door;
                         complete = false;
                     }
                 }

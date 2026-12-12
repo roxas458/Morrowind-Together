@@ -264,5 +264,74 @@ int main()
     capacity.objects.push_back({sharedDropFile, maxSharedDropsPerCell + 1, "vase", ObjectKind::GroundItem});
     check(!validObjectBatch(capacity));
     std::cout << "MT_SHARED_DROP_REGRESSION_OK\n";
+    // Two instances of one base must never be treated as interchangeable.
+    ItemInstance worn{"test_sword", {}, 37, 19.25f, -0.5f};
+    ItemInstance repaired{"test_sword", {}, 52, 19.25f, -0.5f};
+    ItemInstance filled{"test_soulgem", "ancestor_ghost"};
+    const auto wornKey = encodeItemInstance(worn);
+    const auto repairedKey = encodeItemInstance(repaired);
+    const auto soulKey = encodeItemInstance(filled);
+    check(wornKey && repairedKey && soulKey && *wornKey != *repairedKey);
+    check(decodeItemInstance(*wornKey) == worn && decodeItemInstance(*soulKey) == filled);
+    check(encodeItemInstance(ItemInstance{"test_sword", {}}) == "test_sword");
+    check(!decodeItemInstance("~mt1~sword|01|0|0|") && !decodeItemInstance("~mt1~sword|-1|7fc00000|0|"));
+    auto invalidInstance = worn; invalidInstance.enchantment = std::numeric_limits<float>::infinity();
+    check(!encodeItemInstance(invalidInstance));
+    invalidInstance = worn; invalidInstance.condition = -2;
+    check(!encodeItemInstance(invalidInstance));
+    invalidInstance = worn; invalidInstance.soul = "invalid|soul";
+    check(!encodeItemInstance(invalidInstance));
+    ObjectState instanceChest{0, 992, "mt-test-instance-chest", ObjectKind::Container};
+    instanceChest.container = {true, {{*wornKey, 2}, {*repairedKey, 1}, {*soulKey, 1}}};
+    instanceChest.door.present = true;
+    ObjectBatch instanceLive{1, cell, {instanceChest}, true};
+    CellProgressRegistry instanceRegistry;
+    check(instanceRegistry.observe(instanceLive) != nullptr);
+    auto& instanceProgress = instanceRegistry.cells.at(cell);
+    PlayerInventory instanceBag{1, {}};
+    ContainerTransfer variantTake{92, 1, cell, objectKey(instanceChest), instanceChest.baseId,
+        instanceProgress.revision, instanceBag.revision, ContainerOp::Take, *wornKey, 1};
+    const auto variantPlan = planTransfer(variantTake, instanceProgress, instanceLive, instanceBag);
+    check(variantPlan && variantPlan->inventory.items == InventoryItems{{*wornKey, 1}}
+        && variantPlan->contents.items.at(*repairedKey) == 1 && variantPlan->contents.items.at(*soulKey) == 1);
+    check(stageTransfer(variantTake, *variantPlan, instanceProgress, instanceLive));
+    check(settlementCredits(variantTake, *variantPlan, TransferStatus::Accepted) == ContainerDelta{{*wornKey, 1}});
+    instanceBag = variantPlan->inventory;
+    ContainerTransfer variantPut{92, 2, cell, objectKey(instanceChest), instanceChest.baseId,
+        instanceProgress.revision, instanceBag.revision, ContainerOp::Put, *wornKey, 1};
+    const auto variantPutPlan = planTransfer(variantPut, instanceProgress, instanceLive, instanceBag);
+    check(variantPutPlan && settlementCredits(variantPut, *variantPutPlan, TransferStatus::Conflict)
+        == ContainerDelta{{*wornKey, 1}});
+    auto wrongVariant = variantPut; wrongVariant.item = *repairedKey;
+    check(!planTransfer(wrongVariant, instanceProgress, instanceLive, instanceBag));
+    auto locked = instanceLive;
+    locked.objects.front().door.locked = true; locked.objects.front().door.lockLevel = 30;
+    check(instanceRegistry.observe(locked) != nullptr);
+    variantPut.cellRevision = instanceProgress.revision;
+    check(!planTransfer(variantPut, instanceProgress, locked, instanceBag)
+        && !findContainer(locked, objectKey(instanceChest), instanceChest.baseId)
+        && findContainer(locked, objectKey(instanceChest), instanceChest.baseId, true));
+    check(!liveCellAcquisitionCompatible(instanceProgress, instanceLive));
+    auto invalidLock = locked; invalidLock.objects.front().door.teleport = true;
+    check(!validObjectBatch(invalidLock));
+    auto unlock = locked; unlock.objects.front().door.locked = false; unlock.objects.front().door.lockLevel = -30;
+    check(instanceRegistry.observe(unlock) != nullptr);
+    variantPut.cellRevision = instanceProgress.revision;
+    check(planTransfer(variantPut, instanceProgress, unlock, instanceBag).has_value());
+    ContainerTransfer variantDrop{92, 3, cell, {sharedDropFile, static_cast<std::uint32_t>(instanceProgress.revision + 1)},
+        *wornKey, instanceProgress.revision, instanceBag.revision, ContainerOp::GroundDrop, *wornKey, 1};
+    const auto variantDropPlan = planTransfer(variantDrop, instanceProgress, unlock, instanceBag);
+    check(variantDropPlan && stageTransfer(variantDrop, *variantDropPlan, instanceProgress, unlock));
+    check(findGroundStack(*instanceProgress.archive, variantDrop.key, *wornKey)
+        && !findGroundStack(*instanceProgress.archive, variantDrop.key, *repairedKey));
+    PersistentWorld variantWorld, variantLoaded;
+    variantWorld.cells = instanceRegistry.cells;
+    variantWorld.receipts.emplace(variantDrop.origin, TransferReceipt{variantDrop, TransferStatus::Accepted, {}});
+    WorldStorageBytes variantBytes;
+    check(encodePersistentWorld(variantWorld, "variant-test", variantBytes));
+    check(decodePersistentWorld(variantBytes, "variant-test", variantLoaded) == WorldStorageStatus::Valid);
+    check(findGroundStack(*variantLoaded.cells.at(cell).archive, variantDrop.key, *wornKey)
+        && lookupTransfer(variantLoaded.receipts.at(variantDrop.origin), variantDrop) == TransferStatus::Accepted);
+    std::cout << "MT_ITEM_INSTANCE_LOCK_REGRESSION_OK\n";
     std::cout << "MT_TRANSFER_REGRESSION_OK\n";
 }

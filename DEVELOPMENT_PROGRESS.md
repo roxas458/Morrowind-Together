@@ -1,6 +1,6 @@
 # Morrowind Together — development checkpoint
 
-Branch: main. Development checkpoint: 1.0.0-rc3.5, protocol 56. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
+Branch: main. Development checkpoint: 1.0.0-rc3.6, protocol 57. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
 
 ## Post-Codex source review
 
@@ -40,6 +40,14 @@ Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 comm
 - Standard inventory/HUD placement for host and guest is routed through the new operation for supported items. Cursor/ground ray provides placement position. Legacy generated objects remain separate and not universally transferable.
 - Unowned, unlocked, non-respawning containers with safe positive leveled lists can now use a resolved owner seed; validation traverses nested lists with a cycle/depth/work limit. Resolve at most four new eligible lists per owned cell per capture pass. This changes loot generation timing to cell-authority acquisition. Base-record enchantments are allowed only with otherwise default item state and unchanged charge. No arbitrary item-instance serialization, custom soul/condition/enchantment charge, traps, ownership/crime, scripted or respawning inventory, or full TES3MP parity.
 - Protocol 56 and world archive version 5; old versions 1–4 can be read by the new codec. Back up character and server saves before upgrade. Added pure regression cases and a two-peer transport probe. Tests not executed; no CI/build/release dispatched. Native gameplay, placement geometry, random loot behavior and performance remain unverified.
+
+## RC3.6 — Item instance and inventory synchronization
+
+- Transferable ESM3 inventory stacks now use a bounded, canonical state key: base ID, remaining condition/uses when the native class supports health, fractional condition remainder, enchantment charge, and a valid creature soul ID. Default-state items retain the old ID; full charge/condition normalize to default. Distinct states of the same record no longer merge in the shared ledger. Unsupported records are omitted from the transactional player ledger, not removed from native inventory. Native container capture/delta and settlement preflight reconstruct supported variants and remove only matching stacks.
+- Server-owned shared drops can carry the same variant key and persist through world storage and receipt replay. Static world items and legacy owner-scoped generated objects still require default state. Dynamic/custom records, arbitrary item scripts, ownership/crime, unsupported native health/charge states, overly long variant keys and nonzero remainder at full condition remain unsupported. No general instance UUID or support for arbitrary local scripts.
+- Equipped slot snapshots include supported state keys; cosmetic rendering resolves the real base ID and does not rebuild the skeleton when only metadata changes. Local inventory remains locally simulated; remote metadata does not grant equipment or alter gameplay.
+- Eligible unowned non-scripted non-trapped containers now carry the exact signed lock level and lock flag. Owner may unlock using the native game; other peers mirror the result, and server-side transfers reject locked containers. Guest independent lockpicking, traps, ownership/crime, respawning stores and arbitrary script effects remain outside this checkpoint. Existing archive content safety fences remain active; older archives lacking the new lock metadata need validation/migration before reuse.
+- Protocol 57, world archive version 6. Added source regressions for variant-key roundtrip, malformed keys, different instances, reserved debit/credit, locked state, persistence and shared drops. No builds, CI dispatch or native tests run. Back up world archive and character saves; use matching builds and a new test world first.
 
 ## Outstanding release blockers
 

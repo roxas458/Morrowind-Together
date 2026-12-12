@@ -95,7 +95,16 @@ namespace mwmp
             }
         }
         if (*kind == ObjectKind::GroundItem && ptr.getCellRef().getCount(false) < 0) return std::nullopt;
-        if (*kind == ObjectKind::Container) value.container = captureNativeContainer(ptr);
+        if (*kind == ObjectKind::Container)
+        {
+            value.container = captureNativeContainer(ptr);
+            if (shareableContainerLock(ptr))
+            {
+                value.door.present = true;
+                value.door.locked = ptr.getCellRef().isLocked();
+                value.door.lockLevel = ptr.getCellRef().getLockLevel();
+            }
+        }
         if (*kind == ObjectKind::Activator && ref.hasContentFile())
             value.activationRevision = MWBase::Environment::get().getWorld()->mtActivatorRevision(ptr);
         if (!validObjectState(cell, value)) return std::nullopt;

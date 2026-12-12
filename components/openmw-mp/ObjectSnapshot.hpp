@@ -49,9 +49,12 @@ namespace mwmp
             || value.count > 1000000 || !std::isfinite(value.scale) || value.scale < 0.01f || value.scale > 100.f
             || !npcPositionInCell(cell, value.position)) return false;
         for (auto v : value.rotation) if (!std::isfinite(v) || std::abs(v) > 1000.f) return false;
-        if (value.kind == ObjectKind::GroundItem && value.count > maxContainerItemCount) return false;
+        if (value.kind == ObjectKind::GroundItem && (value.count > maxContainerItemCount
+            || (value.contentFile == sharedDropFile && !decodeItemInstance(value.baseId)))) return false;
         if (value.activationRevision && value.kind != ObjectKind::Activator) return false;
-        return validDoorSnapshot(value.door) && (!value.door.present || value.kind == ObjectKind::Door)
+        const bool containerLock = value.kind == ObjectKind::Container && !value.door.teleport
+            && value.door.motion == DoorMotion::Idle && value.door.angle == 0.f;
+        return validDoorSnapshot(value.door) && (!value.door.present || value.kind == ObjectKind::Door || containerLock)
             && validContainerSnapshot(value.container) && (!value.container.present || value.kind == ObjectKind::Container);
     }
     inline bool validObjectBatch(const ObjectBatch& batch)

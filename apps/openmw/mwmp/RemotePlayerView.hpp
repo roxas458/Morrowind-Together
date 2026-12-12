@@ -104,7 +104,7 @@ namespace mwmp
                         try
                         {
                             const auto gear = entry.native->updateEquipment(state.appearance,
-                                entry.appearance.equipment != state.appearance.equipment);
+                                !sameCosmeticEquipment(entry.appearance, state.appearance));
                             changes.equipmentAdded += gear.added;
                             changes.equipmentRemoved += gear.removed;
                             entry.appearance = state.appearance;

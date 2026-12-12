@@ -19,7 +19,7 @@ namespace mwmp
             return shared && authoritative && captureNativeContainer(ptr).present;
         // Preserve the original owner-only path for stores that cannot be represented.
         // Never allow a guest to fall through to a local mutation, even at lease expiry.
-        if (!shared && session.hasLocalObjectAuthority(cell)) return false;
+        if (!shared && !shareableContainerLock(ptr) && session.hasLocalObjectAuthority(cell)) return false;
         const auto refuse = [](const char* reason) {
             MWBase::Environment::get().getWindowManager()->messageBox(reason);
             return true;
@@ -35,9 +35,10 @@ namespace mwmp
         std::string id;
         if (op != ContainerOp::TakeAll)
         {
-            if (count < 1 || !simpleContainerItem(item) || item.getCellRef().getCount(false) < count)
+            const auto key = nativeStackKey(item);
+            if (count < 1 || !key || item.getCellRef().getCount(false) < count)
                 return refuse("Morrowind Together: this stack cannot be transferred.");
-            id = canonicalInventoryId(item.getCellRef().getRefId().toString());
+            id = *key;
             if (op == ContainerOp::Put)
             {
                 auto& store = player.getClass().getInventoryStore(player);
@@ -62,7 +63,8 @@ namespace mwmp
             if (!sent)
             {
                 MWWorld::ContainerStore& store = player.getClass().getInventoryStore(player);
-                store.add(ESM::RefId::stringRefId(id), reserved, false);
+                if (!addNativeStack(store, id, reserved))
+                    throw std::runtime_error("[MT] Failed to restore reserved item instance");
             }
             MWBase::Environment::get().getWindowManager()->inventoryUpdated(player);
         }
@@ -77,11 +79,21 @@ namespace mwmp
         std::optional<ObjectKey> sharedKey = std::nullopt)
     {
         if (ptr.isEmpty() || !ptr.isInCell() || (!ptr.getCellRef().hasContentFile() && !sharedKey)
-            || !simpleContainerItem(ptr) || !ptr.getRefData().isEnabled()) return false;
+            || !ptr.getRefData().isEnabled()) return false;
+        const auto key = nativeStackKey(ptr);
+        if (!key || (!sharedKey && key->starts_with(itemVariantPrefix))) return false;
         const auto cell = captureCell(*ptr.getCell()->getCell());
-        auto object = captureObjectState(ptr, cell);
-        if (!object || object->kind != ObjectKind::GroundItem) return false;
-        if (sharedKey) { object->contentFile = sharedKey->first; object->reference = sharedKey->second; }
+        std::optional<ObjectState> object;
+        if (sharedKey)
+        {
+            if (const auto* saved = session.sharedGroundStack(cell, *sharedKey, *key))
+            {
+                object = *saved;
+                if (ptr.getCellRef().getCount() != static_cast<int>(saved->count)) return true;
+            }
+        }
+        else object = captureObjectState(ptr, cell);
+        if (!object || object->kind != ObjectKind::GroundItem) return sharedKey.has_value();
         const auto refuse = [](const char* reason) {
             MWBase::Environment::get().getWindowManager()->messageBox(reason);
             return true;
@@ -94,7 +106,7 @@ namespace mwmp
         if (!object->count || !live || live->count != object->count || !inventory)
             return refuse("Morrowind Together: item unavailable or waiting for the shared world state.");
         if (!session.requestContainerTransfer(cell, *object, ContainerOp::GroundTake,
-                canonicalInventoryId(object->baseId), object->count, *inventory))
+                *key, object->count, *inventory))
             return refuse("Morrowind Together: pickup waiting for inventory synchronization. Try again.");
         return true;
     }
@@ -106,7 +118,8 @@ namespace mwmp
             MWBase::Environment::get().getWindowManager()->messageBox(reason);
             return true;
         };
-        if (!simpleContainerItem(item)) return false;
+        const auto stackKey = nativeStackKey(item);
+        if (!stackKey) return false;
         if (player.isEmpty() || !player.isInCell() || count <= 0 || count > item.getCellRef().getCount(false)
             || !session.isConnected() || session.pendingTransfer()) return refuse("[MT] Wait for the shared inventory.");
         const auto cell = captureCell(*player.getCell()->getCell());
@@ -117,7 +130,7 @@ namespace mwmp
         if (item.getContainerStore() != &store || store.isEquipped(item)) return refuse("[MT] Unequip this item first.");
         const auto inventory = captureInventory(player);
         if (!inventory) return refuse("[MT] Unsupported inventory.");
-        const auto id = canonicalInventoryId(item.getCellRef().getRefId().toString());
+        const auto& id = *stackKey;
         ObjectState drop{sharedDropFile, static_cast<std::uint32_t>(saved->second.revision + 1), id,
             ObjectKind::GroundItem, true, static_cast<std::uint32_t>(count)};
         for (unsigned i = 0; i < 3; ++i) drop.position[i] = position.pos[i];
@@ -125,7 +138,8 @@ namespace mwmp
         const auto reserve = [&] { reserved = store.remove(item, count, false); return reserved == count; };
         const bool sent = session.requestContainerTransfer(cell, drop, ContainerOp::GroundDrop, id,
             static_cast<std::uint32_t>(count), *inventory, reserve);
-        if (!sent && reserved > 0) store.add(ESM::RefId::stringRefId(id), reserved, false);
+        if (!sent && reserved > 0 && !addNativeStack(store, id, reserved))
+            throw std::runtime_error("[MT] Failed to restore reserved drop instance");
         if (reserved > 0) MWBase::Environment::get().getWindowManager()->inventoryUpdated(player);
         if (!sent) return refuse("[MT] Drop unavailable. Wait for synchronization or choose another location.");
         return true;
@@ -140,11 +154,12 @@ namespace mwmp
         MWWorld::ContainerStore& store = player.getClass().getInventoryStore(player);
         for (const auto& [id, delta] : *credits)
         {
-            const auto ref = ESM::RefId::stringRefId(id);
-            if (!simpleContainerRecord(ref) || store.count(ref) > std::numeric_limits<int>::max() - delta)
+            const auto instance = decodeItemInstance(id);
+            if (!instance || !preflightNativeStack(id)
+                || store.count(ESM::RefId::stringRefId(instance->base)) > std::numeric_limits<int>::max() - delta)
                 return false;
         }
-        for (const auto& [id, delta] : *credits) store.add(ESM::RefId::stringRefId(id), delta, false);
+        for (const auto& [id, delta] : *credits) if (!addNativeStack(store, id, delta)) return false;
         MWBase::Environment::get().getWindowManager()->inventoryUpdated(player);
         return true;
     }

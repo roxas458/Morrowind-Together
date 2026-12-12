@@ -4,10 +4,27 @@
 
 namespace mwmp
 {
+    // Only the owner executes native unlocking; remote peers mirror the result.
+    // Lock state is not an instruction to run scripts, consume keys or trigger traps.
+    inline bool applyNativeContainerLock(const MWWorld::Ptr& ptr, const PlayerCell& cell, const ObjectState& target)
+    {
+        if (target.kind != ObjectKind::Container || !target.door.present || !target.enabled || !target.count
+            || !validObjectState(cell, target) || !shareableContainerLock(ptr)
+            || captureCell(*ptr.getCell()->getCell()) != cell) return false;
+        const auto refNum = ptr.getCellRef().getRefNum();
+        if (ObjectKey{refNum.mContentFile, refNum.mIndex} != objectKey(target)
+            || canonicalCellId(ptr.getCellRef().getRefId().toString()) != canonicalCellId(target.baseId)) return false;
+        auto& ref = ptr.getCellRef();
+        if (ref.isLocked() == target.door.locked && ref.getLockLevel() == target.door.lockLevel) return false;
+        ref.setLockLevel(target.door.lockLevel);
+        ref.setLocked(target.door.locked);
+        return true;
+    }
+
     inline bool applyNativeContainer(const MWWorld::Ptr& ptr, const PlayerCell& cell, const ObjectState& target)
     {
         if (target.kind != ObjectKind::Container || !target.container.present || !target.enabled || !target.count
-            || !validObjectState(cell, target) || !ordinarySharedContainer(ptr)
+            || !validObjectState(cell, target) || !shareableContainerLock(ptr)
             || captureCell(*ptr.getCell()->getCell()) != cell) return false;
         const auto localObject = captureObjectState(ptr, cell);
         if (!localObject || objectKey(*localObject) != objectKey(target)
@@ -15,7 +32,7 @@ namespace mwmp
         if (localObject->container == target.container) return false;
         // Preflight every incoming base record before touching the container.
         for (const auto& [id, count] : target.container.items)
-            if (!simpleContainerRecord(ESM::RefId::stringRefId(id))) return false;
+            if (!preflightNativeStack(id)) return false;
         auto& store = ptr.getClass().getContainerStore(ptr);
         if (store.getContListener()) return false;
         const auto beforeResolve = captureContainerStore(store);
@@ -27,12 +44,11 @@ namespace mwmp
         // Reconcile absolute quantities, never add the whole snapshot on every packet.
         for (const auto& [id, delta] : *plan)
         {
-            const auto ref = ESM::RefId::stringRefId(id);
             if (delta < 0)
             {
-                if (store.remove(ref, -delta, false) != -delta) return false;
+                if (removeNativeStack(store, id, -delta) != -delta) return false;
             }
-            else store.add(ref, delta, false);
+            else if (!addNativeStack(store, id, delta)) return false;
         }
         return captureContainerStore(store) == target.container;
     }

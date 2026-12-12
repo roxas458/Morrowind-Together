@@ -52,7 +52,8 @@ namespace mwmp
             if (previous.contentFile == sharedDropFile) continue;
             const bool ground = previous.kind == ObjectKind::GroundItem;
             const bool container = previous.kind == ObjectKind::Container && previous.container.present;
-            if (!ground && !container) continue;
+            const bool lock = previous.kind == ObjectKind::Container && previous.door.present;
+            if (!ground && !container && !lock) continue;
             const auto next = std::find_if(candidate.objects.begin(), candidate.objects.end(),
                 [&](const auto& value) { return objectKey(value) == objectKey(previous); });
             if (next == candidate.objects.end())
@@ -64,6 +65,7 @@ namespace mwmp
                 return false;
             if (ground && next->count > previous.count) return false;
             if (container && next->container != previous.container) return false;
+            if (lock && next->door != previous.door) return false;
         }
         return true;
     }
@@ -86,7 +88,12 @@ namespace mwmp
         {
             if (previous.contentFile == sharedDropFile) continue;
             const auto it = observed.find(objectKey(previous));
-            if (it == observed.end() || !sameObjectState(previous, *it->second)) return false;
+            if (it == observed.end()) return false;
+            auto candidateState = *it->second;
+            // Legacy archives did not record container lock metadata. Learn it
+            // on the next validated lease rather than rejecting every old save.
+            if (previous.kind == ObjectKind::Container && !previous.door.present) candidateState.door = {};
+            if (!sameObjectState(previous, candidateState)) return false;
         }
         // Generated objects are never restored from an archive; ignore them for the static
         // comparison. The existing live object path still validates such observations.

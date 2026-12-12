@@ -1523,7 +1523,7 @@ void OMW::Engine::go()
                             mwmp::bindNativeObjects(store->second, batch, claims,
                                 [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
                                     mwmp::applyStaticGroundItem(*mWorld, ptr, batch.cell, remote);
-                                    if (remote.container.present && mwmp::ordinarySharedContainer(ptr)
+                                    if (remote.container.present && mwmp::shareableContainerLock(ptr)
                                         && mwmp::applyNativeContainer(ptr, batch.cell, remote))
                                     {
                                         ++containersChanged;
@@ -1539,6 +1539,7 @@ void OMW::Engine::go()
                         summary.merge(mwmp::bindNativeObjects(store->second, batch, claims,
                             [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& remote) {
                                 if (mwmp::applyNativeDoor(*mWorld, ptr, batch.cell, remote, objectElapsed)) ++doorsChanged;
+                                if (mwmp::applyNativeContainerLock(ptr, batch.cell, remote)) ++containersChanged;
                                 if (mwmp::applyNativeContainer(ptr, batch.cell, remote))
                                 {
                                     ++containersChanged;
@@ -1870,7 +1871,8 @@ void OMW::Engine::go()
                             claims.add(*archive->second.archive);
                             mwmp::bindNativeObjects(store, *archive->second.archive, claims,
                                 [&](const MWWorld::Ptr& ptr, const mwmp::ObjectState& saved) {
-                                    if (saved.container.present && mwmp::ordinarySharedContainer(ptr)
+                                    mwmp::applyNativeContainerLock(ptr, objectCell, saved);
+                                    if (saved.container.present && mwmp::shareableContainerLock(ptr)
                                         && mwmp::applyNativeContainer(ptr, objectCell, saved))
                                         MWBase::Environment::get().getWindowManager()->inventoryUpdated(ptr);
                                     mwmp::applyStaticGroundItem(*mWorld, ptr, objectCell, saved);

@@ -59,23 +59,25 @@ namespace mwmp
             || t.base.size() > 128 || t.base.find('\0') != std::string::npos
             || !t.cellRevision || !t.inventoryRevision) return false;
         if (t.op == ContainerOp::GroundDrop)
-            return t.key.first == sharedDropFile && t.cellRevision < std::numeric_limits<std::uint32_t>::max()
+            return decodeItemInstance(t.item).has_value() && t.key.first == sharedDropFile && t.cellRevision < std::numeric_limits<std::uint32_t>::max()
                 && t.key.second == t.cellRevision + 1 && t.item == canonicalInventoryId(t.base)
                 && t.count && t.count <= maxContainerItemCount && npcPositionInCell(t.cell, t.dropPosition);
         if (t.dropPosition != std::array<float, 3>{}) return false;
         if (t.op == ContainerOp::TakeAll) return t.item.empty() && !t.count;
         if (t.op == ContainerOp::GroundTake)
-            return t.item == canonicalInventoryId(t.base) && t.count && t.count <= maxContainerItemCount;
+            return decodeItemInstance(t.item).has_value() && (t.key.first == sharedDropFile || !t.item.starts_with(itemVariantPrefix))
+                && t.item == canonicalInventoryId(t.base) && t.count && t.count <= maxContainerItemCount;
         return (t.op == ContainerOp::Take || t.op == ContainerOp::Put)
-            && !t.item.empty() && t.item.size() <= 128 && t.item.find('\0') == std::string::npos
-            && t.item == canonicalInventoryId(t.item) && t.count && t.count <= maxContainerItemCount;
+            && decodeItemInstance(t.item).has_value() && t.count && t.count <= maxContainerItemCount;
     }
 
-    inline const ObjectState* findContainer(const ObjectBatch& batch, ObjectKey key, std::string_view base)
+    inline const ObjectState* findContainer(const ObjectBatch& batch, ObjectKey key, std::string_view base,
+        bool allowLocked = false)
     {
         for (const auto& object : batch.objects)
             if (objectKey(object) == key && object.kind == ObjectKind::Container && object.enabled
-                && object.count && object.container.present && canonicalCellId(object.baseId) == canonicalCellId(base))
+                && object.count && object.container.present && (allowLocked || !object.door.locked)
+                && canonicalCellId(object.baseId) == canonicalCellId(base))
                 return &object;
         return nullptr;
     }
@@ -117,7 +119,7 @@ namespace mwmp
         {
             if (object.kind != ObjectKind::Container || !object.enabled || !object.count) continue;
             if (protectedKeys && !protectedKeys->contains(objectKey(object))) continue;
-            const auto* known = findContainer(*progress.archive, objectKey(object), object.baseId);
+            const auto* known = findContainer(*progress.archive, objectKey(object), object.baseId, true);
             if (!known || known->container == object.container) continue;
             object.container = known->container;
             changed = true;
@@ -237,7 +239,7 @@ namespace mwmp
                     }
                     else
                     {
-                        if (object.kind != ObjectKind::Container || !object.count || plan.groundCount) return false;
+                        if (object.kind != ObjectKind::Container || !object.count || object.door.locked || plan.groundCount) return false;
                         object.container = plan.contents;
                     }
                     RakNet::BitStream encoded;
