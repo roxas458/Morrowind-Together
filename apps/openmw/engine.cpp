@@ -5,6 +5,9 @@
 #include <components/openmw-mp/NetworkInterpolation.hpp>
 #include <components/openmw-mp/RuntimeBudget.hpp>
 #include <components/openmw-mp/ClientSaveFence.hpp>
+#include <sstream>
+#include <iomanip>
+#include <limits>
 #include "mwmp/PlayerMotionCapture.hpp"
 #include "mwmp/PlayerInventoryCapture.hpp"
 #include "mwmp/PlayerJournalCapture.hpp"
@@ -1078,14 +1081,31 @@ void OMW::Engine::go()
         mStateManager->setMtExactSaveContent(!mMtRemoteValidation);
         if (!mMtRemoteValidation)
         {
-            mMtSession->setTransferCheckpointHook([&mtSaveFence](const mwmp::ContainerTransfer& request) {
-                const bool recorded = mtSaveFence.record(request.origin, request.sequence, request.cellRevision);
+            mMtSession->setTransferCheckpointHook([this, &mtSaveFence](const mwmp::ClientSession::PendingTransfer& pending) {
+                const auto& request = pending.request;
+                using Fence = mwmp::ClientSaveFence;
+                std::ostringstream details;
+                details.imbue(std::locale::classic());
+                details << "server " << Fence::hex(mMtSession->serverAddress()) << ' ' << mMtSession->serverPort()
+                    << "\nbase-save " << Fence::hex(Files::pathToUnicodeString(mStateManager->lastSavegame()))
+                    << "\ncell " << static_cast<unsigned>(request.cell.kind) << ' ' << Fence::hex(request.cell.id)
+                    << ' ' << request.cell.x << ' ' << request.cell.y
+                    << "\nobject " << request.key.first << ' ' << request.key.second << ' ' << Fence::hex(request.base)
+                    << "\noperation " << static_cast<unsigned>(request.op) << ' ' << request.count
+                    << ' ' << Fence::hex(request.item) << ' ' << request.inventoryRevision
+                    << "\nposition " << std::setprecision(std::numeric_limits<float>::max_digits10)
+                    << request.dropPosition[0] << ' ' << request.dropPosition[1] << ' ' << request.dropPosition[2] << '\n';
+                for (const auto& [id, count] : pending.before)
+                    details << "before " << Fence::hex(id) << ' ' << count << '\n';
+                for (const auto& [id, delta] : pending.plan.playerDelta)
+                    details << "delta " << Fence::hex(id) << ' ' << delta << '\n';
+                const bool recorded = mtSaveFence.record(request.origin, request.sequence, request.cellRevision, details.str());
                 if (!recorded) Log(Debug::Error) << "MT_TRANSFER_CHECKPOINT_WRITE_FAILED";
                 return recorded;
             });
-            mStateManager->setMtCheckpointSaved([this, &mtSaveFence] {
+            mStateManager->setMtCheckpointSaved([this, &mtSaveFence](const std::filesystem::path& save) {
                 if (!mMtSession || mMtSession->pendingTransfer()) return;
-                if (!mtSaveFence.checkpointSaved())
+                if (!mtSaveFence.checkpointSaved(save))
                     Log(Debug::Error) << "MT_TRANSFER_CHECKPOINT_CLEAR_FAILED; preserve the recovery marker";
             });
         }

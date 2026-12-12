@@ -1,4 +1,5 @@
 #include "character.hpp"
+#include "SaveFileTransaction.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -85,7 +86,7 @@ void MWState::Character::addSlot(const ESM::SavedGame& profile)
 
     // Append an index if necessary to ensure a unique file
     int i = 0;
-    while (std::filesystem::exists(slot.mPath))
+    while (saveArtifactsExist(slot.mPath))
     {
         const std::string test = stream.str() + " - " + std::to_string(++i);
         slot.mPath = mPath / (test + ext);

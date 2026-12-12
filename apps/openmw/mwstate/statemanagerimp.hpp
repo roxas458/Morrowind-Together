@@ -22,7 +22,8 @@ namespace MWState
         State mState;
         std::uint64_t mGameGeneration = 0;
         std::function<bool(bool)> mMtTransferGuard;
-        std::function<void()> mMtBeforeWorldReset, mMtCheckpointSaved;
+        std::function<void()> mMtBeforeWorldReset;
+        std::function<void(const std::filesystem::path&)> mMtCheckpointSaved;
         bool mMtExactSaveContent = false;
         CharacterManager mCharacterManager;
         double mTimePlayed;
@@ -45,7 +46,8 @@ namespace MWState
         std::uint64_t gameGeneration() const { return mGameGeneration; }
         void setMtTransferGuard(std::function<bool(bool)> guard) { mMtTransferGuard = std::move(guard); }
         void setMtBeforeWorldReset(std::function<void()> hook) { mMtBeforeWorldReset = std::move(hook); }
-        void setMtCheckpointSaved(std::function<void()> hook) { mMtCheckpointSaved = std::move(hook); }
+        const std::filesystem::path& lastSavegame() const { return mLastSavegame; }
+        void setMtCheckpointSaved(std::function<void(const std::filesystem::path&)> hook) { mMtCheckpointSaved = std::move(hook); }
         void setMtExactSaveContent(bool enabled) { mMtExactSaveContent = enabled; }
 
         void requestQuit() override;

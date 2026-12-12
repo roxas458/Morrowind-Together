@@ -13,6 +13,20 @@ namespace MWState
         return path;
     }
 
+    // A deleted slot may still have backups, interrupted stages or checkpoint
+    // evidence. Never give a new character slot the same basename.
+    inline bool saveArtifactsExist(const std::filesystem::path& path)
+    {
+        namespace fs = std::filesystem;
+        if (fs::exists(path)) return true;
+        if (!fs::is_directory(path.parent_path())) return false;
+        auto prefix = path.filename();
+        prefix += ".";
+        for (const auto& entry : fs::directory_iterator(path.parent_path()))
+            if (entry.path().filename().native().starts_with(prefix.native())) return true;
+        return false;
+    }
+
     // Never reuse an interrupted stage. Keep it available for explicit recovery.
     inline std::filesystem::path unusedSaveStage(const std::filesystem::path& path)
     {

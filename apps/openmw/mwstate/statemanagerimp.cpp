@@ -383,7 +383,7 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
         commitSaveFile(slot->mPath, stream, [](const auto& candidate) { preflightSave(candidate); });
         fileCommitted = true;
         if (!createdSlot) slot = character->updateSlot(slot, profile);
-        if (mMtCheckpointSaved) mMtCheckpointSaved();
+        if (mMtCheckpointSaved) mMtCheckpointSaved(slot->mPath);
 
         Settings::saves().mCharacter.set(Files::pathToUnicodeString(slot->mPath.parent_path().filename()));
         mLastSavegame = slot->mPath;
@@ -502,6 +502,8 @@ void MWState::StateManager::loadGame(const Character* character, const std::file
     try
     {
         const auto profile = preflightSave(filepath);
+        if (mMtExactSaveContent && filepath.extension() != ".omwsave")
+            throw std::runtime_error("[MT] Recovery copies must first be reviewed in singleplayer; do not reconnect an older save to an advanced world.");
         if (mMtExactSaveContent)
         {
             const auto& current = MWBase::Environment::get().getWorld()->getContentFiles();

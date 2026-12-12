@@ -147,7 +147,7 @@ namespace mwmp
             bool settlementFailed = false;
         };
         // Called before any native reservation or network submission.
-        void setTransferCheckpointHook(std::function<bool(const ContainerTransfer&)> hook)
+        void setTransferCheckpointHook(std::function<bool(const PendingTransfer&)> hook)
         { mTransferCheckpointHook = std::move(hook); }
         const PendingTransfer* pendingTransfer() const;
         void markTransferSettlementFailed();
@@ -161,7 +161,7 @@ namespace mwmp
     private:
         int connectImpl(unsigned short port, const ClientManifest& manifest, const std::string& name,
             const std::string& address);
-        std::function<bool(const ContainerTransfer&)> mTransferCheckpointHook;
+        std::function<bool(const PendingTransfer&)> mTransferCheckpointHook;
         std::uint64_t mSessionGeneration = 0;
         unsigned short mLastPort = 0;
         ClientManifest mLastManifest;

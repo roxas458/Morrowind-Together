@@ -1079,8 +1079,8 @@ bool mwmp::ClientSession::requestContainerTransfer(const PlayerCell& cell, const
     if (!plan) return false;
     RakNet::BitStream out;
     if (!writeTransfer(out, mImpl->peer->GetMyGUID(), TransferStatus::Request, request)) return false;
-    if (mTransferCheckpointHook && !mTransferCheckpointHook(request)) return false;
     PendingTransfer pending{std::move(request), std::move(*plan), current};
+    if (mTransferCheckpointHook && !mTransferCheckpointHook(pending)) return false;
     if ((op == ContainerOp::Put || op == ContainerOp::GroundDrop) && (!reserveDeposit || !reserveDeposit())) return false;
     if (!mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false))
         return false;

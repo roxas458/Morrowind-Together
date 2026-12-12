@@ -65,6 +65,12 @@ Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 comm
 - Import uses existing native .omwsave loading and first authoritative cell observation on a new persistent server. It does not import every unloaded cell, quest script, dynamic object or NPC into the server in one operation. Export retains native records but does not materialize network-only drops as offline items. Never restore an older character save against an advanced server archive: there is no cross-process checkpoint ID linking arbitrary copied saves to world history yet. Existing worlds and character backups must be preserved before migration.
 - Added filesystem-only regression source and server rollback tests. No game build, CI dispatch, or native two-peer validation performed. Test before distribution.
 
+## RC4.1 development — recovery evidence (partial)
+
+- Record full supported transfer request context, pre-transfer aggregate inventory and planned item deltas before native reservation or network submission. MT2 journal lines encode variable strings as hex; existing MT1 quarantine remains compatible. The same receipt key can occur more than once if submission fails; this is evidence, not proof of server acceptance.
+- After a native save commit, archive the journal next to that exact save with byte length and FNV-1a fingerprint before removing the live fence. Keep earlier checkpoint evidence, refuse direct loading of backup/stage extensions in multiplayer, and do not reuse deleted slot names that still have recovery artifacts.
+- No protocol or native save format change. No automatic inventory grants, durable world identity linkage, full host world import/export, or automated rollback. The archive is diagnostic only and does not guarantee fsync/power-loss durability. Preserve server and client files for reconciliation. Added filesystem regression source; full engine build and multiplayer tests not run.
+
 ## Outstanding release blockers
 
 1. Durable client-side transfer escrow across process termination and backup rollback; atomic native settlement and a recovery UX. Current quarantine is deliberately conservative, not recovery. Unsupported inventories, scripted/restocking containers, corpses and ground transactions still need real synchronization.
