@@ -1114,11 +1114,15 @@ bool Networking::commitContainerTransfer(const ContainerTransfer& request, RakNe
     // Networking runs on one thread. Never acknowledge a change until the configured
     // world save has been replaced successfully. Leave lease times and owner sequences alone.
     const bool dirty = worldStorageDirty;
+    auto previous = transferReceipts.extract(request.origin);
+    transferReceipts.emplace(request.origin, TransferReceipt{request, TransferStatus::Accepted, now});
     std::swap(cell->second, staged);
     worldStorageDirty = true;
     if (!flushWorldStorage())
     {
         std::swap(cell->second, staged);
+        transferReceipts.erase(request.origin);
+        if (previous) transferReceipts.insert(std::move(previous));
         worldStorageDirty = dirty;
         return false;
     }
@@ -1152,10 +1156,6 @@ void Networking::processContainerTransfer(RakNet::Packet* packet)
 
     // Only one outstanding operation per client. Keep its last receipt across
     // disconnects. A reconnect may check the outcome, never submit the old debit again.
-    std::erase_if(transferReceipts, [&](const auto& entry) {
-        return now - entry.second.received > std::chrono::minutes(10)
-            && !previewPlayers.contains(RakNet::RakNetGUID(entry.first));
-    });
     const auto old = transferReceipts.find(request.origin);
     TransferStatus result = TransferStatus::Unknown;
     if (mode == TransferStatus::Query || (old != transferReceipts.end()
@@ -1163,10 +1163,14 @@ void Networking::processContainerTransfer(RakNet::Packet* packet)
     {
         if (old != transferReceipts.end()) result = lookupTransfer(old->second, request);
     }
-    else if (old != transferReceipts.end() || transferReceipts.size() < 4096)
+    else if (old != transferReceipts.end() || transferReceipts.size() < maxTransferReceipts)
     {
         result = commitContainerTransfer(request, claimed, now) ? TransferStatus::Accepted : TransferStatus::Conflict;
-        transferReceipts.insert_or_assign(request.origin, TransferReceipt{request, result, now});
+        if (result == TransferStatus::Conflict)
+        {
+            transferReceipts.insert_or_assign(request.origin, TransferReceipt{request, result, now});
+            worldStorageDirty = true;
+        }
     }
     RakNet::BitStream out;
     if (writeTransfer(out, peer->GetMyGUID(), result, request))
@@ -1520,6 +1524,17 @@ void Networking::configureWorldStorage(const std::filesystem::path& path, const 
     regionalWeather.states = std::move(loaded.weather);
     sharedGlobals.checkpoint = std::move(loaded.globals);
     cellProgress.cells = std::move(loaded.cells);
+    transferReceipts = std::move(loaded.receipts);
+    const auto now = std::chrono::steady_clock::now();
+    for (auto& [origin, receipt] : transferReceipts)
+    {
+        receipt.received = now;
+        if (receipt.status == TransferStatus::Accepted)
+            transferredContainers[receipt.request.cell].insert(receipt.request.key);
+    }
+    if (!transferReceipts.empty())
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_TRANSFER_RECEIPTS_RESTORED count=%u",
+            static_cast<unsigned>(transferReceipts.size()));
     // Disk snapshots contain no live owners; transport sequence and lease maps stay empty.
     worldStoragePath = path;
     worldStorageIdentity = identity;
@@ -1534,7 +1549,7 @@ bool Networking::flushWorldStorage()
     try
     {
         const PersistentWorld state{sharedWorld.checkpoint, regionalWeather.states, sharedGlobals.checkpoint,
-            cellProgress.cells, questAuthority.persistentQuests()};
+            cellProgress.cells, questAuthority.persistentQuests(), transferReceipts};
         savePersistentWorld(worldStoragePath, worldStorageIdentity, state);
         worldStorageDirty = false;
         LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_WORLD_STORAGE_SAVED");
@@ -1549,6 +1564,7 @@ bool Networking::flushWorldStorage()
 
 int Networking::mainLoop(bool headless, const std::function<void()>& discoveryTick)
 {
+    auto nextReceiptExpiry = std::chrono::steady_clock::now();
     RakNet::Packet *packet;
 
 #ifndef _WIN32
@@ -1584,6 +1600,16 @@ int Networking::mainLoop(bool headless, const std::function<void()>& discoveryTi
             nextAuthoritySweep = questNow + authoritySweepInterval;
         }
         if (sharedWorld.expire(questNow)) broadcastSharedWorld();
+        if (questNow >= nextReceiptExpiry)
+        {
+            // Periodic pruning keeps the per-packet lookup logarithmic even
+            // for a full archive. A restart grants one new recovery window.
+            if (std::erase_if(transferReceipts, [&](const auto& entry) {
+                    return questNow - entry.second.received > std::chrono::minutes(10)
+                        && !previewPlayers.contains(RakNet::RakNetGUID(entry.first));
+                })) worldStorageDirty = true;
+            nextReceiptExpiry = questNow + std::chrono::seconds(5);
+        }
         if (!worldStoragePath.empty() && questNow >= nextWorldStorageSave)
         {
             const auto saveStart = RuntimeClock::now();

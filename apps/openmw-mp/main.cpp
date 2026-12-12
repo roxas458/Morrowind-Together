@@ -238,7 +238,7 @@ int main(int argc, char *argv[])
                 << " cells=" << state.cells.size() << " quests=" << state.quests.size();
             std::size_t rewards = 0;
             for (const auto& [id, values] : state.quests) rewards += values.rewards.size();
-            std::cout << " rewards=" << rewards << '\n';
+            std::cout << " rewards=" << rewards << " receipts=" << state.receipts.size() << '\n';
             return 0;
         }
         catch (const std::exception& e)

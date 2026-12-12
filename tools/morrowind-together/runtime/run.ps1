@@ -153,7 +153,7 @@ try {
         if ($output -notmatch 'MT_WORLD_STORAGE_READY' -or $output -notmatch 'MT_WORLD_STORAGE_SAVED' -or $output -match 'MT_WORLD_STORAGE_SAVE_FAILED') { throw 'Missing successful persistent world save' }
         $saveCheck = & $server.FullName --check-world-save (Join-Path $root $worldSave) mt-runtime-probe
         if ($LASTEXITCODE -ne 0 -or ($saveCheck -join ' ') -notmatch 'MT_WORLD_STORAGE_CHECK_OK world=1 globals=3 regions=2 cells=[3-9][0-9]*\b|MT_WORLD_STORAGE_CHECK_OK world=1 globals=3 regions=2 cells=[1-9][0-9]+\b') { throw "World save content verification failed: $saveCheck" }
-        if (($saveCheck -join ' ') -notmatch 'quests=2 rewards=2\b') { throw "Persisted quest evidence missing: $saveCheck" }
+        if (($saveCheck -join ' ') -notmatch 'quests=2 rewards=2 receipts=2\b') { throw "Persisted quest evidence missing: $saveCheck" }
         Write-Host $saveCheck
     }
     if ([regex]::Matches($output,'A connection is incoming').Count -lt 2) { throw 'Missing server-side incoming connections' }
@@ -214,7 +214,7 @@ if ($PlayerSync) {
         } finally { if (-not $d.HasExited) { Stop-Process -Id $d.Id -Force } }
         if (-not $restored.WaitForExit(65000) -or $restored.ExitCode -ne 0) { throw 'Recovered server shutdown failed' }
         $restoredSaveCheck = & $server.FullName --check-world-save (Join-Path $root $worldSave) mt-runtime-probe
-        if ($LASTEXITCODE -ne 0 -or ($restoredSaveCheck -join ' ') -notmatch 'quests=2 rewards=2\b') { throw 'Quest evidence lost after restart' }
+        if ($LASTEXITCODE -ne 0 -or ($restoredSaveCheck -join ' ') -notmatch 'quests=2 rewards=2 receipts=2\b') { throw 'Quest or transaction evidence lost after restart' }
         $recoveredLog = Get-Content $recoveryOut -Raw
         if ([regex]::Matches($recoveredLog, 'MT_WORLD_REPLAY_ACK_OK').Count -ne 1 -or $recoveredLog -notmatch 'MT_WORLD_AUTHORITY_DENIED restored-cell') { throw 'Missing recovered authority admission or rejection evidence' }
         if ($recoveredLog -notmatch 'MT_WORLD_STORAGE_READY' -or $recoveredLog -notmatch 'MT_WORLD_STORAGE_SAVED' -or $recoveredLog -match 'MT_WORLD_STORAGE_SAVE_FAILED|MT_SCRIPT_CRASH') { throw 'Recovered server storage lifecycle failed' }
@@ -223,6 +223,10 @@ if ($PlayerSync) {
         Get-Content $recoveryOut -ErrorAction SilentlyContinue
         Get-Content $recoveryErr -ErrorAction SilentlyContinue
     }
+}
+if ($PlayerSync) {
+    python "$PSScriptRoot/transaction_restart.py" --build $BuildDir
+    if ($LASTEXITCODE -ne 0) { throw 'Pending receipt recovery after a server crash failed' }
 }
 # Reached only if every assertion and the cleanup succeeded.
 exit 0

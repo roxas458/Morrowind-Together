@@ -8,7 +8,7 @@ namespace mwmp
 {
     // Two independent CrabNet peers. Do not poll the guest after the final send:
     // the server commits, the guest disconnects, and recovery must be query-only.
-    inline int runContainerProbe()
+    inline int runContainerProbe(bool restartServer = false)
     {
         using namespace std::chrono_literals;
         using Clock = std::chrono::steady_clock;
@@ -147,6 +147,32 @@ namespace mwmp
         if (!send(guest, ContainerOp::TakeAll, 0)
             || !wait([&] { return shared(host) && shared(host)->container.items.empty(); }, false)) return 109;
         guest.disconnect();
+        if (restartServer)
+        {
+            // The test runner terminates its private process, then starts a
+            // fresh one on the same save. The client never resends Take All.
+            host.disconnect();
+            std::cout << "MT_READY_FOR_SERVER_RESTART" << std::endl;
+            std::string command;
+            if (!std::getline(std::cin, command) || command != "resume") return 122;
+            if (guest.reconnect() || !guest.publishSnapshot(cell, {}, {})) return 123;
+            const auto deadline = Clock::now() + 8s;
+            while (Clock::now() < deadline && !done(guest))
+            {
+                if (!guest.poll()) return 124;
+                std::this_thread::sleep_for(5ms);
+            }
+            const auto progress = guest.cellProgress().find(cell);
+            if (!accepted(guest) || !guest.worldWasRecovered() || progress == guest.cellProgress().end()
+                || !progress->second.archive || guest.pendingTransfer()->plan.inventory.items
+                    != InventoryItems{{"mt-a", guestCount + 6}, {"mt-b", 3}}) return 125;
+            const auto* restored = findContainer(*progress->second.archive, objectKey(box), box.baseId);
+            if (!restored || !restored->container.items.empty()) return 126;
+            guest.finishTransfer();
+            if (guest.pendingTransfer()) return 127;
+            std::cout << "MT_RECEIPT_AFTER_RESTART_OK" << std::endl;
+            return 0;
+        }
         if (guest.reconnect() || !guest.publishSnapshot(cell, {}, {})
             || !wait([&] { return accepted(guest) && synced({}); })
             || guest.pendingTransfer()->plan.inventory.items != InventoryItems{{"mt-a", guestCount + 6}, {"mt-b", 3}})

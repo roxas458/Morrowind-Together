@@ -4,6 +4,7 @@
 #include <components/openmw-mp/Packets/Worldstate/GlobalSync.hpp>
 #include <components/openmw-mp/Packets/Worldstate/CellProgress.hpp>
 #include <components/openmw-mp/QuestAuthority.hpp>
+#include <components/openmw-mp/Packets/Object/ContainerTransfer.hpp>
 #include <components/openmw-mp/Packets/Player/PlayerJournal.hpp>
 #include <algorithm>
 #include <filesystem>
@@ -21,10 +22,14 @@ namespace mwmp
         GlobalCheckpoint globals;
         CellProgressMap cells;
         PersistentQuests quests;
+        // The original transport number is an idempotency key only. No live
+        // sessions, inventory grants, timestamps or leases are restored.
+        std::map<RemotePlayerId, TransferReceipt> receipts;
     };
     using WorldStorageBytes = std::vector<unsigned char>;
     inline constexpr std::string_view worldStorageMagic = "MTWORLD1";
-    inline constexpr std::uint32_t worldStorageVersion = 2;
+    inline constexpr std::uint32_t worldStorageVersion = 3;
+    inline constexpr unsigned maxTransferReceipts = 4096;
     inline constexpr std::size_t maxWorldStorageBytes = 24u * 1024u * 1024u;
     inline constexpr unsigned maxStorageRecordBytes = maxJournalPacketBytes;
     enum class WorldStorageStatus { Missing, Valid, Invalid, WrongIdentity, UnsupportedVersion };
@@ -64,12 +69,12 @@ namespace mwmp
     inline bool encodePersistentWorld(const PersistentWorld& state, std::string_view identity, WorldStorageBytes& result)
     {
         if (!validWorldStorageId(identity) || state.weather.size() > maxWeatherRegions || state.cells.size() > maxProgressCells
-            || state.quests.size() > maxAuthorityQuests) return false;
+            || state.quests.size() > maxAuthorityQuests || state.receipts.size() > maxTransferReceipts) return false;
         WorldStorageBytes out(worldStorageMagic.begin(), worldStorageMagic.end());
         storageU32(out, worldStorageVersion);
         storageU32(out, static_cast<std::uint32_t>(identity.size()));
         out.insert(out.end(), identity.begin(), identity.end());
-        storageU32(out, static_cast<std::uint32_t>(state.weather.size() + state.cells.size() + state.quests.size()
+        storageU32(out, static_cast<std::uint32_t>(state.weather.size() + state.cells.size() + state.quests.size() + state.receipts.size()
             + (state.world.revision ? 1 : 0) + (state.globals.revision ? 1 : 0)));
         const RakNet::RakNetGUID diskGuid{};
         if (state.world.revision)
@@ -102,6 +107,14 @@ namespace mwmp
             if (!validPersistentQuest(id, values) || !writeJournal(packet, diskGuid, {1, values})
                 || !appendStoragePacket(out, packet)) return false;
         }
+        for (const auto& [origin, receipt] : state.receipts)
+        {
+            RakNet::BitStream packet;
+            if (origin != receipt.request.origin
+                || (receipt.status != TransferStatus::Accepted && receipt.status != TransferStatus::Conflict)
+                || !writeTransfer(packet, diskGuid, receipt.status, receipt.request)
+                || !appendStoragePacket(out, packet)) return false;
+        }
         storageU32(out, worldStorageChecksum(out, out.size()));
         result = std::move(out); return true;
     }
@@ -119,20 +132,22 @@ namespace mwmp
         std::size_t pos = worldStorageMagic.size();
         std::uint32_t version{}, idLength{}, count{};
         if (!storageReadU32(bytes, pos, version)) return Status::Invalid;
-        if (version != 1 && version != worldStorageVersion) return Status::UnsupportedVersion;
+        if (version < 1 || version > worldStorageVersion) return Status::UnsupportedVersion;
         if (!storageReadU32(bytes, pos, idLength) || !idLength || idLength > 128 || pos > end || idLength > end - pos)
             return Status::Invalid;
         const std::string_view stored(reinterpret_cast<const char*>(bytes.data() + pos), idLength);
         if (!validWorldStorageId(stored)) return Status::Invalid;
         if (stored != identity) return Status::WrongIdentity;
         pos += idLength;
-        if (!storageReadU32(bytes, pos, count) || count > maxWeatherRegions + maxProgressCells + (version == 2 ? maxAuthorityQuests : 0) + 2 || pos > end) return Status::Invalid;
+        const auto limit = maxWeatherRegions + maxProgressCells + 2 + (version >= 2 ? maxAuthorityQuests : 0)
+            + (version >= 3 ? maxTransferReceipts : 0);
+        if (!storageReadU32(bytes, pos, count) || count > limit || pos > end) return Status::Invalid;
         PersistentWorld state;
         const RakNet::RakNetGUID diskGuid{};
         for (unsigned i = 0; i < count; ++i)
         {
             std::uint32_t length{};
-            if (!storageReadU32(bytes, pos, length) || !length || length > (version == 2 ? maxStorageRecordBytes : maxCellProgressPacketBytes)
+            if (!storageReadU32(bytes, pos, length) || !length || length > (version >= 2 ? maxStorageRecordBytes : maxCellProgressPacketBytes)
                 || pos > end || length > end - pos) return Status::Invalid;
             RakNet::BitStream in(bytes.data() + pos, length, false);
             pos += length;
@@ -160,7 +175,7 @@ namespace mwmp
                 const auto key = v.cell;
                 if (!state.cells.emplace(key, std::move(v)).second) return Status::Invalid;
             }
-            else if (type == ID_MT_PLAYER_JOURNAL && version == 2)
+            else if (type == ID_MT_PLAYER_JOURNAL && version >= 2)
             {
                 PlayerJournal journal;
                 if (state.quests.size() >= maxAuthorityQuests || length > maxJournalPacketBytes
@@ -169,6 +184,16 @@ namespace mwmp
                 const auto id = journal.values.quests.begin()->first;
                 if (!validPersistentQuest(id, journal.values)
                     || !state.quests.emplace(id, std::move(journal.values)).second) return Status::Invalid;
+            }
+            else if (type == ID_MT_CONTAINER_TRANSFER && version >= 3)
+            {
+                TransferReceipt receipt{};
+                if (state.receipts.size() >= maxTransferReceipts || length > maxTransferPacketBytes
+                    || !readTransfer(in, receipt.status, receipt.request)
+                    || (receipt.status != TransferStatus::Accepted && receipt.status != TransferStatus::Conflict))
+                    return Status::Invalid;
+                const auto key = receipt.request.origin;
+                if (!state.receipts.emplace(key, std::move(receipt)).second) return Status::Invalid;
             }
             else return Status::Invalid;
         }

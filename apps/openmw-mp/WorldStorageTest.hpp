@@ -118,7 +118,13 @@ namespace mwmp
         requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::Valid
             && loaded.quests.empty() && loaded.world.values == state.world.values);
         requireWorldStorageTest(encodePersistentWorld(state, identity, bytes));
-        bytes[worldStorageMagic.size()] = 3;
+        // V2 contains the journal history but no transaction receipts.
+        bytes[worldStorageMagic.size()] = 2;
+        bytes.resize(bytes.size() - 4);
+        storageU32(bytes, worldStorageChecksum(bytes, bytes.size()));
+        requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::Valid
+            && loaded.quests == state.quests && loaded.receipts.empty());
+        bytes[worldStorageMagic.size()] = worldStorageVersion + 1;
         bytes.resize(bytes.size() - 4);
         storageU32(bytes, worldStorageChecksum(bytes, bytes.size()));
         requireWorldStorageTest(decodePersistentWorld(bytes, identity, loaded) == Status::UnsupportedVersion);
