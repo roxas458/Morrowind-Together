@@ -1288,6 +1288,7 @@ void OMW::Engine::go()
             {
                 mtLoadedGame = mStateManager->gameGeneration();
                 mtDialogue.reset(*mWindowManager);
+                mWorld->pruneMtRemoteCollisions({});
             }
             mwmp::enableRewardCapture(connected && !mMtRemoteValidation
                 && mStateManager->getState() == MWBase::StateManager::State_Running);
@@ -1295,6 +1296,7 @@ void OMW::Engine::go()
             if (connected != mtWasConnected || generation != mtSessionGeneration)
             {
                 mtDialogue.reset(*mWindowManager);
+                mWorld->pruneMtRemoteCollisions({});
                 mtNativeActorProbe.clear(*mWorld);
                 mtGroundItems.clear(*mWorld);
                 mtNpcLifecycle.clear(*mWorld);
@@ -1882,6 +1884,31 @@ void OMW::Engine::go()
                     const auto it = stats.find(id);
                     return it != stats.end() && it->second.values.dead;
                 });
+            // Native movement collision follows the very same pose as the remote avatar.
+            // The diagnostic fixture already has its own native body; never double it.
+            std::set<mwmp::RemotePlayerId> collisionBodies;
+            if (!mMtRemoteValidation && !mtNativeActorProbe.enabled() && haveLocal
+                && mMtSession->isConnected() && mMtSession->worldReplayReady())
+            {
+                mMtRemoteView->forEachCollisionPose([&](mwmp::RemotePlayerId id, const osg::Vec3f& position, float yaw) {
+                    const auto& snapshots = mMtSession->remoteSnapshots();
+                    const auto snapshot = snapshots.find(id);
+                    const auto& stats = mMtSession->remoteStatistics();
+                    const auto stat = stats.find(id);
+                    if (snapshot == snapshots.end() || mMtSession->isLocalPlayer(id)
+                        || !mMtSession->isRemotePlayerFresh(id) || (stat != stats.end() && stat->second.values.dead)) return;
+                    try
+                    {
+                        if (mWorld->updateMtRemoteCollision(id, snapshot->second.appearance, position, yaw))
+                            collisionBodies.insert(id);
+                    }
+                    catch (const std::exception& e)
+                    {
+                        Log(Debug::Warning) << "MT_REMOTE_COLLISION_FAILED: " << e.what();
+                    }
+                });
+            }
+            mWorld->pruneMtRemoteCollisions(collisionBodies);
             if (mMtRemoteValidation && !mMtSession->remoteSnapshots().empty())
             {
                 const auto& remote = mMtSession->remoteSnapshots().begin()->second.cell;
@@ -2028,6 +2055,7 @@ void OMW::Engine::go()
         mWorld->setMtDoorRequestHandler({});
         mMechanicsManager->setMtCombatClaimHandler({});
     }
+    mWorld->pruneMtRemoteCollisions({});
     mtNativeActorProbe.clear(*mWorld);
     mtGroundItems.clear(*mWorld);
     mtNpcLifecycle.clear(*mWorld);

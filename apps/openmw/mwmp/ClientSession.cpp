@@ -167,6 +167,7 @@ struct mwmp::ClientSession::Impl
     std::map<RemotePlayerId, DialogueSession> dialogues;
     std::map<RemotePlayerId, std::chrono::steady_clock::time_point> dialogueReceived;
     DialogueSession sentDialogue, acceptedDialogue;
+    DialogueRequests dialogueRequests;
     std::chrono::steady_clock::time_point lastDialogueSend{}, dialogueGrantedAt{};
     PlayerJournal sentJournal, acceptedJournal;
     std::chrono::steady_clock::time_point lastJournalSend{};
@@ -241,6 +242,7 @@ void mwmp::ClientSession::disconnect()
     mImpl->journalReceived.clear();
     mImpl->journals.clear(); mImpl->sentJournal = {}; mImpl->acceptedJournal = {}; mImpl->lastJournalSend = {};
     mImpl->dialogues.clear(); mImpl->dialogueReceived.clear(); mImpl->sentDialogue = {}; mImpl->acceptedDialogue = {}; mImpl->lastDialogueSend = {}; mImpl->dialogueGrantedAt = {};
+    mImpl->dialogueRequests.clear();
     mImpl->sentInventory = {};
     mImpl->acceptedInventory = {};
     mImpl->lastInventorySend = {};
@@ -855,6 +857,7 @@ bool mwmp::ClientSession::publishDialogue(const DialogueValues& values, bool new
     RakNet::BitStream out;
     if (!writeDialogueSession(out, mImpl->peer->GetMyGUID(), value)
         || !mImpl->peer->Send(&out, HIGH_PRIORITY, RELIABLE_ORDERED, CHANNEL_SYSTEM, mImpl->server, false)) return false;
+    mImpl->dialogueRequests.remember(value, now);
     mImpl->sentDialogue = std::move(value); mImpl->lastDialogueSend = now;
     return true;
 }
@@ -1412,12 +1415,12 @@ bool mwmp::ClientSession::poll()
             if (!readDialogueSession(input, value)) continue;
             if (isLocalPlayer(guid.g))
             {
-                if (value.revision == mImpl->sentDialogue.revision
-                    && (value.values == mImpl->sentDialogue.values || !value.values.active)
-                    && value.revision > mImpl->acceptedDialogue.revision)
+                if (const auto sent = mImpl->dialogueRequests.acknowledge(value,
+                        mImpl->acceptedDialogue.revision, std::chrono::steady_clock::now()))
                 {
-                    // Start the local deadline at submission, never at receipt.
-                    mImpl->dialogueGrantedAt = mImpl->lastDialogueSend;
+                    // A delayed echo renews only its own original submission,
+                    // not the most recently queued heartbeat.
+                    mImpl->dialogueGrantedAt = *sent;
                     mImpl->acceptedDialogue = std::move(value);
                 }
             }
@@ -3134,6 +3137,20 @@ namespace
             || !close.Read(type) || !close.Read(guid) || !readDialogueSession(close, decoded)
             || decoded.revision != 2 || decoded.values != DialogueValues{}) return false;
         const auto now = std::chrono::steady_clock::now();
+        DialogueRequests requests;
+        requests.remember(value, now);
+        auto heartbeat = value; ++heartbeat.revision;
+        requests.remember(heartbeat, now + dialogueHeartbeat);
+        auto wrong = value; wrong.values.reference = 43;
+        if (requests.acknowledge(wrong, 0, now + dialogueHeartbeat)) return false;
+        if (requests.acknowledge(value, 0, now + dialogueHeartbeat) != now) return false;
+        if (requests.acknowledge(value, 1, now + dialogueHeartbeat)) return false;
+        if (requests.acknowledge(heartbeat, 1, now + dialogueHeartbeat) != now + dialogueHeartbeat) return false;
+        auto third = heartbeat; ++third.revision;
+        requests.remember(third, now + dialogueHeartbeat);
+        if (requests.acknowledge({third.revision, {}}, 2, now + dialogueHeartbeat) != now + dialogueHeartbeat) return false;
+        requests.remember(third, now);
+        if (requests.acknowledge(third, 2, now + dialogueTimeout)) return false;
         return dialogueFresh(now, now) && !dialogueFresh(now, now + dialogueTimeout);
     }
 

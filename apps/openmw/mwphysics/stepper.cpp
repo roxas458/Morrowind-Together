@@ -19,7 +19,7 @@ namespace MWPhysics
         if (stepper.mPlaneNormal.z() <= sMaxSlopeCos)
             return false;
 
-        return stepper.mHitObject->getBroadphaseHandle()->m_collisionFilterGroup != CollisionType_Actor;
+        return !isActorCollisionGroup(stepper.mHitObject->getBroadphaseHandle()->m_collisionFilterGroup);
     }
 
     Stepper::Stepper(const btCollisionWorld* colWorld, const btCollisionObject* colObj)

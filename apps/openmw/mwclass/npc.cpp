@@ -314,11 +314,11 @@ namespace MWClass
         return staticGmst;
     }
 
-    void Npc::initializeAppearancePreview(const MWWorld::Ptr& ptr)
+    void Npc::initializeAppearancePreview(const MWWorld::Ptr& ptr, bool registerRef)
     {
         if (ptr.isEmpty() || ptr.isInCell() || ptr.getRefData().getCustomData())
-            throw std::logic_error("Invalid render-only NPC preview");
-        MWBase::Environment::get().getWorldModel()->registerPtr(ptr);
+            throw std::logic_error("Invalid detached NPC preview");
+        if (registerRef) MWBase::Environment::get().getWorldModel()->registerPtr(ptr);
         auto data = std::make_unique<NpcCustomData>();
         data->mNpcStats.setHealth(100);
         data->mNpcStats.setMagicka(100);

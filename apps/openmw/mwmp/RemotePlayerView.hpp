@@ -19,7 +19,7 @@
 
 namespace mwmp
 {
-    // Render-only remote avatars: no actor AI, physics, scripts, inventory or save records.
+    // Rendered avatars remain independent of native movement-only collision bodies.
     class RemotePlayerView
     {
     public:
@@ -92,6 +92,7 @@ namespace mwmp
                         static_cast<float>(before.z()));
                 entry.node->setPosition(osg::Vec3d(pose.position[0], pose.position[1], pose.position[2]));
                 entry.node->setAttitude(osg::Quat(pose.rotation[2], osg::Vec3d(0, 0, -1)));
+                entry.collisionYaw = pose.rotation[2];
                 entry.visualMotion = (snapped || isDead)
                     ? state.motion : alignedPlayerMotion(entry.visualMotion, state.motion,
                         entry.interpolation.remainingHorizontalSquared());
@@ -142,6 +143,18 @@ namespace mwmp
             return changes;
         }
 
+        // Use the exact rendered/interpolated pose (including ground correction),
+        // never the newest raw network position for an invisible collision body.
+        template<class Visitor>
+        void forEachCollisionPose(Visitor&& visitor) const
+        {
+            for (const auto& [id, entry] : mPlayers)
+            {
+                const auto& p = entry.node->getPosition();
+                visitor(id, osg::Vec3f(p.x(), p.y(), p.z()), entry.collisionYaw);
+            }
+        }
+
         std::size_t count() const { return mPlayers.size(); }
         unsigned sceneChildCount() const { return mRoot->getNumChildren(); }
 
@@ -157,6 +170,7 @@ namespace mwmp
             std::chrono::steady_clock::time_point nextAppearanceAttempt{}, nextMotionAttempt{};
             PlayerMotion visualMotion{};
             bool rebuildAppearance = false;
+            float collisionYaw = 0.f;
         };
         osg::ref_ptr<osg::Group> mScene;
         osg::ref_ptr<osg::Group> mRoot;

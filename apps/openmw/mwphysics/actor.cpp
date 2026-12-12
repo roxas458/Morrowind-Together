@@ -136,7 +136,9 @@ namespace MWPhysics
 
     void Actor::addCollisionMask(int collisionMask)
     {
-        mTaskScheduler->addCollisionObject(mCollisionObject.get(), CollisionType_Actor, collisionMask);
+        const bool remoteBody = !mPtr.isInCell() && mPtr.getRefData().getMtRemotePlayer();
+        mTaskScheduler->addCollisionObject(mCollisionObject.get(),
+            remoteBody ? CollisionType_MtRemotePlayer : CollisionType_Actor, collisionMask);
     }
 
     void Actor::updateCollisionMask()
@@ -146,9 +148,11 @@ namespace MWPhysics
 
     int Actor::getCollisionMask() const
     {
+        if (!mPtr.isInCell() && mPtr.getRefData().getMtRemotePlayer())
+            return CollisionType_Actor;
         int collisionMask = CollisionType_World | CollisionType_HeightMap;
         if (mExternalCollisionMode)
-            collisionMask |= CollisionType_Actor | CollisionType_Projectile | CollisionType_Door;
+            collisionMask |= CollisionType_Actor | CollisionType_Projectile | CollisionType_Door | CollisionType_MtRemotePlayer;
         if (mCanWaterWalk)
             collisionMask |= CollisionType_Water;
         return collisionMask;

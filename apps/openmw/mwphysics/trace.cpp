@@ -31,7 +31,7 @@ namespace MWPhysics
         traceCallback.m_collisionFilterGroup = actor->getBroadphaseHandle()->m_collisionFilterGroup;
         traceCallback.m_collisionFilterMask = actor->getBroadphaseHandle()->m_collisionFilterMask;
         if (actorFilter)
-            traceCallback.m_collisionFilterMask &= ~CollisionType_Actor;
+            traceCallback.m_collisionFilterMask &= ~(CollisionType_Actor | CollisionType_MtRemotePlayer);
 
         world->convexSweepTest(static_cast<const btConvexShape*>(shape), transFrom, transTo, traceCallback);
         return traceCallback;

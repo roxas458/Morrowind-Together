@@ -5,6 +5,7 @@
 #include "../mwworld/worldimp.hpp"
 #include <algorithm>
 #include <chrono>
+#include <components/debug/debuglog.hpp>
 
 namespace mwmp
 {
@@ -16,7 +17,7 @@ namespace mwmp
         DialogueValues mTarget;
         PlayerCell mOrigin;
         Clock::time_point mDeadline{};
-        std::uint32_t mBefore = 0;
+        std::uint32_t mBefore = 0, mOpeningRevision = 0;
         MWGui::GuiMode mMode = MWGui::GM_None;
         float mRange = 0.f;
         bool mPending = false;
@@ -45,6 +46,9 @@ namespace mwmp
             const auto origin = captureCell(*player.getCell()->getCell());
             const auto target = captureDialogue(actor, origin);
             if (!target.active) return false; // Preserve native handling for unaddressable actors.
+            // A conversation can close and the next activation can arrive
+            // before the next network frame. Do not retain the old UI fence.
+            if (mTarget.active && !mPending && !windows.containsMode(MWGui::GM_Dialogue)) reset(windows);
             if (mTarget.active || windows.containsMode(MWGui::GM_Dialogue)) return true;
             if (!session.worldReplayReady())
             {
@@ -57,7 +61,7 @@ namespace mwmp
             mMode = windows.getMode();
             // Scripted greetings can originate beyond normal activation range.
             mRange = std::max(world.getMaxActivationDistance(), distance(player, actor));
-            mDeadline = Clock::now() + std::chrono::seconds(2);
+            mDeadline = Clock::now() + dialogueOpeningTimeout;
             mBefore = session.lastDialogueRevision();
             mPending = true;
             return true;
@@ -87,12 +91,15 @@ namespace mwmp
                 windows.messageBox("[MT] Conversation request timed out.", MWGui::ShowInDialogueMode_Never);
                 return;
             }
-            if (session.acknowledgedDialogue().revision <= mBefore)
+            if (!mOpeningRevision)
             {
-                // publishDialogue can legally defer a send while rate limited.
-                if (!session.publishDialogue(mTarget, session.lastDialogueRevision() == mBefore)) reset(windows);
+                // A reliable ordered opening is submitted once. Do not replace
+                // it while its acknowledgement is travelling back to a guest.
+                if (!session.publishDialogue(mTarget, true)) return reset(windows);
+                if (session.lastDialogueRevision() > mBefore) mOpeningRevision = session.lastDialogueRevision();
                 return;
             }
+            if (session.acknowledgedDialogue().revision < mOpeningRevision) return;
             if (!session.hasDialogueGrant(mTarget))
             {
                 reset(windows);
@@ -105,7 +112,13 @@ namespace mwmp
             const auto player = world.getPlayerPtr();
             if (!sameDialogueActor(mTarget, captureDialogue(actor, cell)) || !actor.getRefData().getBaseNode()
                 || player.isEmpty() || !player.isInCell() || player.getClass().getCreatureStats(player).isDead()
-                || distance(player, actor) > mRange) return reset(windows);
+                || distance(player, actor) > mRange)
+            {
+                Log(Debug::Warning) << "MT_DIALOGUE_NATIVE_TARGET_UNAVAILABLE";
+                reset(windows);
+                windows.messageBox("[MT] Character moved or is no longer available. Try again.", MWGui::ShowInDialogueMode_Never);
+                return;
+            }
             mPending = false;
             windows.openMtDialogue(actor);
         }

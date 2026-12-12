@@ -1,6 +1,6 @@
 # Morrowind Together — development checkpoint
 
-Branch: main. Development checkpoint: 1.0.0-rc3.2, protocol 54. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
+Branch: main. Development checkpoint: 1.0.0-rc3.3, protocol 54. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
 
 ## Post-Codex source review
 
@@ -21,6 +21,12 @@ Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 comm
 - Server expires invalid NPC leases before join replay, checks publisher cell scope during expiry, and removes confirmed handoff reservations when their new owner's lease is gone.
 - Client requires live owner presence and cell scope for remote NPC authority, and discards old NPC caches before accepting a resumed stale presence.
 - Added regression cases to the existing combat-claim self-test. No protocol change, automatic build, release or gameplay test. The changes do not implement general native guest targeting or concurrent combat.
+
+## RC3.3 — Remote player collision and guest conversations
+
+- Ordinary remote avatar poses now drive detached native Bullet actor bodies using a movement-only collision group. Native actor sweep/overlap/step logic treats these as actors; default gameplay rays, projectiles, scripts, cell registration and saves do not include them. Bodies follow the same interpolated and ground-corrected visual pose. Dead, hidden, stale, disconnected and out-of-scope players lose their collision body. The validation-only native actor fixture is not duplicated.
+- Guest dialogue openings no longer replace the reliable request while awaiting confirmation. Track exact submissions for delayed heartbeat echoes, cap request history, retain server serialization per NPC and explicitly acknowledge invalid scope. The opening deadline is four seconds and the dialogue lease five seconds. Added request-history regression cases.
+- Static code review only; no build, CI dispatch or live two-player validation. No new native AI targeting or shared dialogue script execution. Network latency can still cause transient overlap and local collision shape depends on game content. Re-test ordinary NPC greetings for both host and guest, busy NPC, immediate actor switch, high latency, death, interior/exterior transitions and disconnect.
 
 ## Outstanding release blockers
 

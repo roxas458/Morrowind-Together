@@ -17,8 +17,16 @@ namespace MWPhysics
         CollisionType_AnyPhysical = CollisionType_World | CollisionType_HeightMap | CollisionType_Actor
             | CollisionType_Door | CollisionType_Projectile | CollisionType_Water,
         CollisionType_CameraOnly = 1 << 6,
-        CollisionType_VisualOnly = 1 << 7
+        CollisionType_VisualOnly = 1 << 7,
+        // Network avatar bodies participate only in native actor movement sweeps.
+        // Do not add this group to default ray, projectile or world query masks.
+        CollisionType_MtRemotePlayer = 1 << 8
     };
+
+    inline constexpr bool isActorCollisionGroup(int group)
+    {
+        return group == CollisionType_Actor || group == CollisionType_MtRemotePlayer;
+    }
 
 }
 

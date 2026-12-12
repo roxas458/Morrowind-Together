@@ -90,6 +90,9 @@
 #include "../mwscript/globalscripts.hpp"
 
 #include "../mwclass/door.hpp"
+#include "../mwclass/npc.hpp"
+#include <components/esm3/loadnpc.hpp>
+#include <components/esm3/loadrace.hpp>
 
 #include "../mwphysics/actor.hpp"
 #include "../mwphysics/collisiontype.hpp"
@@ -189,6 +192,20 @@ namespace MWWorld
         else
             mRendering->setSkyEnabled(false);
     }
+
+    struct World::MtRemoteCollision
+    {
+        ESM::NPC base;
+        LiveCellRef<ESM::NPC> ref;
+        std::string race;
+        bool male;
+        float scale;
+
+        MtRemoteCollision(ESM::NPC record, const mwmp::PlayerAppearance& appearance)
+            : base(std::move(record)), ref(ESM::makeBlankCellRef(), &base), race(appearance.race),
+              male(appearance.male), scale(appearance.scale) {}
+        Ptr ptr() { return Ptr(&ref, nullptr); }
+    };
 
     World::World(Resource::ResourceSystem* resourceSystem, int activationDistanceOverride, const std::string& startCell,
         const std::filesystem::path& userDataPath)
@@ -358,6 +375,7 @@ namespace MWWorld
 
     void World::clear()
     {
+        pruneMtRemoteCollisions({});
         mWeatherManager->clear();
         mRendering->clear();
         mProjectileManager->clear();
@@ -498,6 +516,7 @@ namespace MWWorld
 
     World::~World()
     {
+        pruneMtRemoteCollisions({});
         // Must be cleared before mRendering is destroyed
         if (mProjectileManager)
             mProjectileManager->clear();
@@ -2367,6 +2386,91 @@ namespace MWWorld
         {
             mDoorStates.erase(door);
             rotateDoor(door, state, 1);
+        }
+    }
+
+    bool World::updateMtRemoteCollision(mwmp::RemotePlayerId id, const mwmp::PlayerAppearance& appearance,
+        const osg::Vec3f& position, float yaw)
+    {
+        if (!mPhysics || !id || !std::isfinite(yaw) || !std::isfinite(appearance.scale)
+            || appearance.scale < 0.1f || appearance.scale > 10.f) return false;
+        for (unsigned i = 0; i < 3; ++i)
+            if (!std::isfinite(position[i]) || std::abs(position[i]) > 1e8f) return false;
+        auto it = mMtRemoteCollisions.find(id);
+        if (it != mMtRemoteCollisions.end() && (it->second->race != appearance.race
+            || it->second->male != appearance.male || it->second->scale != appearance.scale))
+        {
+            mPhysics->remove(it->second->ptr());
+            mMtRemoteCollisions.erase(it);
+            it = mMtRemoteCollisions.end();
+        }
+        if (it == mMtRemoteCollisions.end())
+        {
+            if (mMtRemoteCollisions.size() >= 64) return false;
+            const auto* playerBase = mStore.get<ESM::NPC>().search(ESM::RefId::stringRefId("Player"));
+            if (!playerBase) return false;
+            auto record = *playerBase;
+            if (!appearance.race.empty())
+            {
+                const auto race = ESM::RefId::stringRefId(appearance.race);
+                if (mStore.get<ESM::Race>().search(race)) record.mRace = race;
+            }
+            record.setIsMale(appearance.male);
+            record.mScript = {};
+            record.mInventory.mList.clear();
+            record.mSpells.mList.clear();
+            auto body = std::make_unique<MtRemoteCollision>(std::move(record), appearance);
+            const auto ptr = body->ptr();
+            ptr.getRefData().setMtRemotePlayer(id);
+            ptr.getCellRef().setScale(appearance.scale);
+            ESM::Position pos{};
+            for (unsigned i = 0; i < 3; ++i) pos.pos[i] = position[i];
+            pos.rot[2] = yaw;
+            ptr.getRefData().setPosition(pos);
+            // No registry, cell, AI, Lua, rendering, inventory or save entry.
+            MWClass::Npc::initializeAppearancePreview(ptr, false);
+            it = mMtRemoteCollisions.emplace(id, std::move(body)).first;
+            try
+            {
+                mPhysics->addActor(ptr, ptr.getClass().getCorrectedModel(ptr));
+                const auto* actor = mPhysics->getActor(ptr);
+                if (!actor || actor->getOriginalHalfExtents().x() <= 0.f
+                    || actor->getOriginalHalfExtents().y() <= 0.f || actor->getOriginalHalfExtents().z() <= 0.f)
+                {
+                    mPhysics->remove(ptr);
+                    mMtRemoteCollisions.erase(it);
+                    return false;
+                }
+            }
+            catch (...)
+            {
+                mPhysics->remove(ptr);
+                mMtRemoteCollisions.erase(it);
+                throw;
+            }
+            Log(Debug::Info) << "MT_REMOTE_COLLISION_CREATED " << id;
+        }
+        const auto ptr = it->second->ptr();
+        auto* actor = mPhysics->getActor(ptr);
+        if (!actor) { mMtRemoteCollisions.erase(it); return false; }
+        auto pos = ptr.getRefData().getPosition();
+        for (unsigned i = 0; i < 3; ++i) pos.pos[i] = position[i];
+        pos.rot[2] = yaw;
+        ptr.getRefData().setPosition(pos);
+        // Position update refreshes the Bullet AABB immediately, including rotation.
+        if (!actor->isRotationallyInvariant()) actor->setRotation(osg::Quat(yaw, osg::Vec3f(0, 0, -1)));
+        mPhysics->updatePosition(ptr);
+        return true;
+    }
+
+    void World::pruneMtRemoteCollisions(const std::set<mwmp::RemotePlayerId>& visible)
+    {
+        for (auto it = mMtRemoteCollisions.begin(); it != mMtRemoteCollisions.end();)
+        {
+            if (visible.contains(it->first)) { ++it; continue; }
+            if (mPhysics) mPhysics->remove(it->second->ptr());
+            Log(Debug::Info) << "MT_REMOTE_COLLISION_REMOVED " << it->first;
+            it = mMtRemoteCollisions.erase(it);
         }
     }
 

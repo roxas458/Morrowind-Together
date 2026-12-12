@@ -29,7 +29,7 @@ namespace MWPhysics
     static bool isActor(const btCollisionObject* obj)
     {
         assert(obj);
-        return obj->getBroadphaseHandle()->m_collisionFilterGroup == CollisionType_Actor;
+        return isActorCollisionGroup(obj->getBroadphaseHandle()->m_collisionFilterGroup);
     }
 
     namespace

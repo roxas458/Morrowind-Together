@@ -2,6 +2,8 @@
 #include <components/openmw-mp/PlayerJournal.hpp>
 #include <components/openmw-mp/PlayerCell.hpp>
 #include <chrono>
+#include <map>
+#include <optional>
 
 namespace mwmp
 {
@@ -50,9 +52,38 @@ namespace mwmp
         DialogueValues values;
     };
     inline constexpr auto dialogueHeartbeat = std::chrono::seconds(1);
-    inline constexpr auto dialogueTimeout = std::chrono::seconds(3);
+    inline constexpr auto dialogueTimeout = std::chrono::seconds(5);
+    inline constexpr auto dialogueOpeningTimeout = std::chrono::seconds(4);
     inline bool dialogueFresh(std::chrono::steady_clock::time_point received, std::chrono::steady_clock::time_point now)
     { return received != std::chrono::steady_clock::time_point{} && now >= received && now - received < dialogueTimeout; }
+    // The ordered reliable transport can deliver an earlier acknowledgement
+    // after a newer heartbeat was submitted. Retain the exact submission time
+    // and values for a bounded set of in-flight revisions.
+    class DialogueRequests
+    {
+        using Clock = std::chrono::steady_clock;
+        struct Request { DialogueValues values; Clock::time_point sent; };
+        std::map<std::uint32_t, Request> mRequests;
+    public:
+        void clear() { mRequests.clear(); }
+        void remember(const DialogueSession& request, Clock::time_point now)
+        {
+            std::erase_if(mRequests, [&](const auto& entry) { return !dialogueFresh(entry.second.sent, now); });
+            mRequests.insert_or_assign(request.revision, Request{request.values, now});
+            while (mRequests.size() > 16) mRequests.erase(mRequests.begin());
+        }
+        std::optional<Clock::time_point> acknowledge(const DialogueSession& reply, std::uint32_t accepted,
+            Clock::time_point now)
+        {
+            const auto request = mRequests.find(reply.revision);
+            if (reply.revision <= accepted || request == mRequests.end()
+                || (reply.values.active && reply.values != request->second.values)
+                || !dialogueFresh(request->second.sent, now)) return {};
+            const auto sent = request->second.sent;
+            mRequests.erase(mRequests.begin(), mRequests.upper_bound(reply.revision));
+            return sent;
+        }
+    };
     inline bool validDialogueSession(const DialogueSession& value)
     {
         if (!value.revision) return false;

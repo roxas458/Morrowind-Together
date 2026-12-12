@@ -3,6 +3,8 @@
 
 #include <osg/Timer>
 #include <components/openmw-mp/PlayerCell.hpp>
+#include <components/openmw-mp/PlayerSnapshot.hpp>
+#include <map>
 #include <set>
 #include <functional>
 #include <utility>
@@ -103,6 +105,8 @@ namespace MWWorld
         std::string mCurrentWorldSpace;
 
         std::unique_ptr<MWWorld::Player> mPlayer;
+        struct MtRemoteCollision;
+        std::map<mwmp::RemotePlayerId, std::unique_ptr<MtRemoteCollision>> mMtRemoteCollisions;
         std::unique_ptr<MWPhysics::PhysicsSystem> mPhysics;
         std::unique_ptr<DetourNavigator::Navigator> mNavigator;
         std::unique_ptr<MWRender::RenderingManager> mRendering;
@@ -488,6 +492,10 @@ namespace MWWorld
         /// @note throws an exception when invoked on a teleport door
         void activateDoor(const MWWorld::Ptr& door, MWWorld::DoorState state) override;
         bool syncMtDoorAngle(const MWWorld::Ptr& door, float target, float elapsed);
+        // Detached native Bullet actors, never inserted into a cell or saved.
+        bool updateMtRemoteCollision(mwmp::RemotePlayerId id, const mwmp::PlayerAppearance& appearance,
+            const osg::Vec3f& position, float yaw);
+        void pruneMtRemoteCollisions(const std::set<mwmp::RemotePlayerId>& visible);
         void setMtContainerAuthority(bool active, std::set<mwmp::PlayerCell> cells);
         bool mtContainerAccessAllowed(const MWWorld::Ptr& ptr) const override;
         void setMtContainerHandler(ContainerHandler handler) { mMtContainerHandler = std::move(handler); }

@@ -36,7 +36,7 @@ namespace MWPhysics
         // vanilla Morrowind seems to make overlapping actors collide as though they are both cylinders with a diameter
         // of the distance between them For some reason this doesn't work as well as it should when using capsules, but
         // it still helps a lot.
-        if (convexResult.m_hitCollisionObject->getBroadphaseHandle()->m_collisionFilterGroup == CollisionType_Actor)
+        if (isActorCollisionGroup(convexResult.m_hitCollisionObject->getBroadphaseHandle()->m_collisionFilterGroup))
         {
             ActorOverlapTester isOverlapping;
             // FIXME: This is absolutely terrible and bullet should feel terrible for not making contactPairTest

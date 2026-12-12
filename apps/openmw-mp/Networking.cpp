@@ -496,10 +496,14 @@ void Networking::processDialogueSession(RakNet::Packet* packet)
     RakNet::BitStream input(packet->data, packet->length, false);
     unsigned char id{}; RakNet::RakNetGUID claimed; DialogueSession value;
     if (!input.Read(id) || id != ID_MT_DIALOGUE_SESSION || !input.Read(claimed)
-        || claimed != packet->guid || !readDialogueSession(input, value)
-        || (value.values.active && !npcCellInScope(participant->second.value.cell, value.values.cell))) return;
+        || claimed != packet->guid || !readDialogueSession(input, value)) return;
     const auto now = std::chrono::steady_clock::now();
-    if (value.values.active && !authorityParticipant(packet->guid, now)) return;
+    if (value.values.active && (!authorityParticipant(packet->guid, now)
+        || !npcCellInScope(participant->second.value.cell, value.values.cell)))
+    {
+        value.values = {};
+        LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_DIALOGUE_SCOPE_DENIED");
+    }
     const auto old = previewDialogues.find(packet->guid);
     if (old != previewDialogues.end() && (value.revision <= old->second.value.revision
         || now - old->second.received < std::chrono::milliseconds(100))) return;
