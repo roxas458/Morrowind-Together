@@ -1575,6 +1575,12 @@ void OMW::Engine::go()
                                              : mMtSession->hasRemoteNpcAuthority(cell))
                         && !player.getClass().getCreatureStats(player).isDead())
                     {
+                        // Check the entire native roster in both handoff phases, including
+                        // extra local actors and incomplete/unsupported capture.
+                        bool localComplete = false;
+                        const auto localActors = mwmp::captureNpcs(*mWorld, player, player.getCell(), localComplete);
+                        const mwmp::NpcBatch localRoster{grant->seed.sequence, cell, localActors, localComplete};
+                        const bool rosterMatches = mwmp::sameHandoffIdentityRoster(grant->seed, localRoster);
                         // Preflight every native static identity before applying the canonical seed.
                         std::vector<std::pair<MWWorld::Ptr, mwmp::NpcState>> bound;
                         MWWorld::Ptr target;
@@ -1583,7 +1589,7 @@ void OMW::Engine::go()
                                 bound.emplace_back(ptr, state);
                                 if (mwmp::matchesCombatClaim(state, grant->claim)) target = ptr;
                             });
-                        bool ready = !target.isEmpty() && target.getClass().getScript(target).empty()
+                        bool ready = rosterMatches && !target.isEmpty() && target.getClass().getScript(target).empty()
                             && !target.getRefData().getLuaScripts()
                             && summary.matched == grant->seed.actors.size()
                             && !summary.missing && !summary.mismatched && !summary.ambiguous;

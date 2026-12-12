@@ -69,6 +69,26 @@ namespace mwmp
         // Coarse same-cell guard, not a replacement for native hit detection.
         return distanceSquared <= 512.f * 512.f;
     }
+    // Native preflight must also reject extra local actors, not merely resolve
+    // every identity in the server seed. Local statistics may legitimately lag.
+    inline bool sameHandoffIdentityRoster(const NpcBatch& canonical, const NpcBatch& local)
+    {
+        if (canonical.cell != local.cell || !canonical.complete || !local.complete
+            || canonical.actors.empty() || canonical.actors.size() != local.actors.size()) return false;
+        const auto uniqueStatic = [](const NpcBatch& batch) {
+            std::set<std::pair<std::int32_t, std::uint32_t>> ids;
+            for (const auto& actor : batch.actors)
+                if (actor.contentFile < 0 || !actor.reference
+                    || !ids.emplace(actor.contentFile, actor.reference).second) return false;
+            return true;
+        };
+        return uniqueStatic(canonical) && uniqueStatic(local)
+            && std::is_permutation(canonical.actors.begin(), canonical.actors.end(), local.actors.begin(),
+                [](const NpcState& a, const NpcState& b) {
+                    return a.contentFile == b.contentFile && a.reference == b.reference
+                        && canonicalCellId(a.baseId) == canonicalCellId(b.baseId);
+                });
+    }
     // A publisher may move actors during the offer. Changing a static binding
     // or reviving/killing a member invalidates the receiver's native preflight.
     inline bool sameHandoffRoster(const NpcBatch& offered, const NpcBatch& current)
@@ -90,6 +110,20 @@ namespace mwmp
         NpcBatch batch{1, claim.cell, {npc}, true};
         PlayerSnapshot player; player.cell = claim.cell;
         if (!eligibleCombatHandoff(batch, claim, player)) return false;
+        auto local = batch;
+        local.actors.front().baseId = "fixture";
+        local.actors.front().statistics.dead = true;
+        if (!sameHandoffIdentityRoster(batch, local)) return false;
+        local.complete = false;
+        if (sameHandoffIdentityRoster(batch, local)) return false;
+        local = batch; local.actors.front().contentFile = -1;
+        if (sameHandoffIdentityRoster(batch, local)) return false;
+        local = batch; local.actors.front().baseId = "different";
+        if (sameHandoffIdentityRoster(batch, local)) return false;
+        local = batch; local.actors.push_back(local.actors.front());
+        if (sameHandoffIdentityRoster(batch, local) || sameHandoffIdentityRoster(local, local)) return false;
+        local = batch; local.cell = PlayerCell::interior("other");
+        if (sameHandoffIdentityRoster(batch, local)) return false;
         auto bad = batch; bad.complete = false;
         if (eligibleCombatHandoff(bad, claim, player)) return false;
         bad = batch; bad.actors.push_back(bad.actors.front());

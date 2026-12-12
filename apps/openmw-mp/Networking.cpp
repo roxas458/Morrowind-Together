@@ -360,6 +360,8 @@ void Networking::processPreviewSnapshot(RakNet::Packet* packet)
     // Only send preview state to other authenticated snapshot participants.
     if (joined)
     {
+        // Do not replay a lease whose publisher has already lost presence.
+        expireNpcAuthority(now);
         for (const auto& [guid, entry] : previewPlayers)
         {
             RakNet::BitStream out;
@@ -842,17 +844,26 @@ void Networking::expireNpcAuthority(std::chrono::steady_clock::time_point now)
 {
     std::erase_if(npcCombatHandoffs, [&](const auto& entry) {
         const auto& transfer = entry.second;
-        if (transfer.confirmed) return now - transfer.received >= std::chrono::seconds(3);
+        if (transfer.confirmed)
+        {
+            const auto current = previewNpcs.find({transfer.owner, entry.first});
+            return now - transfer.received >= std::chrono::seconds(3)
+                || current == previewNpcs.end() || !npcLeaseFresh(current->second.received, now)
+                || !authorityParticipant(transfer.owner, now)
+                || !npcCellInScope(previewPlayers.at(transfer.owner).value.cell, entry.first);
+        }
         const auto publisher = RakNet::RakNetGUID(transfer.claim.previousOwner);
         const auto canonical = previewNpcs.find(std::make_pair(publisher, entry.first));
         return now - transfer.received >= npcAuthorityTimeout || canonical == previewNpcs.end()
             || !npcLeaseFresh(canonical->second.received, now) || !authorityParticipant(publisher, now)
+            || !npcCellInScope(previewPlayers.at(publisher).value.cell, entry.first)
             || !authorityParticipant(transfer.owner, now)
             || previewPlayers.at(transfer.owner).value.cell != entry.first;
     });
     for (auto it = previewNpcs.begin(); it != previewNpcs.end();)
     {
-        if (!npcLeaseFresh(it->second.received, now) || !authorityParticipant(it->first.first, now))
+        if (!npcLeaseFresh(it->second.received, now) || !authorityParticipant(it->first.first, now)
+            || !npcCellInScope(previewPlayers.at(it->first.first).value.cell, it->first.second))
         {
             it = previewNpcs.erase(it);
             LOG_MESSAGE_SIMPLE(TimedLog::LOG_INFO, "MT_NPC_AUTHORITY_EXPIRED");

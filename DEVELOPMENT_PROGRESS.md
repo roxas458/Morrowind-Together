@@ -1,6 +1,6 @@
 # Morrowind Together — development checkpoint
 
-Branch: main. Candidate: 1.0.0-rc3.1, protocol 54. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
+Branch: main. Development checkpoint: 1.0.0-rc3.2, protocol 54. Based on Codex head c0872b8bbb0339bbd597c3e60de0fedf19dff6b3 and subsequent receipt safety commit badbe5ca339b7f4dd952094a7aa37126bddf1846. All prior history retained.
 
 ## Post-Codex source review
 
@@ -13,6 +13,14 @@ Compared the RC3 base fac2e7e270a7d709a8545db04091f32e9c27616c with main (9 comm
 - Reject stale inventory rows across server refreshes and container changes. Network probe waits for a definitive receipt, not Unknown.
 - Expired/out-of-scope dialogue owners cannot keep a different player locked out of the same reference.
 - Multiplayer workflows are manual only on main. Inherited openmw tag release workflow remains; do not create release tags.
+
+## RC3.2 — NPC authority and native roster safeguards
+
+- Reject handoff preflight when the receiver's full native roster is incomplete, differs from the canonical static identities, or contains generated/duplicate actors. Compare identities without requiring matching local death statistics. Recheck at both offer and confirmation.
+- Unsupported generated actors now make native capture incomplete rather than falsely advertising a complete roster. Existing supported actor snapshots remain available.
+- Server expires invalid NPC leases before join replay, checks publisher cell scope during expiry, and removes confirmed handoff reservations when their new owner's lease is gone.
+- Client requires live owner presence and cell scope for remote NPC authority, and discards old NPC caches before accepting a resumed stale presence.
+- Added regression cases to the existing combat-claim self-test. No protocol change, automatic build, release or gameplay test. The changes do not implement general native guest targeting or concurrent combat.
 
 ## Outstanding release blockers
 

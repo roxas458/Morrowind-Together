@@ -700,8 +700,12 @@ bool mwmp::ClientSession::isLocalPlayer(RemotePlayerId id) const
 bool mwmp::ClientSession::isNpcSnapshotFresh(const NpcOwnerCell& key) const
 {
     const auto it = mImpl->npcReceived.find(key);
-    return isConnected() && mImpl->npcs.contains(key) && it != mImpl->npcReceived.end()
-        && npcLeaseFresh(it->second, std::chrono::steady_clock::now());
+    if (!isConnected() || !mImpl->npcs.contains(key) || it == mImpl->npcReceived.end()
+        || !npcLeaseFresh(it->second, std::chrono::steady_clock::now())) return false;
+    if (isLocalPlayer(key.first)) return npcCellInScope(mImpl->publishedCell, key.second);
+    const auto owner = mImpl->remote.find(key.first);
+    return owner != mImpl->remote.end() && isRemotePlayerFresh(key.first)
+        && npcCellInScope(owner->second.cell, key.second);
 }
 
 unsigned mwmp::ClientSession::observedNpcTargets() const
@@ -1501,6 +1505,9 @@ bool mwmp::ClientSession::poll()
         const auto old = mImpl->remote.find(guid.g);
         if (old == mImpl->remote.end() || old->second.sequence < value.sequence)
         {
+            // A resumed presence must not make NPC data from a previous lease fresh again.
+            if (old != mImpl->remote.end() && !isRemotePlayerFresh(guid.g))
+                mImpl->pruneNpcOwner(guid.g, {});
             if (old != mImpl->remote.end() && old->second.cell != value.cell)
             {
                 mImpl->pruneNpcOwner(guid.g, value.cell);

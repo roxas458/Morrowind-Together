@@ -29,7 +29,13 @@ namespace mwmp
             const auto id = ptr.getCellRef().getRefId();
             if (!ref.mIndex || !id.is<ESM::StringRefId>()) { truncated = true; return true; }
             if (!ref.hasContentFile() && (!interior || ref.mContentFile != -1
-                || !ptr.getClass().getScript(ptr).empty())) return true;
+                || !ptr.getClass().getScript(ptr).empty()))
+            {
+                // Unsupported generated actors still belong to this cell. Do not
+                // advertise a complete roster or allow an idle-cell handoff over them.
+                truncated = true;
+                return true;
+            }
             // Once the bounded payload is full, avoid expensive animation/statistics capture.
             if (actors.size() >= maxNpcStates) { truncated = true; return true; }
             const auto base = id.getRefIdString();
